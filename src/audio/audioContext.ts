@@ -1,4 +1,5 @@
 import { MasteringPresetId, MasteringSettings } from '../types/studio';
+import { globalAudio, PlaybackOwner } from './globalAudioManager';
 
 export const MASTERING_PRESETS: Record<MasteringPresetId, Omit<MasteringSettings, 'preset' | 'bypass'>> = {
   universal: {
@@ -263,6 +264,18 @@ class AudioEngineHub {
       window.addEventListener('click', unlock, { passive: true, capture: true });
       window.addEventListener('keydown', unlock, { passive: true, capture: true });
     }
+  }
+
+  public claimPlayback(owner: PlaybackOwner, stopFn: () => void) {
+    globalAudio.claim(owner, stopFn);
+  }
+
+  public releasePlayback(owner: PlaybackOwner) {
+    globalAudio.release(owner);
+  }
+
+  public stopActivePlayback() {
+    globalAudio.stopAll();
   }
 
   public getContext(): AudioContext {

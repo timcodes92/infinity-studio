@@ -107,6 +107,18 @@ export interface StemMixerData {
   lyrics: string;
 }
 
+export interface SharedTrackEntry {
+  id: string;
+  name: string;
+  fileName: string;
+  durationSec: number;
+  bpm: number;
+  musicalKey: MusicalKey;
+  musicalScale: MusicalScale;
+  peaks: number[];
+  addedAt: number;
+}
+
 export interface StudioProject {
   id: string;
   name: string;

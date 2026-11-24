@@ -1,26 +1,33 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { audioHub } from './audio/audioContext';
 import { createStarterProject, createTrack, makeId } from './audio/defaultProject';
+import { globalAudio } from './audio/globalAudioManager';
 import { computeWaveformPeaks } from './audio/musicTheory';
 import { analyzeChordsAndKey, detectBpmFromBuffer } from './audio/stemAnalyzer';
 import { encodeAudioBufferToWav, renderProjectMixdown, triggerBlobDownload } from './audio/wavExporter';
 import { Header } from './components/Header';
 import { MasteringDjView } from './components/masterdj/MasteringDjView';
 import { ProjectsModal } from './components/ProjectsModal';
+import { SharedTrackLibraryBar } from './components/SharedTrackLibraryBar';
 import { StemMixerView } from './components/stems/StemMixerView';
 import { StudioView } from './components/studio/StudioView';
 import { useOnlineStatus } from './hooks/usePWAInstall';
 import {
   deleteProjectFromDB,
+  deleteSharedTrackFromDB,
+  getAudioBlobFromDB,
   listProjectsFromDB,
+  listSharedTracksFromDB,
   saveAudioBlobToDB,
   saveProjectToDB,
+  saveSharedTrackToDB,
 } from './storage/projectDB';
-import { StudioMode, StudioProject } from './types/studio';
+import { SharedTrackEntry, StudioMode, StudioProject } from './types/studio';
 
 export default function App() {
   const [activeMode, setActiveMode] = useState<StudioMode>('studio');
   const [projects, setProjects] = useState<StudioProject[]>([]);
+  const [sharedTracks, setSharedTracks] = useState<SharedTrackEntry[]>([]);
   const [activeProject, setActiveProject] = useState<StudioProject>(() => createStarterProject());
   const [isLoaded, setIsLoaded] = useState(false);
   const [saveStatus, setSaveStatus] = useState<'saved' | 'saving'>('saved');
@@ -29,6 +36,7 @@ export default function App() {
     buffer: AudioBuffer;
     name: string;
     bpm: number;
+    targetDeck?: 'A' | 'B';
   } | null>(null);
 
   const audioBufferMap = useRef<Map<string, AudioBuffer>>(new Map());
@@ -37,13 +45,17 @@ export default function App() {
   const [isExportingDrawer, setIsExportingDrawer] = useState(false);
   const isOnline = useOnlineStatus();
 
-  // Load projects from IndexedDB on initial mount
+  // Load projects and shared track library from IndexedDB on initial mount
   useEffect(() => {
     let cancelled = false;
     const load = async () => {
       try {
-        const stored = await listProjectsFromDB();
+        const [stored, library] = await Promise.all([
+          listProjectsFromDB(),
+          listSharedTracksFromDB().catch(() => []),
+        ]);
         if (cancelled) return;
+        setSharedTracks(library);
         if (stored.length > 0) {
           setProjects(stored);
           setActiveProject(stored[0]);
@@ -95,7 +107,13 @@ export default function App() {
     });
   }, []);
 
+  const handleChangeMode = useCallback((mode: StudioMode) => {
+    globalAudio.stopAll();
+    setActiveMode(mode);
+  }, []);
+
   const handleCreateProject = async () => {
+    globalAudio.stopAll();
     const num = projects.length + 1;
     const fresh = createStarterProject(`Studio Session ${String(num).padStart(2, '0')}`);
     await saveProjectToDB(fresh);
@@ -105,6 +123,7 @@ export default function App() {
   };
 
   const handleDuplicateProject = async (source: StudioProject) => {
+    globalAudio.stopAll();
     const copy: StudioProject = {
       ...JSON.parse(JSON.stringify(source)),
       id: makeId('proj'),
@@ -117,6 +136,9 @@ export default function App() {
   };
 
   const handleDeleteProject = async (id: string) => {
+    if (activeProject.id === id) {
+      globalAudio.stopAll();
+    }
     await deleteProjectFromDB(id);
     setProjects((prev) => {
       const remaining = prev.filter((p) => p.id !== id);
@@ -127,54 +149,137 @@ export default function App() {
     });
   };
 
-  const handleQuickImportAudio = async (file: File) => {
+  const resolveSharedBuffer = useCallback(async (entry: SharedTrackEntry): Promise<AudioBuffer | null> => {
+    const cached = audioBufferMap.current.get(entry.id);
+    if (cached) return cached;
+    const rec = await getAudioBlobFromDB(entry.id);
+    if (!rec) return null;
     const ctx = audioHub.getContext();
-    const ab = await file.arrayBuffer();
+    const ab = await rec.blob.arrayBuffer();
     const decoded = await ctx.decodeAudioData(ab);
-    const cleanName = file.name.replace(/\.[^.]+$/, '');
+    audioBufferMap.current.set(entry.id, decoded);
+    return decoded;
+  }, []);
 
-    if (activeMode === 'stems') {
-      const blobId = makeId('stem');
-      await saveAudioBlobToDB(blobId, file, file.name);
-      const bpm = detectBpmFromBuffer(decoded);
-      const { key, scale, chords } = analyzeChordsAndKey(decoded, bpm);
-      handleUpdateProject((prev) => ({
-        ...prev,
-        stemData: {
-          ...prev.stemData,
-          trackName: cleanName,
-          audioBlobId: blobId,
-          detectedBpm: bpm,
-          detectedKey: key,
-          detectedScale: scale,
-          chords,
-        },
-      }));
-    } else if (activeMode === 'master-dj') {
-      const bpm = detectBpmFromBuffer(decoded);
-      setPendingDeckTrack({ buffer: decoded, name: cleanName, bpm });
-    } else {
-      const blobId = makeId('imp');
+  const registerAudioFileToLibrary = useCallback(
+    async (file: File): Promise<{ entry: SharedTrackEntry; buffer: AudioBuffer }> => {
+      const ctx = audioHub.getContext();
+      const ab = await file.arrayBuffer();
+      const decoded = await ctx.decodeAudioData(ab);
+      const blobId = makeId('lib');
       await saveAudioBlobToDB(blobId, file, file.name);
       audioBufferMap.current.set(blobId, decoded);
-      const newTrack = createTrack('audio', activeProject.tracks.length, cleanName);
+
+      const cleanName = file.name.replace(/\.[^.]+$/, '');
+      const bpm = detectBpmFromBuffer(decoded);
+      const { key, scale } = analyzeChordsAndKey(decoded, bpm);
+      const peaks = computeWaveformPeaks(decoded, 160);
+
+      const entry: SharedTrackEntry = {
+        id: blobId,
+        name: cleanName,
+        fileName: file.name,
+        durationSec: decoded.duration,
+        bpm,
+        musicalKey: key,
+        musicalScale: scale,
+        peaks,
+        addedAt: Date.now(),
+      };
+      await saveSharedTrackToDB(entry);
+      setSharedTracks((prev) => [entry, ...prev]);
+      return { entry, buffer: decoded };
+    },
+    []
+  );
+
+  const handleAddLibraryTrackToStudio = useCallback(
+    async (entry: SharedTrackEntry) => {
+      const buffer = await resolveSharedBuffer(entry);
+      if (!buffer) return;
+      const newTrack = createTrack('audio', activeProject.tracks.length, entry.name);
       newTrack.armed = false;
       newTrack.clips = [
         {
           id: makeId('clp'),
-          name: file.name,
+          name: entry.fileName || entry.name,
           startSec: 0,
           offsetSec: 0,
-          durationSec: decoded.duration,
-          sourceDurationSec: decoded.duration,
-          audioBlobId: blobId,
-          peaks: computeWaveformPeaks(decoded, 160),
+          durationSec: buffer.duration,
+          sourceDurationSec: buffer.duration,
+          audioBlobId: entry.id,
+          peaks: entry.peaks.length > 0 ? entry.peaks : computeWaveformPeaks(buffer, 160),
         },
       ];
       handleUpdateProject((prev) => ({
         ...prev,
         tracks: [...prev.tracks, newTrack],
       }));
+      if (activeMode !== 'studio') {
+        globalAudio.stopAll();
+        setActiveMode('studio');
+      }
+    },
+    [activeMode, activeProject.tracks.length, handleUpdateProject, resolveSharedBuffer]
+  );
+
+  const handleSplitStemsFromLibrary = useCallback(
+    async (entry: SharedTrackEntry) => {
+      const buffer = await resolveSharedBuffer(entry);
+      if (!buffer) return;
+      const { key, scale, chords } = analyzeChordsAndKey(buffer, entry.bpm);
+      handleUpdateProject((prev) => ({
+        ...prev,
+        stemData: {
+          ...prev.stemData,
+          trackName: entry.name,
+          audioBlobId: entry.id,
+          detectedBpm: entry.bpm,
+          detectedKey: key,
+          detectedScale: scale,
+          chords,
+        },
+      }));
+      if (activeMode !== 'stems') {
+        globalAudio.stopAll();
+        setActiveMode('stems');
+      }
+    },
+    [activeMode, handleUpdateProject, resolveSharedBuffer]
+  );
+
+  const handleLoadLibraryTrackToDeck = useCallback(
+    async (entry: SharedTrackEntry, deck: 'A' | 'B') => {
+      const buffer = await resolveSharedBuffer(entry);
+      if (!buffer) return;
+      if (activeMode !== 'master-dj') {
+        globalAudio.stopAll();
+        setActiveMode('master-dj');
+      }
+      setPendingDeckTrack({
+        buffer,
+        name: entry.name,
+        bpm: entry.bpm,
+        targetDeck: deck,
+      });
+    },
+    [activeMode, resolveSharedBuffer]
+  );
+
+  const handleDeleteLibraryTrack = useCallback((id: string) => {
+    setSharedTracks((prev) => prev.filter((t) => t.id !== id));
+    void deleteSharedTrackFromDB(id);
+  }, []);
+
+  const handleQuickImportAudio = async (file: File) => {
+    const { entry, buffer } = await registerAudioFileToLibrary(file);
+
+    if (activeMode === 'stems') {
+      await handleSplitStemsFromLibrary(entry);
+    } else if (activeMode === 'master-dj') {
+      setPendingDeckTrack({ buffer, name: entry.name, bpm: entry.bpm, targetDeck: 'A' });
+    } else {
+      await handleAddLibraryTrackToStudio(entry);
     }
   };
 
@@ -203,7 +308,7 @@ export default function App() {
       <Header
         activeMode={activeMode}
         isExporting={isExportingDrawer}
-        onChangeMode={setActiveMode}
+        onChangeMode={handleChangeMode}
         onOpenProjects={() => setProjectsModalOpen(true)}
         onImportAudioClick={() => quickImportInputRef.current?.click()}
         onExportMixdown={() => void handleQuickExportMixdown()}
@@ -220,6 +325,18 @@ export default function App() {
         }}
       />
 
+      <SharedTrackLibraryBar
+        tracks={sharedTracks}
+        activeMode={activeMode}
+        onUploadFile={async (file) => {
+          await registerAudioFileToLibrary(file);
+        }}
+        onAddToStudio={handleAddLibraryTrackToStudio}
+        onSplitStems={handleSplitStemsFromLibrary}
+        onLoadToDjDeck={handleLoadLibraryTrackToDeck}
+        onRemoveTrack={handleDeleteLibraryTrack}
+      />
+
       <main className="flex-1 w-full max-w-full overflow-x-hidden">
         {activeMode === 'studio' && (
           <StudioView
@@ -227,6 +344,7 @@ export default function App() {
             saveStatus={saveStatus}
             audioBufferMap={audioBufferMap}
             onUpdateProject={handleUpdateProject}
+            onRegisterAudioFile={registerAudioFileToLibrary}
           />
         )}
 
@@ -234,8 +352,10 @@ export default function App() {
           <StemMixerView
             project={activeProject}
             onUpdateProject={handleUpdateProject}
+            onRegisterAudioFile={registerAudioFileToLibrary}
             onSendBufferToDj={(buffer, name, bpm) => {
-              setPendingDeckTrack({ buffer, name, bpm });
+              globalAudio.stopAll();
+              setPendingDeckTrack({ buffer, name, bpm, targetDeck: 'A' });
               setActiveMode('master-dj');
             }}
           />
@@ -248,6 +368,7 @@ export default function App() {
             pendingDeckTrack={pendingDeckTrack}
             onClearPendingDeckTrack={() => setPendingDeckTrack(null)}
             onUpdateProject={handleUpdateProject}
+            onRegisterAudioFile={registerAudioFileToLibrary}
           />
         )}
       </main>
@@ -257,7 +378,10 @@ export default function App() {
         projects={projects}
         activeProjectId={activeProject.id}
         onClose={() => setProjectsModalOpen(false)}
-        onSelectProject={(proj) => setActiveProject(proj)}
+        onSelectProject={(proj) => {
+          audioHub.stopActivePlayback();
+          setActiveProject(proj);
+        }}
         onCreateProject={handleCreateProject}
         onDuplicateProject={handleDuplicateProject}
         onDeleteProject={handleDeleteProject}

@@ -12,12 +12,20 @@ import {
 } from 'lucide-react';
 import { audioHub } from '../../audio/audioContext';
 import { createTrack, makeId, TRACK_COLORS } from '../../audio/defaultProject';
+import { globalAudio } from '../../audio/globalAudioManager';
 import { computeWaveformPeaks, freqToMidi, midiToNoteName } from '../../audio/musicTheory';
 import { DRUM_ROWS, triggerDrumHit, triggerSynthNote } from '../../audio/synthAndDrums';
 import { buildVocalFxChain, ensureAutoPitchWorklet, VocalChainController } from '../../audio/vocalFx';
 import { encodeAudioBufferToWav, renderProjectMixdown, triggerBlobDownload } from '../../audio/wavExporter';
 import { getAudioBlobFromDB, saveAudioBlobToDB } from '../../storage/projectDB';
-import { AudioClip, StudioProject, StudioTrack, SynthNoteEvent, TrackType } from '../../types/studio';
+import {
+  AudioClip,
+  SharedTrackEntry,
+  StudioProject,
+  StudioTrack,
+  SynthNoteEvent,
+  TrackType,
+} from '../../types/studio';
 import { TransportBar } from '../TransportBar';
 import { DrumMachineRack } from './DrumMachineRack';
 import { VirtualSynthRack } from './VirtualSynthRack';
@@ -28,6 +36,7 @@ interface StudioViewProps {
   saveStatus: 'saved' | 'saving';
   audioBufferMap: React.MutableRefObject<Map<string, AudioBuffer>>;
   onUpdateProject: (updater: (prev: StudioProject) => StudioProject) => void;
+  onRegisterAudioFile?: (file: File) => Promise<{ entry: SharedTrackEntry; buffer: AudioBuffer }>;
 }
 
 type RackTab = 'drums' | 'synth' | 'vocal';
@@ -39,6 +48,7 @@ export const StudioView: React.FC<StudioViewProps> = ({
   saveStatus,
   audioBufferMap,
   onUpdateProject,
+  onRegisterAudioFile,
 }) => {
   const [isPlaying, setIsPlaying] = useState(false);
   const [isRecording, setIsRecording] = useState(false);
@@ -348,6 +358,7 @@ export const StudioView: React.FC<StudioViewProps> = ({
           const src = ctx.createBufferSource();
           src.buffer = buf;
           src.connect(tGain);
+          globalAudio.registerSource('studio', src);
 
           if (clip.startSec >= startOffsetSec) {
             const delay = clip.startSec - startOffsetSec;
@@ -483,23 +494,25 @@ export const StudioView: React.FC<StudioViewProps> = ({
     rafRef.current = requestAnimationFrame(tick);
   }, [scheduleAudioClipsFrom]);
 
-  const handlePlay = useCallback(async () => {
-    const ctx = audioHub.getContext();
-    if (ctx.state !== 'running') {
-      await audioHub.resumeContext();
-    }
-    isPlayingRef.current = true;
-    setIsPlaying(true);
-    scheduleAudioClipsFrom(playheadRef.current);
-    startPlaybackLoop();
-  }, [scheduleAudioClipsFrom, startPlaybackLoop]);
-
   const handlePause = useCallback(() => {
     isPlayingRef.current = false;
     setIsPlaying(false);
     stopScheduledAudio();
     if (rafRef.current) cancelAnimationFrame(rafRef.current);
+    audioHub.releasePlayback('studio');
   }, [stopScheduledAudio]);
+
+  const handlePlay = useCallback(async () => {
+    const ctx = audioHub.getContext();
+    if (ctx.state !== 'running') {
+      await audioHub.resumeContext();
+    }
+    audioHub.claimPlayback('studio', handlePause);
+    isPlayingRef.current = true;
+    setIsPlaying(true);
+    scheduleAudioClipsFrom(playheadRef.current);
+    startPlaybackLoop();
+  }, [handlePause, scheduleAudioClipsFrom, startPlaybackLoop]);
 
   const getTimelineMaxSec = useCallback(() => {
     const proj = projectRef.current;
@@ -676,6 +689,7 @@ export const StudioView: React.FC<StudioViewProps> = ({
       await enableMic();
     }
 
+    audioHub.claimPlayback('studio', handleStop);
     recordedChunksRef.current = [];
     recordedMidiNotesRef.current = [];
     recordStartSecRef.current = playheadRef.current;
@@ -683,14 +697,20 @@ export const StudioView: React.FC<StudioViewProps> = ({
     setIsRecording(true);
 
     if (!isPlayingRef.current) {
-      await handlePlay();
+      isPlayingRef.current = true;
+      setIsPlaying(true);
+      scheduleAudioClipsFrom(playheadRef.current);
+      startPlaybackLoop();
     }
-  }, [enableMic, finalizeRecording, handlePlay, micActive, selectedTrackId]);
+  }, [enableMic, finalizeRecording, handleStop, micActive, scheduleAudioClipsFrom, selectedTrackId, startPlaybackLoop]);
 
   useEffect(() => {
     return () => {
+      isPlayingRef.current = false;
+      isRecordingRef.current = false;
       if (rafRef.current) cancelAnimationFrame(rafRef.current);
       stopScheduledAudio();
+      globalAudio.stopOwner('studio');
     };
   }, [stopScheduledAudio]);
 
@@ -704,14 +724,27 @@ export const StudioView: React.FC<StudioViewProps> = ({
   };
 
   const handleImportAudioFile = async (file: File) => {
-    const ctx = audioHub.getContext();
-    const arrayBuffer = await file.arrayBuffer();
-    const audioBuf = await ctx.decodeAudioData(arrayBuffer);
-    const blobId = makeId('imp');
-    await saveAudioBlobToDB(blobId, file, file.name);
-    audioBufferMap.current.set(blobId, audioBuf);
+    let blobId = makeId('imp');
+    let audioBuf: AudioBuffer;
+    let peaks: number[];
+    let trackTitle = file.name.replace(/\.[^.]+$/, '');
 
-    const newTrack = createTrack('audio', project.tracks.length, file.name.replace(/\.[^.]+$/, ''));
+    if (onRegisterAudioFile) {
+      const registered = await onRegisterAudioFile(file);
+      blobId = registered.entry.id;
+      audioBuf = registered.buffer;
+      peaks = registered.entry.peaks;
+      trackTitle = registered.entry.name;
+    } else {
+      const ctx = audioHub.getContext();
+      const arrayBuffer = await file.arrayBuffer();
+      audioBuf = await ctx.decodeAudioData(arrayBuffer);
+      await saveAudioBlobToDB(blobId, file, file.name);
+      audioBufferMap.current.set(blobId, audioBuf);
+      peaks = computeWaveformPeaks(audioBuf, 160);
+    }
+
+    const newTrack = createTrack('audio', project.tracks.length, trackTitle);
     newTrack.armed = false;
     newTrack.clips = [
       {
@@ -722,7 +755,7 @@ export const StudioView: React.FC<StudioViewProps> = ({
         durationSec: audioBuf.duration,
         sourceDurationSec: audioBuf.duration,
         audioBlobId: blobId,
-        peaks: computeWaveformPeaks(audioBuf, 160),
+        peaks,
       },
     ];
 

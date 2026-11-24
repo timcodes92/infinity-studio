@@ -14,6 +14,7 @@ import {
   Upload,
 } from 'lucide-react';
 import { audioHub } from '../../audio/audioContext';
+import { globalAudio } from '../../audio/globalAudioManager';
 import { computeWaveformPeaks, transposeKey } from '../../audio/musicTheory';
 import {
   analyzeChordsAndKey,
@@ -26,12 +27,13 @@ import {
 } from '../../audio/stemAnalyzer';
 import { encodeAudioBufferToWav, triggerBlobDownload } from '../../audio/wavExporter';
 import { getAudioBlobFromDB, saveAudioBlobToDB } from '../../storage/projectDB';
-import { StudioProject } from '../../types/studio';
+import { SharedTrackEntry, StudioProject } from '../../types/studio';
 import { ProUnlockedBadge } from '../ProUnlockedBadge';
 
 interface StemMixerViewProps {
   project: StudioProject;
   onUpdateProject: (updater: (prev: StudioProject) => StudioProject) => void;
+  onRegisterAudioFile?: (file: File) => Promise<{ entry: SharedTrackEntry; buffer: AudioBuffer }>;
   onSendBufferToDj: (buffer: AudioBuffer, name: string, bpm: number) => void;
 }
 
@@ -68,6 +70,7 @@ function formatClock(sec: number): string {
 export const StemMixerView: React.FC<StemMixerViewProps> = ({
   project,
   onUpdateProject,
+  onRegisterAudioFile,
   onSendBufferToDj,
 }) => {
   const [audioBuffer, setAudioBuffer] = useState<AudioBuffer | null>(null);
@@ -134,44 +137,22 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
   const loopBRef = useRef<number | null>(null);
   const abLoopRef = useRef(false);
   const rafRef = useRef<number | null>(null);
-  const lastFrameMsRef = useRef(0);
+  const playTokenRef = useRef(0);
+  const anchorCtxTimeRef = useRef(0);
+  const anchorOffsetSecRef = useRef(0);
 
-  speedRef.current = playbackSpeed;
+  const stemVolRef = useRef(stemVol);
+  const stemMuteRef = useRef(stemMute);
+  const stemSoloRef = useRef(stemSolo);
+  const pitchRef = useRef(pitchSemitones);
+
+  stemVolRef.current = stemVol;
+  stemMuteRef.current = stemMute;
+  stemSoloRef.current = stemSolo;
+  pitchRef.current = pitchSemitones;
   loopARef.current = loopA;
   loopBRef.current = loopB;
   abLoopRef.current = abLoopEnabled;
-
-  // Load saved stem audio from IndexedDB or synthesize demo track on first open
-  useEffect(() => {
-    let cancelled = false;
-    const initBuffer = async () => {
-      setIsLoading(true);
-      try {
-        const ctx = audioHub.getContext();
-        let loaded: AudioBuffer | null = null;
-        if (project.stemData.audioBlobId) {
-          const rec = await getAudioBlobFromDB(project.stemData.audioBlobId);
-          if (rec) {
-            const ab = await rec.blob.arrayBuffer();
-            loaded = await ctx.decodeAudioData(ab);
-          }
-        }
-        if (!loaded) {
-          loaded = await createDemoSongBuffer(ctx.sampleRate);
-        }
-        if (!cancelled) {
-          setAudioBuffer(loaded);
-          setPeaks(computeWaveformPeaks(loaded, 180));
-        }
-      } finally {
-        if (!cancelled) setIsLoading(false);
-      }
-    };
-    void initBuffer();
-    return () => {
-      cancelled = true;
-    };
-  }, [project.stemData.audioBlobId]);
 
   const stopSource = useCallback(() => {
     if (sourceNodeRef.current) {
@@ -188,25 +169,82 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
   const ensureGraph = useCallback(async () => {
     const ctx = audioHub.getContext();
     if (!stemGraphRef.current) {
-      await ensureStemPitchWorklet(ctx);
-      let pitchNode: AudioWorkletNode | null = null;
       try {
-        pitchNode = new AudioWorkletNode(ctx, 'granular-pitch-processor', {
-          numberOfInputs: 1,
-          numberOfOutputs: 1,
-          outputChannelCount: [2],
-          channelCount: 2,
-          channelCountMode: 'explicit',
-        });
+        await ensureStemPitchWorklet(ctx);
       } catch {
-        pitchNode = null;
+        // fallback cleanly without worklet if unavailable
       }
-      const graph = buildSixStemGraph(ctx, pitchNode);
-      graph.output.connect(audioHub.getMasterInput());
-      stemGraphRef.current = graph;
+      if (!stemGraphRef.current) {
+        let pitchNode: AudioWorkletNode | null = null;
+        try {
+          pitchNode = new AudioWorkletNode(ctx, 'granular-pitch-processor', {
+            numberOfInputs: 1,
+            numberOfOutputs: 1,
+            outputChannelCount: [2],
+            channelCount: 2,
+            channelCountMode: 'explicit',
+          });
+        } catch {
+          pitchNode = null;
+        }
+        const graph = buildSixStemGraph(ctx, pitchNode);
+        graph.output.connect(audioHub.getMasterInput());
+        stemGraphRef.current = graph;
+      }
     }
     return stemGraphRef.current;
   }, []);
+
+  // Load saved stem audio from IndexedDB or synthesize demo track on first open
+  useEffect(() => {
+    let cancelled = false;
+    const initBuffer = async () => {
+      setIsLoading(true);
+      playTokenRef.current += 1;
+      isPlayingRef.current = false;
+      setIsPlaying(false);
+      stopSource();
+      audioHub.releasePlayback('stems');
+      anchorOffsetSecRef.current = 0;
+      currentSecRef.current = 0;
+      setCurrentSec(0);
+      try {
+        const ctx = audioHub.getContext();
+        let loaded: AudioBuffer | null = null;
+        if (project.stemData.audioBlobId) {
+          const rec = await getAudioBlobFromDB(project.stemData.audioBlobId);
+          if (rec) {
+            const ab = await rec.blob.arrayBuffer();
+            loaded = await ctx.decodeAudioData(ab);
+          }
+        }
+        if (!loaded) {
+          loaded = await createDemoSongBuffer(ctx.sampleRate);
+        }
+        if (!cancelled) {
+          setAudioBuffer(loaded);
+          setPeaks(computeWaveformPeaks(loaded, 180));
+          void ensureGraph();
+        }
+      } finally {
+        if (!cancelled) setIsLoading(false);
+      }
+    };
+    void initBuffer();
+    return () => {
+      cancelled = true;
+    };
+  }, [project.stemData.audioBlobId, ensureGraph, stopSource]);
+
+  const getLivePlaybackSec = useCallback(() => {
+    if (!isPlayingRef.current || isScrubbingRef.current || !sourceNodeRef.current) {
+      return currentSecRef.current;
+    }
+    const ctx = audioHub.getContext();
+    const elapsedCtx = Math.max(0, ctx.currentTime - anchorCtxTimeRef.current);
+    const live = anchorOffsetSecRef.current + elapsedCtx * speedRef.current;
+    return audioBuffer ? Math.min(audioBuffer.duration, live) : live;
+  }, [audioBuffer]);
 
   // Push live stem gains whenever faders / M / S change
   useEffect(() => {
@@ -228,59 +266,99 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
     stemGraphRef.current?.setPitchSemitones(pitchSemitones);
   }, [pitchSemitones]);
 
-  // Push live playback speed
+  // Push live playback speed and re-anchor playhead offset smoothly
   useEffect(() => {
-    if (sourceNodeRef.current) {
+    if (isPlayingRef.current && sourceNodeRef.current) {
       const ctx = audioHub.getContext();
-      sourceNodeRef.current.playbackRate.setTargetAtTime(playbackSpeed, ctx.currentTime, 0.02);
+      const nowPos = getLivePlaybackSec();
+      anchorOffsetSecRef.current = nowPos;
+      anchorCtxTimeRef.current = ctx.currentTime;
+      currentSecRef.current = nowPos;
+      sourceNodeRef.current.playbackRate.setValueAtTime(playbackSpeed, ctx.currentTime);
     }
-  }, [playbackSpeed]);
+    speedRef.current = playbackSpeed;
+  }, [playbackSpeed, getLivePlaybackSec]);
 
-  const startFromOffset = useCallback(
-    async (offsetSec: number) => {
+  const launchSourceAtOffset = useCallback(
+    (graph: SixStemGraph, offsetSec: number) => {
       if (!audioBuffer) return;
       stopSource();
       const ctx = audioHub.getContext();
-      const graph = await ensureGraph();
+      const vols = stemVolRef.current;
+      const mutes = stemMuteRef.current;
+      const solos = stemSoloRef.current;
+      const hasSolo = Object.values(solos).some(Boolean);
 
-      const hasSolo = Object.values(stemSolo).some(Boolean);
       graph.setStemLevels({
-        vocals: (hasSolo ? stemSolo.vocals : !stemMute.vocals) ? stemVol.vocals : 0,
-        bass: (hasSolo ? stemSolo.bass : !stemMute.bass) ? stemVol.bass : 0,
-        drums: (hasSolo ? stemSolo.drums : !stemMute.drums) ? stemVol.drums : 0,
-        melody: (hasSolo ? stemSolo.melody : !stemMute.melody) ? stemVol.melody : 0,
-        percussion: (hasSolo ? stemSolo.percussion : !stemMute.percussion) ? stemVol.percussion : 0,
-        backing: (hasSolo ? stemSolo.backing : !stemMute.backing) ? stemVol.backing : 0,
+        vocals: (hasSolo ? solos.vocals : !mutes.vocals) ? vols.vocals : 0,
+        bass: (hasSolo ? solos.bass : !mutes.bass) ? vols.bass : 0,
+        drums: (hasSolo ? solos.drums : !mutes.drums) ? vols.drums : 0,
+        melody: (hasSolo ? solos.melody : !mutes.melody) ? vols.melody : 0,
+        percussion: (hasSolo ? solos.percussion : !mutes.percussion) ? vols.percussion : 0,
+        backing: (hasSolo ? solos.backing : !mutes.backing) ? vols.backing : 0,
       });
-      graph.setPitchSemitones(pitchSemitones);
+      graph.setPitchSemitones(pitchRef.current);
 
       const src = ctx.createBufferSource();
       src.buffer = audioBuffer;
       src.playbackRate.value = speedRef.current;
       src.connect(graph.input);
+      globalAudio.registerSource('stems', src);
 
-      const clamped = Math.max(0, Math.min(audioBuffer.duration - 0.05, offsetSec));
-      src.start(ctx.currentTime + 0.005, clamped);
-      sourceNodeRef.current = src;
+      const maxStart = Math.max(0, audioBuffer.duration - 0.05);
+      const clamped = Math.max(0, Math.min(maxStart, offsetSec));
+      const startCtxTime = ctx.currentTime + 0.005;
+      anchorCtxTimeRef.current = startCtxTime;
+      anchorOffsetSecRef.current = clamped;
       currentSecRef.current = clamped;
       setCurrentSec(clamped);
+
+      src.start(startCtxTime, clamped);
+      sourceNodeRef.current = src;
     },
-    [audioBuffer, ensureGraph, pitchSemitones, stemMute, stemSolo, stemVol, stopSource]
+    [audioBuffer, stopSource]
   );
 
-  // Playback & Meter RAF loop
+  const startFromOffset = useCallback(
+    async (offsetSec: number) => {
+      if (!audioBuffer) return;
+      const token = ++playTokenRef.current;
+      stopSource();
+      const ctx = audioHub.getContext();
+      if (ctx.state !== 'running') {
+        await audioHub.resumeContext();
+      }
+      const graph = stemGraphRef.current || (await ensureGraph());
+      if (token !== playTokenRef.current || !isPlayingRef.current || isScrubbingRef.current) {
+        return;
+      }
+      launchSourceAtOffset(graph, offsetSec);
+    },
+    [audioBuffer, ensureGraph, launchSourceAtOffset, stopSource]
+  );
+
+  const pausePlayback = useCallback(() => {
+    const livePos = getLivePlaybackSec();
+    playTokenRef.current += 1;
+    isPlayingRef.current = false;
+    setIsPlaying(false);
+    stopSource();
+    anchorOffsetSecRef.current = livePos;
+    currentSecRef.current = livePos;
+    setCurrentSec(livePos);
+    audioHub.releasePlayback('stems');
+  }, [getLivePlaybackSec, stopSource]);
+
+  // Playback & Meter RAF loop locked directly to Web Audio buffer offset
   useEffect(() => {
     if (!isPlaying) return;
-    lastFrameMsRef.current = performance.now();
 
-    const tick = (nowMs: number) => {
+    const tick = () => {
       if (!isPlayingRef.current || !audioBuffer) return;
-      const dt = Math.min(0.1, (nowMs - lastFrameMsRef.current) / 1000);
-      lastFrameMsRef.current = nowMs;
 
-      if (!isScrubbingRef.current) {
+      if (!isScrubbingRef.current && sourceNodeRef.current) {
         const prevSec = currentSecRef.current;
-        let next = prevSec + dt * speedRef.current;
+        let next = getLivePlaybackSec();
 
         if (
           abLoopRef.current &&
@@ -291,14 +369,20 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
           next >= loopBRef.current
         ) {
           next = loopARef.current;
-          void startFromOffset(next);
-        } else if (next >= audioBuffer.duration) {
-          next = 0;
+          if (stemGraphRef.current) {
+            launchSourceAtOffset(stemGraphRef.current, next);
+          } else {
+            void startFromOffset(next);
+          }
+        } else if (next >= audioBuffer.duration - 0.03) {
+          playTokenRef.current += 1;
           isPlayingRef.current = false;
           setIsPlaying(false);
           stopSource();
-          setCurrentSec(0);
+          anchorOffsetSecRef.current = 0;
           currentSecRef.current = 0;
+          setCurrentSec(0);
+          audioHub.releasePlayback('stems');
           return;
         }
 
@@ -336,50 +420,67 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
     return () => {
       if (rafRef.current) cancelAnimationFrame(rafRef.current);
     };
-  }, [isPlaying, audioBuffer, startFromOffset, stopSource]);
+  }, [isPlaying, audioBuffer, getLivePlaybackSec, launchSourceAtOffset, startFromOffset, stopSource]);
 
   useEffect(() => {
     return () => {
+      playTokenRef.current += 1;
+      isPlayingRef.current = false;
+      if (rafRef.current) cancelAnimationFrame(rafRef.current);
       stopSource();
       stemGraphRef.current?.dispose();
       stemGraphRef.current = null;
+      globalAudio.stopOwner('stems');
     };
   }, [stopSource]);
 
   const handlePlayPause = async () => {
     if (!audioBuffer) return;
+    if (isPlayingRef.current) {
+      pausePlayback();
+      return;
+    }
     const ctx = audioHub.getContext();
     if (ctx.state !== 'running') {
       await audioHub.resumeContext();
     }
-    if (isPlaying) {
-      isPlayingRef.current = false;
-      setIsPlaying(false);
-      stopSource();
-    } else {
-      isPlayingRef.current = true;
-      setIsPlaying(true);
-      await startFromOffset(currentSecRef.current);
-    }
+    audioHub.claimPlayback('stems', pausePlayback);
+    isPlayingRef.current = true;
+    setIsPlaying(true);
+    await startFromOffset(currentSecRef.current);
   };
 
   const handleStop = () => {
+    playTokenRef.current += 1;
     isPlayingRef.current = false;
     setIsPlaying(false);
     stopSource();
+    anchorOffsetSecRef.current = 0;
     currentSecRef.current = 0;
     setCurrentSec(0);
     setStemMeters({ vocals: 0, bass: 0, drums: 0, melody: 0, percussion: 0, backing: 0 });
+    audioHub.releasePlayback('stems');
   };
 
   const handleSeek = async (sec: number) => {
     if (!audioBuffer) return;
-    const clamped = Math.max(0, Math.min(audioBuffer.duration, sec));
+    const maxSec = isPlayingRef.current
+      ? Math.max(0, audioBuffer.duration - 0.06)
+      : audioBuffer.duration;
+    const clamped = Math.max(0, Math.min(maxSec, sec));
+    anchorOffsetSecRef.current = clamped;
+    anchorCtxTimeRef.current = audioHub.getContext().currentTime;
     currentSecRef.current = clamped;
     setCurrentSec(clamped);
-    lastFrameMsRef.current = performance.now();
+
     if (isPlayingRef.current) {
-      await startFromOffset(clamped);
+      const ctx = audioHub.getContext();
+      if (ctx.state === 'running' && stemGraphRef.current) {
+        playTokenRef.current += 1;
+        launchSourceAtOffset(stemGraphRef.current, clamped);
+      } else {
+        await startFromOffset(clamped);
+      }
     }
   };
 
@@ -394,16 +495,19 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
     };
 
     isScrubbingRef.current = true;
+    playTokenRef.current += 1;
     if (isPlayingRef.current) {
       stopSource();
     }
 
     const firstSec = calcSec(clientX);
+    anchorOffsetSecRef.current = firstSec;
     currentSecRef.current = firstSec;
     setCurrentSec(firstSec);
 
     const onMove = (ev: PointerEvent) => {
       const nextSec = calcSec(ev.clientX);
+      anchorOffsetSecRef.current = nextSec;
       currentSecRef.current = nextSec;
       setCurrentSec(nextSec);
     };
@@ -425,13 +529,25 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
     setIsLoading(true);
     handleStop();
     try {
-      const ctx = audioHub.getContext();
-      const ab = await file.arrayBuffer();
-      const decoded = await ctx.decodeAudioData(ab);
-      const blobId = `stem_${Date.now().toString(36)}`;
-      await saveAudioBlobToDB(blobId, file, file.name);
+      let decoded: AudioBuffer;
+      let blobId = `stem_${Date.now().toString(36)}`;
+      let trackName = file.name.replace(/\.[^.]+$/, '');
+      let bpm = 120;
 
-      const bpm = detectBpmFromBuffer(decoded);
+      if (onRegisterAudioFile) {
+        const registered = await onRegisterAudioFile(file);
+        decoded = registered.buffer;
+        blobId = registered.entry.id;
+        trackName = registered.entry.name;
+        bpm = registered.entry.bpm;
+      } else {
+        const ctx = audioHub.getContext();
+        const ab = await file.arrayBuffer();
+        decoded = await ctx.decodeAudioData(ab);
+        await saveAudioBlobToDB(blobId, file, file.name);
+        bpm = detectBpmFromBuffer(decoded);
+      }
+
       const { key, scale, chords } = analyzeChordsAndKey(decoded, bpm);
 
       setAudioBuffer(decoded);
@@ -444,7 +560,7 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
         ...prev,
         stemData: {
           ...prev.stemData,
-          trackName: file.name.replace(/\.[^.]+$/, ''),
+          trackName,
           audioBlobId: blobId,
           detectedBpm: bpm,
           detectedKey: key,
@@ -661,7 +777,7 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
             </button>
             <button
               type="button"
-              onClick={() => void handleSeek(currentSecRef.current - 5)}
+              onClick={() => void handleSeek(getLivePlaybackSec() - 5)}
               disabled={!audioBuffer || isLoading}
               title="Step Back 5 Seconds (-5s)"
               aria-label="Step Back 5 Seconds"
@@ -689,7 +805,7 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
             </button>
             <button
               type="button"
-              onClick={() => void handleSeek(currentSecRef.current + 5)}
+              onClick={() => void handleSeek(getLivePlaybackSec() + 5)}
               disabled={!audioBuffer || isLoading}
               title="Step Forward 5 Seconds (+5s)"
               aria-label="Step Forward 5 Seconds"
