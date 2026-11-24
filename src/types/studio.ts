@@ -97,6 +97,8 @@ export interface ChordEvent {
   chord: string;
 }
 
+export type SixStemKey = 'vocals' | 'bass' | 'drums' | 'melody' | 'percussion' | 'backing';
+
 export interface StemMixerData {
   trackName: string;
   audioBlobId?: string;
@@ -105,6 +107,22 @@ export interface StemMixerData {
   detectedScale: MusicalScale;
   chords: ChordEvent[];
   lyrics: string;
+  stemVol?: Record<SixStemKey, number>;
+  stemMute?: Record<SixStemKey, boolean>;
+  stemSolo?: Record<SixStemKey, boolean>;
+  pitchSemitones?: number;
+  playbackSpeed?: number;
+}
+
+export interface DJDeckPersistedState {
+  blobId?: string;
+  name: string;
+  bpm: number;
+  rate?: number;
+  gain?: number;
+  eqLow?: number;
+  eqMid?: number;
+  eqHigh?: number;
 }
 
 export interface SharedTrackEntry {
@@ -134,4 +152,8 @@ export interface StudioProject {
   tracks: StudioTrack[];
   mastering: MasteringSettings;
   stemData: StemMixerData;
+  djDecks?: {
+    deckA?: DJDeckPersistedState;
+    deckB?: DJDeckPersistedState;
+  };
 }

@@ -32,12 +32,32 @@ import { ProUnlockedBadge } from '../ProUnlockedBadge';
 
 interface StemMixerViewProps {
   project: StudioProject;
+  audioBufferMap: React.MutableRefObject<Map<string, AudioBuffer>>;
+  isVisible?: boolean;
   onUpdateProject: (updater: (prev: StudioProject) => StudioProject) => void;
   onRegisterAudioFile?: (file: File) => Promise<{ entry: SharedTrackEntry; buffer: AudioBuffer }>;
-  onSendBufferToDj: (buffer: AudioBuffer, name: string, bpm: number) => void;
+  onSendBufferToDj: (buffer: AudioBuffer, name: string, bpm: number, blobId?: string) => void;
 }
 
 type StemId = SixStemId;
+
+const DEFAULT_STEM_VOL: Record<StemId, number> = {
+  vocals: 1,
+  bass: 1,
+  drums: 1,
+  melody: 1,
+  percussion: 1,
+  backing: 1,
+};
+
+const DEFAULT_STEM_FLAGS: Record<StemId, boolean> = {
+  vocals: false,
+  bass: false,
+  drums: false,
+  melody: false,
+  percussion: false,
+  backing: false,
+};
 
 const STEM_META: { id: StemId; label: string; color: string; desc: string }[] = [
   { id: 'vocals', label: 'Lead Vocals', color: '#00E5FF', desc: 'Center-channel isolation & vocal formant' },
@@ -69,6 +89,8 @@ function formatClock(sec: number): string {
 
 export const StemMixerView: React.FC<StemMixerViewProps> = ({
   project,
+  audioBufferMap,
+  isVisible = true,
   onUpdateProject,
   onRegisterAudioFile,
   onSendBufferToDj,
@@ -79,31 +101,16 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
   const [isPlaying, setIsPlaying] = useState(false);
   const [currentSec, setCurrentSec] = useState(0);
 
-  // 6-Stem controls
-  const [stemVol, setStemVol] = useState<Record<StemId, number>>({
-    vocals: 1,
-    bass: 1,
-    drums: 1,
-    melody: 1,
-    percussion: 1,
-    backing: 1,
-  });
-  const [stemMute, setStemMute] = useState<Record<StemId, boolean>>({
-    vocals: false,
-    bass: false,
-    drums: false,
-    melody: false,
-    percussion: false,
-    backing: false,
-  });
-  const [stemSolo, setStemSolo] = useState<Record<StemId, boolean>>({
-    vocals: false,
-    bass: false,
-    drums: false,
-    melody: false,
-    percussion: false,
-    backing: false,
-  });
+  // 6-Stem controls (initialized from persisted project.stemData)
+  const [stemVol, setStemVol] = useState<Record<StemId, number>>(
+    () => project.stemData.stemVol || { ...DEFAULT_STEM_VOL }
+  );
+  const [stemMute, setStemMute] = useState<Record<StemId, boolean>>(
+    () => project.stemData.stemMute || { ...DEFAULT_STEM_FLAGS }
+  );
+  const [stemSolo, setStemSolo] = useState<Record<StemId, boolean>>(
+    () => project.stemData.stemSolo || { ...DEFAULT_STEM_FLAGS }
+  );
   const [stemMeters, setStemMeters] = useState<Record<StemId, number>>({
     vocals: 0,
     bass: 0,
@@ -114,8 +121,12 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
   });
 
   // Pitch (-12..+12) & Speed (0.5x..1.5x)
-  const [pitchSemitones, setPitchSemitones] = useState(0);
-  const [playbackSpeed, setPlaybackSpeed] = useState(1.0);
+  const [pitchSemitones, setPitchSemitones] = useState(
+    () => project.stemData.pitchSemitones ?? 0
+  );
+  const [playbackSpeed, setPlaybackSpeed] = useState(
+    () => project.stemData.playbackSpeed ?? 1.0
+  );
 
   // A/B Section Looping
   const [loopA, setLoopA] = useState<number | null>(null);
@@ -145,14 +156,49 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
   const stemMuteRef = useRef(stemMute);
   const stemSoloRef = useRef(stemSolo);
   const pitchRef = useRef(pitchSemitones);
+  const isVisibleRef = useRef(isVisible);
+  const loadedProjectIdRef = useRef(project.id);
+  const trackNameRef = useRef(project.stemData.trackName);
 
   stemVolRef.current = stemVol;
   stemMuteRef.current = stemMute;
   stemSoloRef.current = stemSolo;
   pitchRef.current = pitchSemitones;
+  isVisibleRef.current = isVisible;
+  trackNameRef.current = project.stemData.trackName;
   loopARef.current = loopA;
   loopBRef.current = loopB;
   abLoopRef.current = abLoopEnabled;
+
+  // Restore saved stem mixer splits when switching active project
+  useEffect(() => {
+    if (loadedProjectIdRef.current !== project.id) {
+      loadedProjectIdRef.current = project.id;
+      setStemVol(project.stemData.stemVol || { ...DEFAULT_STEM_VOL });
+      setStemMute(project.stemData.stemMute || { ...DEFAULT_STEM_FLAGS });
+      setStemSolo(project.stemData.stemSolo || { ...DEFAULT_STEM_FLAGS });
+      setPitchSemitones(project.stemData.pitchSemitones ?? 0);
+      setPlaybackSpeed(project.stemData.playbackSpeed ?? 1.0);
+    }
+  }, [project.id, project.stemData]);
+
+  // Persist stem mixer splits, pitch, and speed into project IndexedDB state
+  useEffect(() => {
+    const t = window.setTimeout(() => {
+      onUpdateProject((prev) => ({
+        ...prev,
+        stemData: {
+          ...prev.stemData,
+          stemVol,
+          stemMute,
+          stemSolo,
+          pitchSemitones,
+          playbackSpeed,
+        },
+      }));
+    }, 180);
+    return () => window.clearTimeout(t);
+  }, [stemVol, stemMute, stemSolo, pitchSemitones, playbackSpeed, onUpdateProject]);
 
   const stopSource = useCallback(() => {
     if (sourceNodeRef.current) {
@@ -195,7 +241,7 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
     return stemGraphRef.current;
   }, []);
 
-  // Load saved stem audio from IndexedDB or synthesize demo track on first open
+  // Load saved stem audio from top-level media pool / IndexedDB or synthesize demo track
   useEffect(() => {
     let cancelled = false;
     const initBuffer = async () => {
@@ -204,18 +250,23 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
       isPlayingRef.current = false;
       setIsPlaying(false);
       stopSource();
-      audioHub.releasePlayback('stems');
+      globalAudio.clearOwner('stems');
       anchorOffsetSecRef.current = 0;
       currentSecRef.current = 0;
       setCurrentSec(0);
       try {
         const ctx = audioHub.getContext();
         let loaded: AudioBuffer | null = null;
-        if (project.stemData.audioBlobId) {
-          const rec = await getAudioBlobFromDB(project.stemData.audioBlobId);
-          if (rec) {
-            const ab = await rec.blob.arrayBuffer();
-            loaded = await ctx.decodeAudioData(ab);
+        const blobId = project.stemData.audioBlobId;
+        if (blobId) {
+          loaded = audioBufferMap.current.get(blobId) || null;
+          if (!loaded) {
+            const rec = await getAudioBlobFromDB(blobId);
+            if (rec) {
+              const ab = await rec.blob.arrayBuffer();
+              loaded = await ctx.decodeAudioData(ab);
+              audioBufferMap.current.set(blobId, loaded);
+            }
           }
         }
         if (!loaded) {
@@ -234,7 +285,7 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [project.stemData.audioBlobId, ensureGraph, stopSource]);
+  }, [project.id, project.stemData.audioBlobId, audioBufferMap, ensureGraph, stopSource]);
 
   const getLivePlaybackSec = useCallback(() => {
     if (!isPlayingRef.current || isScrubbingRef.current || !sourceNodeRef.current) {
@@ -346,8 +397,11 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
     anchorOffsetSecRef.current = livePos;
     currentSecRef.current = livePos;
     setCurrentSec(livePos);
-    audioHub.releasePlayback('stems');
-  }, [getLivePlaybackSec, stopSource]);
+    globalAudio.release('stems');
+    if (audioBuffer) {
+      globalAudio.syncProgress('stems', livePos, audioBuffer.duration, false);
+    }
+  }, [audioBuffer, getLivePlaybackSec, stopSource]);
 
   // Playback & Meter RAF loop locked directly to Web Audio buffer offset
   useEffect(() => {
@@ -382,17 +436,18 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
           anchorOffsetSecRef.current = 0;
           currentSecRef.current = 0;
           setCurrentSec(0);
-          audioHub.releasePlayback('stems');
+          globalAudio.clearOwner('stems');
           return;
         }
 
         currentSecRef.current = next;
         setCurrentSec(next);
+        globalAudio.syncProgress('stems', next, audioBuffer.duration, true);
       }
 
-      // Update 6-stem meters
+      // Update 6-stem meters only when visible
       const graph = stemGraphRef.current;
-      if (graph) {
+      if (graph && isVisibleRef.current) {
         const readPeak = (an: AnalyserNode) => {
           const arr = new Float32Array(an.fftSize);
           an.getFloatTimeDomainData(arr);
@@ -444,7 +499,16 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
     if (ctx.state !== 'running') {
       await audioHub.resumeContext();
     }
-    audioHub.claimPlayback('stems', pausePlayback);
+    globalAudio.claim('stems', pausePlayback, {
+      title: trackNameRef.current,
+      subtitle: 'AI 6-Stem Isolator',
+      returnLabel: 'Return to Mixer',
+      currentSec: currentSecRef.current,
+      durationSec: audioBuffer.duration,
+      isPlaying: true,
+      onTogglePlay: () => void handlePlayPause(),
+      onSeek: (sec) => void handleSeek(sec),
+    });
     isPlayingRef.current = true;
     setIsPlaying(true);
     await startFromOffset(currentSecRef.current);
@@ -459,7 +523,7 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
     currentSecRef.current = 0;
     setCurrentSec(0);
     setStemMeters({ vocals: 0, bass: 0, drums: 0, melody: 0, percussion: 0, backing: 0 });
-    audioHub.releasePlayback('stems');
+    globalAudio.clearOwner('stems');
   };
 
   const handleSeek = async (sec: number) => {
@@ -472,6 +536,7 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
     anchorCtxTimeRef.current = audioHub.getContext().currentTime;
     currentSecRef.current = clamped;
     setCurrentSec(clamped);
+    globalAudio.syncProgress('stems', clamped, audioBuffer.duration, isPlayingRef.current);
 
     if (isPlayingRef.current) {
       const ctx = audioHub.getContext();
@@ -741,7 +806,8 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
                   onSendBufferToDj(
                     audioBuffer,
                     project.stemData.trackName,
-                    project.stemData.detectedBpm
+                    project.stemData.detectedBpm,
+                    project.stemData.audioBlobId
                   )
                 }
                 className="px-3 py-2 rounded bg-white/5 hover:bg-white/10 border border-white/10 text-xs font-medium text-slate-200 cursor-pointer"

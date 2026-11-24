@@ -1,10 +1,11 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { audioHub } from './audio/audioContext';
 import { createStarterProject, createTrack, makeId } from './audio/defaultProject';
-import { globalAudio } from './audio/globalAudioManager';
+import { globalAudio, PlaybackOwner } from './audio/globalAudioManager';
 import { computeWaveformPeaks } from './audio/musicTheory';
 import { analyzeChordsAndKey, detectBpmFromBuffer } from './audio/stemAnalyzer';
 import { encodeAudioBufferToWav, renderProjectMixdown, triggerBlobDownload } from './audio/wavExporter';
+import { GlobalMiniPlayer } from './components/GlobalMiniPlayer';
 import { Header } from './components/Header';
 import { MasteringDjView } from './components/masterdj/MasteringDjView';
 import { ProjectsModal } from './components/ProjectsModal';
@@ -37,6 +38,7 @@ export default function App() {
     name: string;
     bpm: number;
     targetDeck?: 'A' | 'B';
+    blobId?: string;
   } | null>(null);
 
   const audioBufferMap = useRef<Map<string, AudioBuffer>>(new Map());
@@ -44,6 +46,7 @@ export default function App() {
   const saveTimerRef = useRef<number | null>(null);
   const [isExportingDrawer, setIsExportingDrawer] = useState(false);
   const isOnline = useOnlineStatus();
+  const miniSnapshot = useSyncExternalStore(globalAudio.subscribe, globalAudio.getSnapshot);
 
   // Load projects and shared track library from IndexedDB on initial mount
   useEffect(() => {
@@ -108,7 +111,6 @@ export default function App() {
   }, []);
 
   const handleChangeMode = useCallback((mode: StudioMode) => {
-    globalAudio.stopAll();
     setActiveMode(mode);
   }, []);
 
@@ -216,7 +218,6 @@ export default function App() {
         tracks: [...prev.tracks, newTrack],
       }));
       if (activeMode !== 'studio') {
-        globalAudio.stopAll();
         setActiveMode('studio');
       }
     },
@@ -241,7 +242,6 @@ export default function App() {
         },
       }));
       if (activeMode !== 'stems') {
-        globalAudio.stopAll();
         setActiveMode('stems');
       }
     },
@@ -253,7 +253,6 @@ export default function App() {
       const buffer = await resolveSharedBuffer(entry);
       if (!buffer) return;
       if (activeMode !== 'master-dj') {
-        globalAudio.stopAll();
         setActiveMode('master-dj');
       }
       setPendingDeckTrack({
@@ -261,6 +260,7 @@ export default function App() {
         name: entry.name,
         bpm: entry.bpm,
         targetDeck: deck,
+        blobId: entry.id,
       });
     },
     [activeMode, resolveSharedBuffer]
@@ -277,7 +277,13 @@ export default function App() {
     if (activeMode === 'stems') {
       await handleSplitStemsFromLibrary(entry);
     } else if (activeMode === 'master-dj') {
-      setPendingDeckTrack({ buffer, name: entry.name, bpm: entry.bpm, targetDeck: 'A' });
+      setPendingDeckTrack({
+        buffer,
+        name: entry.name,
+        bpm: entry.bpm,
+        targetDeck: 'A',
+        blobId: entry.id,
+      });
     } else {
       await handleAddLibraryTrackToStudio(entry);
     }
@@ -302,6 +308,13 @@ export default function App() {
       </div>
     );
   }
+
+  const currentTabOwner: PlaybackOwner =
+    activeMode === 'studio' ? 'studio' : activeMode === 'stems' ? 'stems' : 'dj';
+  const showMiniPlayer =
+    Boolean(miniSnapshot.owner) &&
+    miniSnapshot.owner !== currentTabOwner &&
+    !miniSnapshot.dismissed;
 
   return (
     <div className="min-h-screen w-full max-w-full overflow-x-hidden bg-[#0B0D11] text-[#F1F5F9] flex flex-col">
@@ -337,8 +350,12 @@ export default function App() {
         onRemoveTrack={handleDeleteLibraryTrack}
       />
 
-      <main className="flex-1 w-full max-w-full overflow-x-hidden">
-        {activeMode === 'studio' && (
+      <main
+        className={`flex-1 flex flex-col w-full max-w-full overflow-x-hidden ${
+          showMiniPlayer ? 'pb-24 sm:pb-20' : ''
+        }`}
+      >
+        <div className={activeMode === 'studio' ? 'flex-1 flex flex-col min-w-0' : 'hidden'}>
           <StudioView
             project={activeProject}
             saveStatus={saveStatus}
@@ -346,32 +363,36 @@ export default function App() {
             onUpdateProject={handleUpdateProject}
             onRegisterAudioFile={registerAudioFileToLibrary}
           />
-        )}
+        </div>
 
-        {activeMode === 'stems' && (
+        <div className={activeMode === 'stems' ? 'flex-1 flex flex-col min-w-0' : 'hidden'}>
           <StemMixerView
             project={activeProject}
+            audioBufferMap={audioBufferMap}
+            isVisible={activeMode === 'stems'}
             onUpdateProject={handleUpdateProject}
             onRegisterAudioFile={registerAudioFileToLibrary}
-            onSendBufferToDj={(buffer, name, bpm) => {
-              globalAudio.stopAll();
-              setPendingDeckTrack({ buffer, name, bpm, targetDeck: 'A' });
+            onSendBufferToDj={(buffer, name, bpm, blobId) => {
+              setPendingDeckTrack({ buffer, name, bpm, targetDeck: 'A', blobId });
               setActiveMode('master-dj');
             }}
           />
-        )}
+        </div>
 
-        {activeMode === 'master-dj' && (
+        <div className={activeMode === 'master-dj' ? 'flex-1 flex flex-col min-w-0' : 'hidden'}>
           <MasteringDjView
             project={activeProject}
             audioBufferMap={audioBufferMap}
             pendingDeckTrack={pendingDeckTrack}
+            isVisible={activeMode === 'master-dj'}
             onClearPendingDeckTrack={() => setPendingDeckTrack(null)}
             onUpdateProject={handleUpdateProject}
             onRegisterAudioFile={registerAudioFileToLibrary}
           />
-        )}
+        </div>
       </main>
+
+      <GlobalMiniPlayer activeMode={activeMode} onReturnToMode={handleChangeMode} />
 
       <ProjectsModal
         isOpen={projectsModalOpen}
@@ -388,7 +409,11 @@ export default function App() {
       />
 
       {!isOnline && (
-        <div className="fixed bottom-4 left-4 z-50 rounded bg-amber-500/95 px-3 py-1.5 text-xs font-semibold text-[#0B0D11] shadow-lg">
+        <div
+          className={`fixed ${
+            showMiniPlayer ? 'bottom-24 sm:bottom-20' : 'bottom-4'
+          } left-4 z-50 rounded bg-amber-500/95 px-3 py-1.5 text-xs font-semibold text-[#0B0D11] shadow-lg`}
+        >
           Offline Mode — Local IndexedDB studio active
         </div>
       )}

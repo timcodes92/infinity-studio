@@ -377,6 +377,17 @@ export const StudioView: React.FC<StudioViewProps> = ({
     [audioBufferMap, stopScheduledAudio]
   );
 
+  const getTimelineMaxSec = useCallback(() => {
+    const proj = projectRef.current;
+    const bSec = (60 / proj.bpm) * 4;
+    const maxClip = proj.tracks.reduce(
+      (max, tr) => Math.max(max, ...tr.clips.map((c) => c.startSec + c.durationSec)),
+      16
+    );
+    const bars = Math.max(16, Math.ceil((maxClip + 8) / bSec));
+    return bars * bSec;
+  }, []);
+
   // Playback loop (advances playhead, triggers metronome, drum steps, synth clip notes, handles loop region)
   const startPlaybackLoop = useCallback(() => {
     if (rafRef.current) cancelAnimationFrame(rafRef.current);
@@ -418,6 +429,7 @@ export const StudioView: React.FC<StudioViewProps> = ({
 
       playheadRef.current = nextSec;
       setPlayheadSec(nextSec);
+      globalAudio.syncProgress('studio', nextSec, getTimelineMaxSec(), true);
 
       const ctx = audioHub.getContext();
       const masterIn = audioHub.getMasterInput();
@@ -492,42 +504,12 @@ export const StudioView: React.FC<StudioViewProps> = ({
     };
 
     rafRef.current = requestAnimationFrame(tick);
-  }, [scheduleAudioClipsFrom]);
-
-  const handlePause = useCallback(() => {
-    isPlayingRef.current = false;
-    setIsPlaying(false);
-    stopScheduledAudio();
-    if (rafRef.current) cancelAnimationFrame(rafRef.current);
-    audioHub.releasePlayback('studio');
-  }, [stopScheduledAudio]);
-
-  const handlePlay = useCallback(async () => {
-    const ctx = audioHub.getContext();
-    if (ctx.state !== 'running') {
-      await audioHub.resumeContext();
-    }
-    audioHub.claimPlayback('studio', handlePause);
-    isPlayingRef.current = true;
-    setIsPlaying(true);
-    scheduleAudioClipsFrom(playheadRef.current);
-    startPlaybackLoop();
-  }, [handlePause, scheduleAudioClipsFrom, startPlaybackLoop]);
-
-  const getTimelineMaxSec = useCallback(() => {
-    const proj = projectRef.current;
-    const bSec = (60 / proj.bpm) * 4;
-    const maxClip = proj.tracks.reduce(
-      (max, tr) => Math.max(max, ...tr.clips.map((c) => c.startSec + c.durationSec)),
-      16
-    );
-    const bars = Math.max(16, Math.ceil((maxClip + 8) / bSec));
-    return bars * bSec;
-  }, []);
+  }, [getTimelineMaxSec, scheduleAudioClipsFrom]);
 
   const seekToSec = useCallback(
     (sec: number) => {
-      const clamped = Math.max(0, Math.min(getTimelineMaxSec(), sec));
+      const maxSec = getTimelineMaxSec();
+      const clamped = Math.max(0, Math.min(maxSec, sec));
       playheadRef.current = clamped;
       setPlayheadSec(clamped);
       const stepSec = 60 / projectRef.current.bpm / 4;
@@ -538,9 +520,43 @@ export const StudioView: React.FC<StudioViewProps> = ({
       if (isPlayingRef.current) {
         scheduleAudioClipsFrom(clamped);
       }
+      globalAudio.syncProgress('studio', clamped, maxSec, isPlayingRef.current);
     },
     [getTimelineMaxSec, scheduleAudioClipsFrom]
   );
+
+  const handlePause = useCallback(() => {
+    isPlayingRef.current = false;
+    setIsPlaying(false);
+    stopScheduledAudio();
+    if (rafRef.current) cancelAnimationFrame(rafRef.current);
+    globalAudio.release('studio');
+  }, [stopScheduledAudio]);
+
+  const handlePlay = useCallback(async () => {
+    const ctx = audioHub.getContext();
+    if (ctx.state !== 'running') {
+      await audioHub.resumeContext();
+    }
+    const maxSec = getTimelineMaxSec();
+    globalAudio.claim('studio', handlePause, {
+      title: projectRef.current.name,
+      subtitle: 'Multi-Track Studio',
+      returnLabel: 'Return to Studio',
+      currentSec: playheadRef.current,
+      durationSec: maxSec,
+      isPlaying: true,
+      onTogglePlay: () => {
+        if (isPlayingRef.current) handlePause();
+        else void handlePlay();
+      },
+      onSeek: (sec) => seekToSec(sec),
+    });
+    isPlayingRef.current = true;
+    setIsPlaying(true);
+    scheduleAudioClipsFrom(playheadRef.current);
+    startPlaybackLoop();
+  }, [getTimelineMaxSec, handlePause, scheduleAudioClipsFrom, seekToSec, startPlaybackLoop]);
 
   const beginScrub = useCallback(
     (clientX: number, timelineEl: HTMLElement | null) => {
@@ -668,6 +684,7 @@ export const StudioView: React.FC<StudioViewProps> = ({
     playheadRef.current = 0;
     setPlayheadSec(0);
     setActiveStep(0);
+    globalAudio.clearOwner('studio');
   }, [finalizeRecording, handlePause]);
 
   const handleToggleRecord = useCallback(async () => {
@@ -689,7 +706,16 @@ export const StudioView: React.FC<StudioViewProps> = ({
       await enableMic();
     }
 
-    audioHub.claimPlayback('studio', handleStop);
+    globalAudio.claim('studio', handleStop, {
+      title: projectRef.current.name,
+      subtitle: 'Multi-Track Studio (REC)',
+      returnLabel: 'Return to Studio',
+      currentSec: playheadRef.current,
+      durationSec: getTimelineMaxSec(),
+      isPlaying: true,
+      onTogglePlay: handleStop,
+      onSeek: (sec) => seekToSec(sec),
+    });
     recordedChunksRef.current = [];
     recordedMidiNotesRef.current = [];
     recordStartSecRef.current = playheadRef.current;
@@ -702,7 +728,17 @@ export const StudioView: React.FC<StudioViewProps> = ({
       scheduleAudioClipsFrom(playheadRef.current);
       startPlaybackLoop();
     }
-  }, [enableMic, finalizeRecording, handleStop, micActive, scheduleAudioClipsFrom, selectedTrackId, startPlaybackLoop]);
+  }, [
+    enableMic,
+    finalizeRecording,
+    getTimelineMaxSec,
+    handleStop,
+    micActive,
+    scheduleAudioClipsFrom,
+    seekToSec,
+    selectedTrackId,
+    startPlaybackLoop,
+  ]);
 
   useEffect(() => {
     return () => {

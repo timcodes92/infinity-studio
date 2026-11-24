@@ -27,13 +27,27 @@ import {
   detectBpmFromBuffer,
 } from '../../audio/stemAnalyzer';
 import { encodeAudioBufferToWav, renderProjectMixdown, triggerBlobDownload } from '../../audio/wavExporter';
-import { MasteringPresetId, MasteringSettings, SharedTrackEntry, StudioProject } from '../../types/studio';
+import { getAudioBlobFromDB, saveAudioBlobToDB } from '../../storage/projectDB';
+import {
+  DJDeckPersistedState,
+  MasteringPresetId,
+  MasteringSettings,
+  SharedTrackEntry,
+  StudioProject,
+} from '../../types/studio';
 import { ProUnlockedBadge } from '../ProUnlockedBadge';
 
 interface MasteringDjViewProps {
   project: StudioProject;
   audioBufferMap: React.MutableRefObject<Map<string, AudioBuffer>>;
-  pendingDeckTrack: { buffer: AudioBuffer; name: string; bpm: number; targetDeck?: 'A' | 'B' } | null;
+  pendingDeckTrack: {
+    buffer: AudioBuffer;
+    name: string;
+    bpm: number;
+    targetDeck?: 'A' | 'B';
+    blobId?: string;
+  } | null;
+  isVisible?: boolean;
   onClearPendingDeckTrack: () => void;
   onUpdateProject: (updater: (prev: StudioProject) => StudioProject) => void;
   onRegisterAudioFile?: (file: File) => Promise<{ entry: SharedTrackEntry; buffer: AudioBuffer }>;
@@ -81,6 +95,7 @@ export const MasteringDjView: React.FC<MasteringDjViewProps> = ({
   project,
   audioBufferMap,
   pendingDeckTrack,
+  isVisible = true,
   onClearPendingDeckTrack,
   onUpdateProject,
   onRegisterAudioFile,
@@ -108,6 +123,15 @@ export const MasteringDjView: React.FC<MasteringDjViewProps> = ({
   deckARef.current = deckA;
   deckBRef.current = deckB;
 
+  const isVisibleRef = useRef(isVisible);
+  isVisibleRef.current = isVisible;
+
+  const primaryDeckRef = useRef<'A' | 'B'>('A');
+  const deckBlobIdRef = useRef<{ A?: string; B?: string }>({});
+  const deckLoadVersionRef = useRef<{ A: number; B: number }>({ A: 0, B: 0 });
+  const hydratedProjectIdRef = useRef<string | null>(null);
+  const deckPersistTimerRef = useRef<number | null>(null);
+
   const deckPlayTokenRef = useRef<{ A: number; B: number }>({ A: 0, B: 0 });
   const deckScrubbingRef = useRef<{ A: boolean; B: boolean }>({ A: false, B: false });
   const deckAnchorCtxTimeRef = useRef<{ A: number; B: number }>({ A: 0, B: 0 });
@@ -116,6 +140,41 @@ export const MasteringDjView: React.FC<MasteringDjViewProps> = ({
 
   const fileInputARef = useRef<HTMLInputElement | null>(null);
   const fileInputBRef = useRef<HTMLInputElement | null>(null);
+
+  const persistDeckToProject = useCallback(
+    (deck: 'A' | 'B', snapshot?: Partial<DJDeckPersistedState>) => {
+      const blobId = snapshot?.blobId ?? deckBlobIdRef.current[deck];
+      if (!blobId) return;
+      const ui = deck === 'A' ? deckARef.current : deckBRef.current;
+      const entry: DJDeckPersistedState = {
+        blobId,
+        name: snapshot?.name ?? ui.name,
+        bpm: snapshot?.bpm ?? ui.bpm,
+        rate: snapshot?.rate ?? ui.rate,
+        gain: snapshot?.gain ?? ui.gain,
+        eqLow: snapshot?.eqLow ?? ui.eqLow,
+        eqMid: snapshot?.eqMid ?? ui.eqMid,
+        eqHigh: snapshot?.eqHigh ?? ui.eqHigh,
+      };
+      onUpdateProject((prev) => ({
+        ...prev,
+        djDecks: {
+          ...prev.djDecks,
+          [deck === 'A' ? 'deckA' : 'deckB']: entry,
+        },
+      }));
+    },
+    [onUpdateProject]
+  );
+
+  const schedulePersistDecks = useCallback(() => {
+    if (!deckBlobIdRef.current.A && !deckBlobIdRef.current.B) return;
+    if (deckPersistTimerRef.current) window.clearTimeout(deckPersistTimerRef.current);
+    deckPersistTimerRef.current = window.setTimeout(() => {
+      if (deckBlobIdRef.current.A) persistDeckToProject('A');
+      if (deckBlobIdRef.current.B) persistDeckToProject('B');
+    }, 250);
+  }, [persistDeckToProject]);
 
   const stopDeckSource = useCallback((deck: 'A' | 'B') => {
     const timer = vinylBrakeTimerRef.current[deck];
@@ -171,7 +230,9 @@ export const MasteringDjView: React.FC<MasteringDjViewProps> = ({
   useEffect(() => {
     let rafId = 0;
     const loop = () => {
-      setMeters(audioHub.getMasterMeters());
+      if (isVisibleRef.current) {
+        setMeters(audioHub.getMasterMeters());
+      }
 
       if (deckARef.current.isPlaying && !deckScrubbingRef.current.A && deckASourceRef.current) {
         const liveA = getLiveDeckPosition('A');
@@ -180,11 +241,20 @@ export const MasteringDjView: React.FC<MasteringDjViewProps> = ({
           deckPlayTokenRef.current.A += 1;
           stopDeckSource('A');
           deckAnchorOffsetRef.current.A = 0;
+          deckARef.current = { ...deckARef.current, position: 0, isPlaying: false };
           setDeckA((prev) => ({ ...prev, position: 0, isPlaying: false }));
           if (!deckBRef.current.isPlaying) {
-            audioHub.releasePlayback('dj');
+            globalAudio.clearOwner('dj');
+          } else {
+            primaryDeckRef.current = 'B';
+            globalAudio.updateMeta('dj', {
+              title: `Deck B: ${deckBRef.current.name}`,
+              currentSec: getLiveDeckPosition('B'),
+              durationSec: deckBBufferRef.current?.duration || deckBRef.current.duration || 1,
+            });
           }
         } else {
+          deckARef.current = { ...deckARef.current, position: liveA };
           setDeckA((prev) => ({ ...prev, position: liveA }));
         }
       }
@@ -196,13 +266,42 @@ export const MasteringDjView: React.FC<MasteringDjViewProps> = ({
           deckPlayTokenRef.current.B += 1;
           stopDeckSource('B');
           deckAnchorOffsetRef.current.B = 0;
+          deckBRef.current = { ...deckBRef.current, position: 0, isPlaying: false };
           setDeckB((prev) => ({ ...prev, position: 0, isPlaying: false }));
           if (!deckARef.current.isPlaying) {
-            audioHub.releasePlayback('dj');
+            globalAudio.clearOwner('dj');
+          } else {
+            primaryDeckRef.current = 'A';
+            globalAudio.updateMeta('dj', {
+              title: `Deck A: ${deckARef.current.name}`,
+              currentSec: getLiveDeckPosition('A'),
+              durationSec: deckABufferRef.current?.duration || deckARef.current.duration || 1,
+            });
           }
         } else {
+          deckBRef.current = { ...deckBRef.current, position: liveB };
           setDeckB((prev) => ({ ...prev, position: liveB }));
         }
+      }
+
+      // Sync Mini-Player progress whenever DJ Console owns playback
+      const aPlaying = deckARef.current.isPlaying;
+      const bPlaying = deckBRef.current.isPlaying;
+      if (aPlaying || bPlaying) {
+        const activeDeck: 'A' | 'B' =
+          primaryDeckRef.current === 'A'
+            ? aPlaying
+              ? 'A'
+              : 'B'
+            : bPlaying
+              ? 'B'
+              : 'A';
+        const pos = getLiveDeckPosition(activeDeck);
+        const dur =
+          (activeDeck === 'A' ? deckABufferRef.current?.duration : deckBBufferRef.current?.duration) ||
+          (activeDeck === 'A' ? deckARef.current.duration : deckBRef.current.duration) ||
+          1;
+        globalAudio.syncProgress('dj', pos, dur, true);
       }
 
       rafId = requestAnimationFrame(loop);
@@ -211,9 +310,10 @@ export const MasteringDjView: React.FC<MasteringDjViewProps> = ({
     return () => cancelAnimationFrame(rafId);
   }, [getLiveDeckPosition, stopDeckSource]);
 
-  // Clean up both DJ decks on unmount so switching tabs never leaves ghost playback
+  // Clean up both DJ decks only on component unmount
   useEffect(() => {
     return () => {
+      if (deckPersistTimerRef.current) window.clearTimeout(deckPersistTimerRef.current);
       deckPlayTokenRef.current.A += 1;
       deckPlayTokenRef.current.B += 1;
       stopDeckSource('A');
@@ -267,43 +367,72 @@ export const MasteringDjView: React.FC<MasteringDjViewProps> = ({
     stopDeckSource('B');
     deckAnchorOffsetRef.current.A = posA;
     deckAnchorOffsetRef.current.B = posB;
+    deckARef.current = { ...deckARef.current, isPlaying: false, position: posA };
+    deckBRef.current = { ...deckBRef.current, isPlaying: false, position: posB };
     setDeckA((prev) => ({ ...prev, isPlaying: false, position: posA }));
     setDeckB((prev) => ({ ...prev, isPlaying: false, position: posB }));
-    audioHub.releasePlayback('dj');
+    globalAudio.release('dj');
+    const activeDeck = primaryDeckRef.current;
+    const pos = activeDeck === 'A' ? posA : posB;
+    const dur =
+      (activeDeck === 'A' ? deckABufferRef.current?.duration : deckBBufferRef.current?.duration) ||
+      (activeDeck === 'A' ? deckARef.current.duration : deckBRef.current.duration) ||
+      1;
+    globalAudio.syncProgress('dj', pos, dur, false);
   }, [getLiveDeckPosition, stopDeckSource]);
 
   const loadBufferIntoDeck = useCallback(
-    (deck: 'A' | 'B', buf: AudioBuffer, name: string, bpm?: number) => {
+    (
+      deck: 'A' | 'B',
+      buf: AudioBuffer,
+      name: string,
+      bpm?: number,
+      opts?: { blobId?: string; saved?: DJDeckPersistedState }
+    ) => {
       const detected = bpm || detectBpmFromBuffer(buf);
       const peaks = computeWaveformPeaks(buf, 110);
+      deckLoadVersionRef.current[deck] += 1;
       deckPlayTokenRef.current[deck] += 1;
       stopDeckSource(deck);
       deckAnchorOffsetRef.current[deck] = 0;
 
+      if (opts?.blobId !== undefined) {
+        deckBlobIdRef.current[deck] = opts.blobId;
+      }
+
+      const patch: Partial<DeckUIState> = {
+        name,
+        bpm: detected,
+        duration: buf.duration,
+        position: 0,
+        isPlaying: false,
+        peaks,
+        echoActive: false,
+        ...(opts?.saved
+          ? {
+              rate: opts.saved.rate ?? 1.0,
+              gain: opts.saved.gain ?? 0.9,
+              eqLow: opts.saved.eqLow ?? 0,
+              eqMid: opts.saved.eqMid ?? 0,
+              eqHigh: opts.saved.eqHigh ?? 0,
+            }
+          : {}),
+      };
+
       if (deck === 'A') {
         deckABufferRef.current = buf;
-        setDeckA((prev) => ({
-          ...prev,
-          name,
-          bpm: detected,
-          duration: buf.duration,
-          position: 0,
-          isPlaying: false,
-          peaks,
-          echoActive: false,
-        }));
+        setDeckA((prev) => {
+          const next = { ...prev, ...patch };
+          deckARef.current = next;
+          return next;
+        });
       } else {
         deckBBufferRef.current = buf;
-        setDeckB((prev) => ({
-          ...prev,
-          name,
-          bpm: detected,
-          duration: buf.duration,
-          position: 0,
-          isPlaying: false,
-          peaks,
-          echoActive: false,
-        }));
+        setDeckB((prev) => {
+          const next = { ...prev, ...patch };
+          deckBRef.current = next;
+          return next;
+        });
       }
     },
     [stopDeckSource]
@@ -312,34 +441,83 @@ export const MasteringDjView: React.FC<MasteringDjViewProps> = ({
   // Load pending track sent from Mode 2 Stem Mixer or Shared Track Library
   useEffect(() => {
     if (pendingDeckTrack) {
+      const targetDeck = pendingDeckTrack.targetDeck || 'A';
       loadBufferIntoDeck(
-        pendingDeckTrack.targetDeck || 'A',
+        targetDeck,
         pendingDeckTrack.buffer,
         pendingDeckTrack.name,
-        pendingDeckTrack.bpm
+        pendingDeckTrack.bpm,
+        { blobId: pendingDeckTrack.blobId }
       );
+      if (pendingDeckTrack.blobId) {
+        audioBufferMap.current.set(pendingDeckTrack.blobId, pendingDeckTrack.buffer);
+        persistDeckToProject(targetDeck, {
+          blobId: pendingDeckTrack.blobId,
+          name: pendingDeckTrack.name,
+          bpm: pendingDeckTrack.bpm,
+        });
+      }
       onClearPendingDeckTrack();
     }
-  }, [pendingDeckTrack, loadBufferIntoDeck, onClearPendingDeckTrack]);
+  }, [pendingDeckTrack, audioBufferMap, loadBufferIntoDeck, onClearPendingDeckTrack, persistDeckToProject]);
 
-  // Seed Deck A & Deck B with contrasting demo tracks if empty on mount
+  // Hydrate Deck A & Deck B from saved project.djDecks (IndexedDB / media pool) or fall back to Demo tracks
   useEffect(() => {
+    if (hydratedProjectIdRef.current === project.id) return;
+    hydratedProjectIdRef.current = project.id;
+
+    let cancelled = false;
     const ctx = audioHub.getContext();
-    if (!deckABufferRef.current) {
-      void createDemoSongBuffer(ctx.sampleRate).then((buf) => {
-        if (!deckABufferRef.current) {
-          loadBufferIntoDeck('A', buf, 'Midnight Groove (Demo)', 108);
+
+    const hydrateDeck = async (deck: 'A' | 'B') => {
+      const startVer = deckLoadVersionRef.current[deck];
+      const saved = deck === 'A' ? project.djDecks?.deckA : project.djDecks?.deckB;
+      if (saved?.blobId) {
+        let buf = audioBufferMap.current.get(saved.blobId);
+        if (!buf) {
+          try {
+            const rec = await getAudioBlobFromDB(saved.blobId);
+            if (rec && !cancelled && deckLoadVersionRef.current[deck] === startVer) {
+              const ab = await rec.blob.arrayBuffer();
+              buf = await ctx.decodeAudioData(ab);
+              audioBufferMap.current.set(saved.blobId, buf);
+            }
+          } catch {
+            // fallback to demo below if blob missing/corrupt
+          }
         }
-      });
-    }
-    if (!deckBBufferRef.current) {
-      void createDemoDeckBBuffer(ctx.sampleRate).then((buf) => {
-        if (!deckBBufferRef.current) {
-          loadBufferIntoDeck('B', buf, 'Amapiano Sunset (Demo)', 114);
+        if (buf && !cancelled && deckLoadVersionRef.current[deck] === startVer) {
+          loadBufferIntoDeck(deck, buf, saved.name, saved.bpm, {
+            blobId: saved.blobId,
+            saved,
+          });
+          return;
         }
-      });
-    }
-  }, [loadBufferIntoDeck]);
+      }
+
+      // Default demo track if no persisted track was found for this deck
+      const demoBuf =
+        deck === 'A'
+          ? await createDemoSongBuffer(ctx.sampleRate)
+          : await createDemoDeckBBuffer(ctx.sampleRate);
+      if (!cancelled && deckLoadVersionRef.current[deck] === startVer) {
+        deckBlobIdRef.current[deck] = undefined;
+        loadBufferIntoDeck(
+          deck,
+          demoBuf,
+          deck === 'A' ? 'Midnight Groove (Demo)' : 'Amapiano Sunset (Demo)',
+          deck === 'A' ? 108 : 114
+        );
+      }
+    };
+
+    void hydrateDeck('A');
+    void hydrateDeck('B');
+
+    return () => {
+      cancelled = true;
+    };
+  }, [project.id, project.djDecks, audioBufferMap, loadBufferIntoDeck]);
 
   const launchDeckSourceAtOffset = useCallback(
     (deck: 'A' | 'B', offsetSec: number) => {
@@ -367,9 +545,32 @@ export const MasteringDjView: React.FC<MasteringDjViewProps> = ({
 
       src.start(startAt, pos);
       srcRef.current = src;
+      stateRef.current = { ...stateRef.current, position: pos, isPlaying: true, echoActive: false };
       setState((prev) => ({ ...prev, position: pos, isPlaying: true, echoActive: false }));
     },
     [ensureDeckDsp, stopDeckSource]
+  );
+
+  const togglePlayPrimaryFromMiniPlayerRef = useRef<() => void>(() => {});
+  const seekPrimaryFromMiniPlayerRef = useRef<(sec: number) => void>(() => {});
+
+  const claimDjOwner = useCallback(
+    (deck: 'A' | 'B') => {
+      primaryDeckRef.current = deck;
+      const buf = deck === 'A' ? deckABufferRef.current : deckBBufferRef.current;
+      const state = deck === 'A' ? deckARef.current : deckBRef.current;
+      globalAudio.claim('dj', stopAllDecks, {
+        title: `Deck ${deck}: ${state.name}`,
+        subtitle: 'Dual-Deck DJ Console',
+        returnLabel: 'Return to Deck',
+        currentSec: state.position,
+        durationSec: buf?.duration || state.duration || 1,
+        isPlaying: true,
+        onTogglePlay: () => togglePlayPrimaryFromMiniPlayerRef.current(),
+        onSeek: (sec: number) => seekPrimaryFromMiniPlayerRef.current(sec),
+      });
+    },
+    [stopAllDecks]
   );
 
   const togglePlayDeck = async (deck: 'A' | 'B') => {
@@ -384,9 +585,20 @@ export const MasteringDjView: React.FC<MasteringDjViewProps> = ({
       deckPlayTokenRef.current[deck] += 1;
       stopDeckSource(deck);
       deckAnchorOffsetRef.current[deck] = livePos;
+      stateRef.current = { ...stateRef.current, isPlaying: false, position: livePos };
       setState((prev) => ({ ...prev, isPlaying: false, position: livePos }));
       if (!otherRef.current.isPlaying) {
-        audioHub.releasePlayback('dj');
+        globalAudio.release('dj');
+        globalAudio.syncProgress('dj', livePos, buf.duration || stateRef.current.duration || 1, false);
+      } else {
+        const otherDeck: 'A' | 'B' = deck === 'A' ? 'B' : 'A';
+        primaryDeckRef.current = otherDeck;
+        const otherBuf = otherDeck === 'A' ? deckABufferRef.current : deckBBufferRef.current;
+        globalAudio.updateMeta('dj', {
+          title: `Deck ${otherDeck}: ${otherRef.current.name}`,
+          currentSec: getLiveDeckPosition(otherDeck),
+          durationSec: otherBuf?.duration || otherRef.current.duration || 1,
+        });
       }
       return;
     }
@@ -399,7 +611,7 @@ export const MasteringDjView: React.FC<MasteringDjViewProps> = ({
     if (token !== deckPlayTokenRef.current[deck] || deckScrubbingRef.current[deck]) {
       return;
     }
-    audioHub.claimPlayback('dj', stopAllDecks);
+    claimDjOwner(deck);
     launchDeckSourceAtOffset(deck, stateRef.current.position);
   };
 
@@ -417,7 +629,12 @@ export const MasteringDjView: React.FC<MasteringDjViewProps> = ({
 
       deckAnchorOffsetRef.current[deck] = clamped;
       deckAnchorCtxTimeRef.current[deck] = ctx.currentTime;
+      stateRef.current = { ...stateRef.current, position: clamped };
       setState((prev) => ({ ...prev, position: clamped }));
+
+      if (primaryDeckRef.current === deck || (!deckARef.current.isPlaying && !deckBRef.current.isPlaying)) {
+        globalAudio.syncProgress('dj', clamped, buf.duration || 1, stateRef.current.isPlaying);
+      }
 
       if (stateRef.current.isPlaying) {
         const token = ++deckPlayTokenRef.current[deck];
@@ -427,12 +644,29 @@ export const MasteringDjView: React.FC<MasteringDjViewProps> = ({
         if (token !== deckPlayTokenRef.current[deck] || !stateRef.current.isPlaying || deckScrubbingRef.current[deck]) {
           return;
         }
-        audioHub.claimPlayback('dj', stopAllDecks);
+        claimDjOwner(deck);
         launchDeckSourceAtOffset(deck, clamped);
       }
     },
-    [launchDeckSourceAtOffset, stopAllDecks]
+    [claimDjOwner, launchDeckSourceAtOffset]
   );
+
+  togglePlayPrimaryFromMiniPlayerRef.current = () => {
+    if (deckARef.current.isPlaying || deckBRef.current.isPlaying) {
+      stopAllDecks();
+    } else {
+      void togglePlayDeck(primaryDeckRef.current);
+    }
+  };
+  seekPrimaryFromMiniPlayerRef.current = (sec: number) => {
+    const targetDeck: 'A' | 'B' =
+      deckARef.current.isPlaying && !deckBRef.current.isPlaying
+        ? 'A'
+        : deckBRef.current.isPlaying && !deckARef.current.isPlaying
+          ? 'B'
+          : primaryDeckRef.current;
+    void seekDeck(targetDeck, sec);
+  };
 
   const beginDeckScrub = useCallback(
     (deck: 'A' | 'B', clientX: number, el: HTMLElement | null) => {
@@ -482,12 +716,23 @@ export const MasteringDjView: React.FC<MasteringDjViewProps> = ({
   const cueDeck = (deck: 'A' | 'B') => {
     const otherRef = deck === 'A' ? deckBRef : deckARef;
     const setState = deck === 'A' ? setDeckA : setDeckB;
+    const stateRef = deck === 'A' ? deckARef : deckBRef;
     deckPlayTokenRef.current[deck] += 1;
     stopDeckSource(deck);
     deckAnchorOffsetRef.current[deck] = 0;
+    stateRef.current = { ...stateRef.current, isPlaying: false, position: 0, echoActive: false };
     setState((prev) => ({ ...prev, isPlaying: false, position: 0, echoActive: false }));
     if (!otherRef.current.isPlaying) {
-      audioHub.releasePlayback('dj');
+      globalAudio.clearOwner('dj');
+    } else {
+      const otherDeck: 'A' | 'B' = deck === 'A' ? 'B' : 'A';
+      primaryDeckRef.current = otherDeck;
+      const otherBuf = otherDeck === 'A' ? deckABufferRef.current : deckBBufferRef.current;
+      globalAudio.updateMeta('dj', {
+        title: `Deck ${otherDeck}: ${otherRef.current.name}`,
+        currentSec: getLiveDeckPosition(otherDeck),
+        durationSec: otherBuf?.duration || otherRef.current.duration || 1,
+      });
     }
   };
 
@@ -495,6 +740,7 @@ export const MasteringDjView: React.FC<MasteringDjViewProps> = ({
     const ctx = audioHub.getContext();
     const srcRef = deck === 'A' ? deckASourceRef : deckBSourceRef;
     const src = srcRef.current;
+    const stateRef = deck === 'A' ? deckARef : deckBRef;
     const setState = deck === 'A' ? setDeckA : setDeckB;
     const otherRef = deck === 'A' ? deckBRef : deckARef;
     if (!src) return;
@@ -517,9 +763,12 @@ export const MasteringDjView: React.FC<MasteringDjViewProps> = ({
       if (srcRef.current === src) {
         srcRef.current = null;
       }
+      stateRef.current = { ...stateRef.current, isPlaying: false };
       setState((prev) => ({ ...prev, isPlaying: false }));
       if (!otherRef.current.isPlaying) {
-        audioHub.releasePlayback('dj');
+        globalAudio.release('dj');
+        const buf = deck === 'A' ? deckABufferRef.current : deckBBufferRef.current;
+        globalAudio.syncProgress('dj', stateRef.current.position, buf?.duration || stateRef.current.duration || 1, false);
       }
     }, 880);
   };
@@ -532,18 +781,37 @@ export const MasteringDjView: React.FC<MasteringDjViewProps> = ({
   const handleUploadDeckFile = async (deck: 'A' | 'B', file: File) => {
     if (onRegisterAudioFile) {
       const registered = await onRegisterAudioFile(file);
-      loadBufferIntoDeck(deck, registered.buffer, registered.entry.name, registered.entry.bpm);
+      loadBufferIntoDeck(deck, registered.buffer, registered.entry.name, registered.entry.bpm, {
+        blobId: registered.entry.id,
+      });
+      persistDeckToProject(deck, {
+        blobId: registered.entry.id,
+        name: registered.entry.name,
+        bpm: registered.entry.bpm,
+      });
       return;
     }
     const ctx = audioHub.getContext();
     const ab = await file.arrayBuffer();
     const decoded = await ctx.decodeAudioData(ab);
-    loadBufferIntoDeck(deck, decoded, file.name.replace(/\.[^.]+$/, ''));
+    const blobId = `dj_${Date.now().toString(36)}`;
+    await saveAudioBlobToDB(blobId, file, file.name);
+    audioBufferMap.current.set(blobId, decoded);
+    const name = file.name.replace(/\.[^.]+$/, '');
+    const bpm = detectBpmFromBuffer(decoded);
+    loadBufferIntoDeck(deck, decoded, name, bpm, { blobId });
+    persistDeckToProject(deck, { blobId, name, bpm });
   };
 
   const handleLoadStudioMixToDeck = async (deck: 'A' | 'B') => {
     const rendered = await renderProjectMixdown(project, audioBufferMap.current);
-    loadBufferIntoDeck(deck, rendered, `${project.name} (Mixdown)`, project.bpm);
+    const mixName = `${project.name} (Mixdown)`;
+    const wavBlob = encodeAudioBufferToWav(rendered);
+    const blobId = `djmix_${project.id}_${deck.toLowerCase()}`;
+    await saveAudioBlobToDB(blobId, wavBlob, `${mixName}.wav`);
+    audioBufferMap.current.set(blobId, rendered);
+    loadBufferIntoDeck(deck, rendered, mixName, project.bpm, { blobId });
+    persistDeckToProject(deck, { blobId, name: mixName, bpm: project.bpm });
   };
 
   const handleExportMasterWav = async () => {
@@ -748,6 +1016,7 @@ export const MasteringDjView: React.FC<MasteringDjViewProps> = ({
                     if (srcRef.current) {
                       srcRef.current.playbackRate.value = targetRate;
                     }
+                    schedulePersistDecks();
                   }
                 }}
                 className="px-2.5 py-1.5 rounded bg-[#151820] border border-white/15 text-xs font-semibold text-slate-200 hover:border-[#00E5FF] cursor-pointer"
@@ -784,6 +1053,7 @@ export const MasteringDjView: React.FC<MasteringDjViewProps> = ({
                 if (srcRef.current) {
                   srcRef.current.playbackRate.value = r;
                 }
+                schedulePersistDecks();
               }}
               className="studio-slider w-full"
             />
@@ -797,7 +1067,11 @@ export const MasteringDjView: React.FC<MasteringDjViewProps> = ({
               max={1.2}
               step={0.01}
               value={state.gain}
-              onChange={(e) => setState((prev) => ({ ...prev, gain: Number(e.target.value) }))}
+              onChange={(e) => {
+                const val = Number(e.target.value);
+                setState((prev) => ({ ...prev, gain: val }));
+                schedulePersistDecks();
+              }}
               className="studio-slider w-full"
             />
           </div>
@@ -816,9 +1090,11 @@ export const MasteringDjView: React.FC<MasteringDjViewProps> = ({
                   max={12}
                   step={0.5}
                   value={band.val}
-                  onChange={(e) =>
-                    setState((prev) => ({ ...prev, [band.keyVal]: Number(e.target.value) }))
-                  }
+                  onChange={(e) => {
+                    const val = Number(e.target.value);
+                    setState((prev) => ({ ...prev, [band.keyVal]: val }));
+                    schedulePersistDecks();
+                  }}
                   className="studio-slider flex-1"
                 />
                 <button
