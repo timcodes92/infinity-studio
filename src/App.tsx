@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { audioHub } from './audio/audioContext';
-import { createStarterProject, makeId } from './audio/defaultProject';
+import { createStarterProject, createTrack, makeId } from './audio/defaultProject';
+import { computeWaveformPeaks } from './audio/musicTheory';
+import { analyzeChordsAndKey, detectBpmFromBuffer } from './audio/stemAnalyzer';
+import { encodeAudioBufferToWav, renderProjectMixdown, triggerBlobDownload } from './audio/wavExporter';
 import { Header } from './components/Header';
 import { MasteringDjView } from './components/masterdj/MasteringDjView';
 import { ProjectsModal } from './components/ProjectsModal';
@@ -10,6 +13,7 @@ import { useOnlineStatus } from './hooks/usePWAInstall';
 import {
   deleteProjectFromDB,
   listProjectsFromDB,
+  saveAudioBlobToDB,
   saveProjectToDB,
 } from './storage/projectDB';
 import { StudioMode, StudioProject } from './types/studio';
@@ -28,7 +32,9 @@ export default function App() {
   } | null>(null);
 
   const audioBufferMap = useRef<Map<string, AudioBuffer>>(new Map());
+  const quickImportInputRef = useRef<HTMLInputElement | null>(null);
   const saveTimerRef = useRef<number | null>(null);
+  const [isExportingDrawer, setIsExportingDrawer] = useState(false);
   const isOnline = useOnlineStatus();
 
   // Load projects from IndexedDB on initial mount
@@ -121,6 +127,69 @@ export default function App() {
     });
   };
 
+  const handleQuickImportAudio = async (file: File) => {
+    const ctx = audioHub.getContext();
+    const ab = await file.arrayBuffer();
+    const decoded = await ctx.decodeAudioData(ab);
+    const cleanName = file.name.replace(/\.[^.]+$/, '');
+
+    if (activeMode === 'stems') {
+      const blobId = makeId('stem');
+      await saveAudioBlobToDB(blobId, file, file.name);
+      const bpm = detectBpmFromBuffer(decoded);
+      const { key, scale, chords } = analyzeChordsAndKey(decoded, bpm);
+      handleUpdateProject((prev) => ({
+        ...prev,
+        stemData: {
+          ...prev.stemData,
+          trackName: cleanName,
+          audioBlobId: blobId,
+          detectedBpm: bpm,
+          detectedKey: key,
+          detectedScale: scale,
+          chords,
+        },
+      }));
+    } else if (activeMode === 'master-dj') {
+      const bpm = detectBpmFromBuffer(decoded);
+      setPendingDeckTrack({ buffer: decoded, name: cleanName, bpm });
+    } else {
+      const blobId = makeId('imp');
+      await saveAudioBlobToDB(blobId, file, file.name);
+      audioBufferMap.current.set(blobId, decoded);
+      const newTrack = createTrack('audio', activeProject.tracks.length, cleanName);
+      newTrack.armed = false;
+      newTrack.clips = [
+        {
+          id: makeId('clp'),
+          name: file.name,
+          startSec: 0,
+          offsetSec: 0,
+          durationSec: decoded.duration,
+          sourceDurationSec: decoded.duration,
+          audioBlobId: blobId,
+          peaks: computeWaveformPeaks(decoded, 160),
+        },
+      ];
+      handleUpdateProject((prev) => ({
+        ...prev,
+        tracks: [...prev.tracks, newTrack],
+      }));
+    }
+  };
+
+  const handleQuickExportMixdown = async () => {
+    setIsExportingDrawer(true);
+    try {
+      const rendered = await renderProjectMixdown(activeProject, audioBufferMap.current);
+      const wavBlob = encodeAudioBufferToWav(rendered);
+      const safeName = (activeProject.name || 'infinitystudio-mix').replace(/[^a-z0-9-_]+/gi, '_');
+      triggerBlobDownload(wavBlob, `${safeName}_mastered.wav`);
+    } finally {
+      setIsExportingDrawer(false);
+    }
+  };
+
   if (!isLoaded) {
     return (
       <div className="min-h-screen bg-[#0B0D11] flex items-center justify-center">
@@ -133,8 +202,22 @@ export default function App() {
     <div className="min-h-screen w-full max-w-full overflow-x-hidden bg-[#0B0D11] text-[#F1F5F9] flex flex-col">
       <Header
         activeMode={activeMode}
+        isExporting={isExportingDrawer}
         onChangeMode={setActiveMode}
         onOpenProjects={() => setProjectsModalOpen(true)}
+        onImportAudioClick={() => quickImportInputRef.current?.click()}
+        onExportMixdown={() => void handleQuickExportMixdown()}
+      />
+      <input
+        ref={quickImportInputRef}
+        type="file"
+        accept="audio/*"
+        className="hidden"
+        onChange={(e) => {
+          const f = e.target.files?.[0];
+          if (f) void handleQuickImportAudio(f);
+          e.target.value = '';
+        }}
       />
 
       <main className="flex-1 w-full max-w-full overflow-x-hidden">

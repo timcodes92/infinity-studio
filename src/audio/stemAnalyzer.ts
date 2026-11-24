@@ -85,32 +85,28 @@ export async function ensureStemPitchWorklet(ctx: AudioContext): Promise<void> {
   }
 }
 
-export interface FourStemGraph {
+export type SixStemId = 'vocals' | 'bass' | 'drums' | 'melody' | 'percussion' | 'backing';
+
+export interface SixStemGraph {
   input: GainNode;
   output: GainNode;
-  vocalsGain: GainNode;
-  drumsGain: GainNode;
-  bassGain: GainNode;
-  otherGain: GainNode;
-  analysers: {
-    vocals: AnalyserNode;
-    drums: AnalyserNode;
-    bass: AnalyserNode;
-    other: AnalyserNode;
-  };
+  gains: Record<SixStemId, GainNode>;
+  analysers: Record<SixStemId, AnalyserNode>;
   pitchNode: AudioWorkletNode | null;
   setPitchSemitones: (semitones: number) => void;
-  setStemLevels: (levels: Record<'vocals' | 'drums' | 'bass' | 'other', number>) => void;
+  setStemLevels: (levels: Record<SixStemId, number>) => void;
   dispose: () => void;
 }
 
-export function buildFourStemGraph(ctx: AudioContext, pitchNode: AudioWorkletNode | null): FourStemGraph {
+export function buildSixStemGraph(ctx: AudioContext, pitchNode: AudioWorkletNode | null): SixStemGraph {
   const input = ctx.createGain();
   const output = ctx.createGain();
 
   const splitter = ctx.createChannelSplitter(2);
+  const stereoMerger = ctx.createChannelMerger(2);
+  stereoMerger.connect(output);
 
-  // Mid = (L + R) * 0.5, Side = (L - R) * 0.5
+  // Mid = (L + R) * 0.5, Side = (L - R) * 0.65
   const midSum = ctx.createGain();
   const lToMid = ctx.createGain();
   const rToMid = ctx.createGain();
@@ -123,66 +119,147 @@ export function buildFourStemGraph(ctx: AudioContext, pitchNode: AudioWorkletNod
   lToSide.gain.value = 0.65;
   rToSide.gain.value = -0.65;
 
-  // 1. BASS STEM: 4th-order lowpass at 210 Hz from Mid
-  const bassLp1 = ctx.createBiquadFilter();
-  bassLp1.type = 'lowpass';
-  bassLp1.frequency.value = 210;
-  bassLp1.Q.value = 0.7;
-  const bassLp2 = ctx.createBiquadFilter();
-  bassLp2.type = 'lowpass';
-  bassLp2.frequency.value = 210;
-  bassLp2.Q.value = 0.7;
-  const bassGain = ctx.createGain();
-
-  // 2. VOCALS STEM: Center channel (Mid) -> 280Hz HP -> 6.5kHz LP -> Presence shelf
+  // 1. LEAD VOCALS: Center-channel isolation + vocal formant bandpass (260Hz - 5.2kHz + 2.4kHz presence)
   const vocalHp = ctx.createBiquadFilter();
   vocalHp.type = 'highpass';
-  vocalHp.frequency.value = 280;
+  vocalHp.frequency.value = 260;
+  vocalHp.Q.value = 0.8;
   const vocalLp = ctx.createBiquadFilter();
   vocalLp.type = 'lowpass';
-  vocalLp.frequency.value = 6500;
-  const vocalPresence = ctx.createBiquadFilter();
-  vocalPresence.type = 'peaking';
-  vocalPresence.frequency.value = 2600;
-  vocalPresence.Q.value = 1.1;
-  vocalPresence.gain.value = 3.2;
+  vocalLp.frequency.value = 5200;
+  vocalLp.Q.value = 0.7;
+  const vocalFormant = ctx.createBiquadFilter();
+  vocalFormant.type = 'peaking';
+  vocalFormant.frequency.value = 2400;
+  vocalFormant.Q.value = 1.1;
+  vocalFormant.gain.value = 3.5;
   const vocalsGain = ctx.createGain();
 
-  // 3. DRUMS STEM: Sub-punch (95Hz bandpass) + Snare crack (220Hz) + Hi-hat transient snap (>6kHz HP)
-  const drumPunchBp = ctx.createBiquadFilter();
-  drumPunchBp.type = 'bandpass';
-  drumPunchBp.frequency.value = 95;
-  drumPunchBp.Q.value = 1.1;
-  const drumCrackBp = ctx.createBiquadFilter();
-  drumCrackBp.type = 'bandpass';
-  drumCrackBp.frequency.value = 230;
-  drumCrackBp.Q.value = 1.6;
-  const drumSnapHp = ctx.createBiquadFilter();
-  drumSnapHp.type = 'highpass';
-  drumSnapHp.frequency.value = 6000;
-  const drumsMix = ctx.createGain();
-  drumsMix.gain.value = 1.1;
+  // 2. SUB & BASSLINE: Low-pass 20Hz - 180Hz (4th-order rolloff)
+  const bassHp = ctx.createBiquadFilter();
+  bassHp.type = 'highpass';
+  bassHp.frequency.value = 20;
+  bassHp.Q.value = 0.7;
+  const bassLp1 = ctx.createBiquadFilter();
+  bassLp1.type = 'lowpass';
+  bassLp1.frequency.value = 180;
+  bassLp1.Q.value = 0.707;
+  const bassLp2 = ctx.createBiquadFilter();
+  bassLp2.type = 'lowpass';
+  bassLp2.frequency.value = 180;
+  bassLp2.Q.value = 0.707;
+  const bassTrim = ctx.createGain();
+  bassTrim.gain.value = 1.18;
+  const bassGain = ctx.createGain();
+
+  // 3. KICK & SNARE (DRUMS): Punch transient (85Hz) + snare body/crack (230Hz) + beater snap (1.75kHz)
+  const kickPunchBp = ctx.createBiquadFilter();
+  kickPunchBp.type = 'bandpass';
+  kickPunchBp.frequency.value = 85;
+  kickPunchBp.Q.value = 1.1;
+  const kickPunchGain = ctx.createGain();
+  kickPunchGain.gain.value = 1.15;
+
+  const snareCrackBp = ctx.createBiquadFilter();
+  snareCrackBp.type = 'bandpass';
+  snareCrackBp.frequency.value = 230;
+  snareCrackBp.Q.value = 1.4;
+  const snareCrackGain = ctx.createGain();
+  snareCrackGain.gain.value = 1.1;
+
+  const snareSnapBp = ctx.createBiquadFilter();
+  snareSnapBp.type = 'bandpass';
+  snareSnapBp.frequency.value = 1750;
+  snareSnapBp.Q.value = 1.3;
+  const snareSnapGain = ctx.createGain();
+  snareSnapGain.gain.value = 0.65;
+
   const drumsGain = ctx.createGain();
 
-  // 4. OTHER / INSTRUMENTS STEM: Stereo Side (L - R) + gentle mono-safe mid-instrument feed (notched around vocal formant)
-  const otherBp = ctx.createBiquadFilter();
-  otherBp.type = 'bandpass';
-  otherBp.frequency.value = 1350;
-  otherBp.Q.value = 0.5;
-  const otherMonoFeed = ctx.createGain();
-  otherMonoFeed.gain.value = 0.24;
-  const otherMonoBp = ctx.createBiquadFilter();
-  otherMonoBp.type = 'bandpass';
-  otherMonoBp.frequency.value = 680;
-  otherMonoBp.Q.value = 0.7;
-  const otherGain = ctx.createGain();
+  // 4. GUITAR / PIANO / MELODY: Midrange stereo side-channel 300Hz - 3kHz + mono-safe bleed
+  const melodyHp = ctx.createBiquadFilter();
+  melodyHp.type = 'highpass';
+  melodyHp.frequency.value = 300;
+  melodyHp.Q.value = 0.8;
+  const melodyLp = ctx.createBiquadFilter();
+  melodyLp.type = 'lowpass';
+  melodyLp.frequency.value = 3000;
+  melodyLp.Q.value = 0.8;
+  const melodyPresence = ctx.createBiquadFilter();
+  melodyPresence.type = 'peaking';
+  melodyPresence.frequency.value = 1250;
+  melodyPresence.Q.value = 0.7;
+  melodyPresence.gain.value = 2.5;
 
-  // Analysers for stem meters
-  const analysers = {
+  const melodyMonoBp = ctx.createBiquadFilter();
+  melodyMonoBp.type = 'bandpass';
+  melodyMonoBp.frequency.value = 880;
+  melodyMonoBp.Q.value = 0.8;
+  const melodyMonoBleed = ctx.createGain();
+  melodyMonoBleed.gain.value = 0.22;
+
+  const melodyGain = ctx.createGain();
+
+  // 5. HI-HATS & SPARKLE PERCUSSION: High-pass 5kHz - 16kHz so subtle rhythmic ticks & hats stand out
+  const percHp = ctx.createBiquadFilter();
+  percHp.type = 'highpass';
+  percHp.frequency.value = 5000;
+  percHp.Q.value = 0.8;
+  const percLp = ctx.createBiquadFilter();
+  percLp.type = 'lowpass';
+  percLp.frequency.value = 16000;
+  percLp.Q.value = 0.7;
+  const percSparkle = ctx.createBiquadFilter();
+  percSparkle.type = 'highshelf';
+  percSparkle.frequency.value = 9000;
+  percSparkle.gain.value = 4.5;
+  const percSideBoost = ctx.createGain();
+  percSideBoost.gain.value = 0.55;
+  const percussionGain = ctx.createGain();
+
+  // 6. BACKING / STRINGS / PADS: Wide stereo ambient layer + warm harmonic low-mid cushion
+  const backingHp = ctx.createBiquadFilter();
+  backingHp.type = 'highpass';
+  backingHp.frequency.value = 180;
+  backingHp.Q.value = 0.7;
+  const backingLp = ctx.createBiquadFilter();
+  backingLp.type = 'lowpass';
+  backingLp.frequency.value = 3800;
+  backingLp.Q.value = 0.7;
+  const backingWarmth = ctx.createBiquadFilter();
+  backingWarmth.type = 'peaking';
+  backingWarmth.frequency.value = 420;
+  backingWarmth.Q.value = 0.7;
+  backingWarmth.gain.value = 2.5;
+
+  const backingMonoBp = ctx.createBiquadFilter();
+  backingMonoBp.type = 'bandpass';
+  backingMonoBp.frequency.value = 380;
+  backingMonoBp.Q.value = 0.8;
+  const backingMonoBleed = ctx.createGain();
+  backingMonoBleed.gain.value = 0.18;
+
+  // Gentle Haas delay on R channel keeps stereo width without mono cancellation
+  const backingHaasR = ctx.createDelay(0.05);
+  backingHaasR.delayTime.value = 0.009;
+  const backingGain = ctx.createGain();
+
+  const gains: Record<SixStemId, GainNode> = {
+    vocals: vocalsGain,
+    bass: bassGain,
+    drums: drumsGain,
+    melody: melodyGain,
+    percussion: percussionGain,
+    backing: backingGain,
+  };
+
+  const analysers: Record<SixStemId, AnalyserNode> = {
     vocals: ctx.createAnalyser(),
-    drums: ctx.createAnalyser(),
     bass: ctx.createAnalyser(),
-    other: ctx.createAnalyser(),
+    drums: ctx.createAnalyser(),
+    melody: ctx.createAnalyser(),
+    percussion: ctx.createAnalyser(),
+    backing: ctx.createAnalyser(),
   };
   Object.values(analysers).forEach((a) => {
     a.fftSize = 256;
@@ -206,48 +283,82 @@ export function buildFourStemGraph(ctx: AudioContext, pitchNode: AudioWorkletNod
   lToSide.connect(sideSum);
   rToSide.connect(sideSum);
 
-  // Bass path
-  midSum.connect(bassLp1);
-  bassLp1.connect(bassLp2);
-  bassLp2.connect(bassGain);
-  bassGain.connect(analysers.bass);
-  bassGain.connect(output);
+  const connectMonoToStereoOut = (node: GainNode) => {
+    node.connect(stereoMerger, 0, 0);
+    node.connect(stereoMerger, 0, 1);
+  };
 
-  // Vocals path
+  // 1. Vocals path
   midSum.connect(vocalHp);
   vocalHp.connect(vocalLp);
-  vocalLp.connect(vocalPresence);
-  vocalPresence.connect(vocalsGain);
+  vocalLp.connect(vocalFormant);
+  vocalFormant.connect(vocalsGain);
   vocalsGain.connect(analysers.vocals);
-  vocalsGain.connect(output);
+  connectMonoToStereoOut(vocalsGain);
 
-  // Drums path
-  midSum.connect(drumPunchBp);
-  midSum.connect(drumCrackBp);
-  midSum.connect(drumSnapHp);
-  drumPunchBp.connect(drumsMix);
-  drumCrackBp.connect(drumsMix);
-  drumSnapHp.connect(drumsMix);
-  drumsMix.connect(drumsGain);
+  // 2. Sub & Bassline path
+  midSum.connect(bassHp);
+  bassHp.connect(bassLp1);
+  bassLp1.connect(bassLp2);
+  bassLp2.connect(bassTrim);
+  bassTrim.connect(bassGain);
+  bassGain.connect(analysers.bass);
+  connectMonoToStereoOut(bassGain);
+
+  // 3. Kick & Snare (Drums) path
+  midSum.connect(kickPunchBp);
+  kickPunchBp.connect(kickPunchGain);
+  kickPunchGain.connect(drumsGain);
+
+  midSum.connect(snareCrackBp);
+  snareCrackBp.connect(snareCrackGain);
+  snareCrackGain.connect(drumsGain);
+
+  midSum.connect(snareSnapBp);
+  snareSnapBp.connect(snareSnapGain);
+  snareSnapGain.connect(drumsGain);
+
   drumsGain.connect(analysers.drums);
-  drumsGain.connect(output);
+  connectMonoToStereoOut(drumsGain);
 
-  // Other/Instruments path
-  sideSum.connect(otherBp);
-  otherBp.connect(otherGain);
-  midSum.connect(otherMonoBp);
-  otherMonoBp.connect(otherMonoFeed);
-  otherMonoFeed.connect(otherGain);
-  otherGain.connect(analysers.other);
-  otherGain.connect(output);
+  // 4. Guitar / Piano / Melody path
+  sideSum.connect(melodyHp);
+  melodyHp.connect(melodyLp);
+  melodyLp.connect(melodyPresence);
+  melodyPresence.connect(melodyGain);
+  midSum.connect(melodyMonoBp);
+  melodyMonoBp.connect(melodyMonoBleed);
+  melodyMonoBleed.connect(melodyGain);
+  melodyGain.connect(analysers.melody);
+  connectMonoToStereoOut(melodyGain);
+
+  // 5. Hi-Hats & Sparkle Percussion path
+  midSum.connect(percHp);
+  sideSum.connect(percSideBoost);
+  percSideBoost.connect(percHp);
+  percHp.connect(percLp);
+  percLp.connect(percSparkle);
+  percSparkle.connect(percussionGain);
+  percussionGain.connect(analysers.percussion);
+  connectMonoToStereoOut(percussionGain);
+
+  // 6. Backing / Strings / Pads path
+  sideSum.connect(backingHp);
+  backingHp.connect(backingLp);
+  backingLp.connect(backingWarmth);
+  backingWarmth.connect(backingGain);
+  midSum.connect(backingMonoBp);
+  backingMonoBp.connect(backingMonoBleed);
+  backingMonoBleed.connect(backingGain);
+  backingGain.connect(analysers.backing);
+  backingGain.connect(stereoMerger, 0, 0);
+  backingGain.connect(backingHaasR);
+  backingHaasR.connect(stereoMerger, 0, 1);
 
   return {
     input,
     output,
-    vocalsGain,
-    drumsGain,
-    bassGain,
-    otherGain,
+    gains,
     analysers,
     pitchNode,
     setPitchSemitones: (semitones: number) => {
@@ -257,10 +368,9 @@ export function buildFourStemGraph(ctx: AudioContext, pitchNode: AudioWorkletNod
     },
     setStemLevels: (levels) => {
       const t = ctx.currentTime;
-      vocalsGain.gain.setTargetAtTime(levels.vocals, t, 0.02);
-      drumsGain.gain.setTargetAtTime(levels.drums, t, 0.02);
-      bassGain.gain.setTargetAtTime(levels.bass, t, 0.02);
-      otherGain.gain.setTargetAtTime(levels.other, t, 0.02);
+      (Object.keys(gains) as SixStemId[]).forEach((id) => {
+        gains[id].gain.setTargetAtTime(levels[id], t, 0.02);
+      });
     },
     dispose: () => {
       try {
@@ -458,7 +568,7 @@ export async function createDemoSongBuffer(sampleRate = 44100): Promise<AudioBuf
       triggerSynthNote(offline, bassBus, ch.root - 12, '808-sub', barStart + b * beatSec, beatSec * 0.45, 0.9);
     });
 
-    // Wide stereo Rhodes chords ("Other")
+    // Wide stereo Rhodes chords ("Guitar / Piano / Melody") + Lush stereo Warm Pad ("Backing / Strings / Pads")
     ch.triad.forEach((n, idx) => {
       triggerSynthNote(
         offline,
@@ -467,11 +577,20 @@ export async function createDemoSongBuffer(sampleRate = 44100): Promise<AudioBuf
         'rhodes',
         barStart,
         beatSec * 3.6,
-        0.55
+        0.52
+      );
+      triggerSynthNote(
+        offline,
+        idx % 2 === 0 ? instrPanR : instrPanL,
+        n,
+        'warm-pad',
+        barStart,
+        beatSec * 3.8,
+        0.34
       );
     });
 
-    // Center vocal-like melody ("Vocals")
+    // Center vocal-like melody ("Lead Vocals")
     ch.lead.forEach((n, idx) => {
       triggerSynthNote(
         offline,
@@ -484,7 +603,7 @@ export async function createDemoSongBuffer(sampleRate = 44100): Promise<AudioBuf
       );
     });
 
-    // Afrobeats / Amapiano hybrid groove ("Drums")
+    // Afrobeats / Amapiano hybrid groove ("Kick & Snare" + crisp 16th-note "Hi-Hats & Sparkle")
     for (let step = 0; step < 16; step++) {
       const t = barStart + (step / 4) * beatSec;
       if (step === 0 || step === 6 || step === 8 || step === 12) {
@@ -493,9 +612,7 @@ export async function createDemoSongBuffer(sampleRate = 44100): Promise<AudioBuf
       if (step === 4 || step === 12) {
         triggerDrumHit(offline, drumBus, 'snare', 'afrobeats', t, 0.75);
       }
-      if (step % 2 === 0) {
-        triggerDrumHit(offline, drumBus, 'hihat', 'afrobeats', t, 0.5);
-      }
+      triggerDrumHit(offline, drumBus, 'hihat', 'afrobeats', t, step % 2 === 0 ? 0.56 : 0.3);
       if (step === 3 || step === 10 || step === 14) {
         triggerDrumHit(offline, drumBus, 'rimshot', 'afrobeats', t, 0.65);
       }

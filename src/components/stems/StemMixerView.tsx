@@ -1,11 +1,14 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Download,
+  FastForward,
   FileAudio,
   Pause,
   Play,
   Repeat,
+  Rewind,
   RotateCcw,
+  SkipBack,
   Sparkles,
   Square,
   Upload,
@@ -14,11 +17,12 @@ import { audioHub } from '../../audio/audioContext';
 import { computeWaveformPeaks, transposeKey } from '../../audio/musicTheory';
 import {
   analyzeChordsAndKey,
-  buildFourStemGraph,
+  buildSixStemGraph,
   createDemoSongBuffer,
   detectBpmFromBuffer,
   ensureStemPitchWorklet,
-  FourStemGraph,
+  SixStemGraph,
+  SixStemId,
 } from '../../audio/stemAnalyzer';
 import { encodeAudioBufferToWav, triggerBlobDownload } from '../../audio/wavExporter';
 import { getAudioBlobFromDB, saveAudioBlobToDB } from '../../storage/projectDB';
@@ -31,13 +35,15 @@ interface StemMixerViewProps {
   onSendBufferToDj: (buffer: AudioBuffer, name: string, bpm: number) => void;
 }
 
-type StemId = 'vocals' | 'drums' | 'bass' | 'other';
+type StemId = SixStemId;
 
 const STEM_META: { id: StemId; label: string; color: string; desc: string }[] = [
-  { id: 'vocals', label: 'Vocals', color: '#00E5FF', desc: 'Center-channel vocal isolation' },
-  { id: 'drums', label: 'Drums', color: '#E12B38', desc: 'Kick punch & hi-hat transients' },
-  { id: 'bass', label: 'Bass', color: '#F59E0B', desc: 'Sub & bassline (< 210 Hz)' },
-  { id: 'other', label: 'Other / Instr', color: '#10B981', desc: 'Stereo keys, guitars & pads' },
+  { id: 'vocals', label: 'Lead Vocals', color: '#00E5FF', desc: 'Center-channel isolation & vocal formant' },
+  { id: 'bass', label: 'Sub & Bassline', color: '#F59E0B', desc: 'Low-pass sub focus (20Hz–180Hz)' },
+  { id: 'drums', label: 'Kick & Snare (Drums)', color: '#E12B38', desc: 'Punch transient & low-mid isolation' },
+  { id: 'melody', label: 'Guitar / Piano / Melody', color: '#10B981', desc: 'Midrange stereo side (300Hz–3kHz)' },
+  { id: 'percussion', label: 'Hi-Hats & Sparkle', color: '#A855F7', desc: 'High-pass air & ticks (5kHz–16kHz)' },
+  { id: 'backing', label: 'Backing / Strings / Pads', color: '#3B82F6', desc: 'Wide stereo ambient harmonic layer' },
 ];
 
 function parseLyricsLines(raw: string): { timeSec: number | null; text: string }[] {
@@ -70,30 +76,38 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
   const [isPlaying, setIsPlaying] = useState(false);
   const [currentSec, setCurrentSec] = useState(0);
 
-  // 4-Stem controls
+  // 6-Stem controls
   const [stemVol, setStemVol] = useState<Record<StemId, number>>({
     vocals: 1,
-    drums: 1,
     bass: 1,
-    other: 1,
+    drums: 1,
+    melody: 1,
+    percussion: 1,
+    backing: 1,
   });
   const [stemMute, setStemMute] = useState<Record<StemId, boolean>>({
     vocals: false,
-    drums: false,
     bass: false,
-    other: false,
+    drums: false,
+    melody: false,
+    percussion: false,
+    backing: false,
   });
   const [stemSolo, setStemSolo] = useState<Record<StemId, boolean>>({
     vocals: false,
-    drums: false,
     bass: false,
-    other: false,
+    drums: false,
+    melody: false,
+    percussion: false,
+    backing: false,
   });
   const [stemMeters, setStemMeters] = useState<Record<StemId, number>>({
     vocals: 0,
-    drums: 0,
     bass: 0,
-    other: 0,
+    drums: 0,
+    melody: 0,
+    percussion: 0,
+    backing: 0,
   });
 
   // Pitch (-12..+12) & Speed (0.5x..1.5x)
@@ -109,10 +123,12 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
   const [editingLyrics, setEditingLyrics] = useState(false);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
-  const stemGraphRef = useRef<FourStemGraph | null>(null);
+  const waveformBoxRef = useRef<HTMLDivElement | null>(null);
+  const stemGraphRef = useRef<SixStemGraph | null>(null);
   const sourceNodeRef = useRef<AudioBufferSourceNode | null>(null);
   const currentSecRef = useRef(0);
   const isPlayingRef = useRef(false);
+  const isScrubbingRef = useRef(false);
   const speedRef = useRef(1.0);
   const loopARef = useRef<number | null>(null);
   const loopBRef = useRef<number | null>(null);
@@ -185,7 +201,7 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
       } catch {
         pitchNode = null;
       }
-      const graph = buildFourStemGraph(ctx, pitchNode);
+      const graph = buildSixStemGraph(ctx, pitchNode);
       graph.output.connect(audioHub.getMasterInput());
       stemGraphRef.current = graph;
     }
@@ -199,9 +215,11 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
     const hasSolo = Object.values(stemSolo).some(Boolean);
     graph.setStemLevels({
       vocals: (hasSolo ? stemSolo.vocals : !stemMute.vocals) ? stemVol.vocals : 0,
-      drums: (hasSolo ? stemSolo.drums : !stemMute.drums) ? stemVol.drums : 0,
       bass: (hasSolo ? stemSolo.bass : !stemMute.bass) ? stemVol.bass : 0,
-      other: (hasSolo ? stemSolo.other : !stemMute.other) ? stemVol.other : 0,
+      drums: (hasSolo ? stemSolo.drums : !stemMute.drums) ? stemVol.drums : 0,
+      melody: (hasSolo ? stemSolo.melody : !stemMute.melody) ? stemVol.melody : 0,
+      percussion: (hasSolo ? stemSolo.percussion : !stemMute.percussion) ? stemVol.percussion : 0,
+      backing: (hasSolo ? stemSolo.backing : !stemMute.backing) ? stemVol.backing : 0,
     });
   }, [stemVol, stemMute, stemSolo]);
 
@@ -228,9 +246,11 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
       const hasSolo = Object.values(stemSolo).some(Boolean);
       graph.setStemLevels({
         vocals: (hasSolo ? stemSolo.vocals : !stemMute.vocals) ? stemVol.vocals : 0,
-        drums: (hasSolo ? stemSolo.drums : !stemMute.drums) ? stemVol.drums : 0,
         bass: (hasSolo ? stemSolo.bass : !stemMute.bass) ? stemVol.bass : 0,
-        other: (hasSolo ? stemSolo.other : !stemMute.other) ? stemVol.other : 0,
+        drums: (hasSolo ? stemSolo.drums : !stemMute.drums) ? stemVol.drums : 0,
+        melody: (hasSolo ? stemSolo.melody : !stemMute.melody) ? stemVol.melody : 0,
+        percussion: (hasSolo ? stemSolo.percussion : !stemMute.percussion) ? stemVol.percussion : 0,
+        backing: (hasSolo ? stemSolo.backing : !stemMute.backing) ? stemVol.backing : 0,
       });
       graph.setPitchSemitones(pitchSemitones);
 
@@ -258,31 +278,35 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
       const dt = Math.min(0.1, (nowMs - lastFrameMsRef.current) / 1000);
       lastFrameMsRef.current = nowMs;
 
-      let next = currentSecRef.current + dt * speedRef.current;
+      if (!isScrubbingRef.current) {
+        const prevSec = currentSecRef.current;
+        let next = prevSec + dt * speedRef.current;
 
-      if (
-        abLoopRef.current &&
-        loopARef.current !== null &&
-        loopBRef.current !== null &&
-        loopBRef.current > loopARef.current + 0.2 &&
-        next >= loopBRef.current
-      ) {
-        next = loopARef.current;
-        void startFromOffset(next);
-      } else if (next >= audioBuffer.duration) {
-        next = 0;
-        isPlayingRef.current = false;
-        setIsPlaying(false);
-        stopSource();
-        setCurrentSec(0);
-        currentSecRef.current = 0;
-        return;
+        if (
+          abLoopRef.current &&
+          loopARef.current !== null &&
+          loopBRef.current !== null &&
+          loopBRef.current > loopARef.current + 0.2 &&
+          prevSec < loopBRef.current &&
+          next >= loopBRef.current
+        ) {
+          next = loopARef.current;
+          void startFromOffset(next);
+        } else if (next >= audioBuffer.duration) {
+          next = 0;
+          isPlayingRef.current = false;
+          setIsPlaying(false);
+          stopSource();
+          setCurrentSec(0);
+          currentSecRef.current = 0;
+          return;
+        }
+
+        currentSecRef.current = next;
+        setCurrentSec(next);
       }
 
-      currentSecRef.current = next;
-      setCurrentSec(next);
-
-      // Update 4-stem meters
+      // Update 6-stem meters
       const graph = stemGraphRef.current;
       if (graph) {
         const readPeak = (an: AnalyserNode) => {
@@ -297,9 +321,11 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
         };
         setStemMeters({
           vocals: readPeak(graph.analysers.vocals),
-          drums: readPeak(graph.analysers.drums),
           bass: readPeak(graph.analysers.bass),
-          other: readPeak(graph.analysers.other),
+          drums: readPeak(graph.analysers.drums),
+          melody: readPeak(graph.analysers.melody),
+          percussion: readPeak(graph.analysers.percussion),
+          backing: readPeak(graph.analysers.backing),
         });
       }
 
@@ -343,7 +369,7 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
     stopSource();
     currentSecRef.current = 0;
     setCurrentSec(0);
-    setStemMeters({ vocals: 0, drums: 0, bass: 0, other: 0 });
+    setStemMeters({ vocals: 0, bass: 0, drums: 0, melody: 0, percussion: 0, backing: 0 });
   };
 
   const handleSeek = async (sec: number) => {
@@ -351,9 +377,48 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
     const clamped = Math.max(0, Math.min(audioBuffer.duration, sec));
     currentSecRef.current = clamped;
     setCurrentSec(clamped);
+    lastFrameMsRef.current = performance.now();
     if (isPlayingRef.current) {
       await startFromOffset(clamped);
     }
+  };
+
+  const beginWaveformScrub = (clientX: number) => {
+    const el = waveformBoxRef.current;
+    if (!el || !audioBuffer) return;
+    const dur = audioBuffer.duration || 1;
+    const calcSec = (cx: number) => {
+      const rect = el.getBoundingClientRect();
+      const ratio = Math.max(0, Math.min(1, (cx - rect.left) / Math.max(1, rect.width)));
+      return ratio * dur;
+    };
+
+    isScrubbingRef.current = true;
+    if (isPlayingRef.current) {
+      stopSource();
+    }
+
+    const firstSec = calcSec(clientX);
+    currentSecRef.current = firstSec;
+    setCurrentSec(firstSec);
+
+    const onMove = (ev: PointerEvent) => {
+      const nextSec = calcSec(ev.clientX);
+      currentSecRef.current = nextSec;
+      setCurrentSec(nextSec);
+    };
+
+    const onUp = (ev: PointerEvent) => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
+      isScrubbingRef.current = false;
+      void handleSeek(calcSec(ev.clientX));
+    };
+
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
   };
 
   const handleUploadTrack = async (file: File) => {
@@ -419,23 +484,43 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
     }
   };
 
-  const applyPracticeMode = (mode: 'all' | 'karaoke' | 'acapella' | 'drums' | 'bass-boost') => {
-    setStemSolo({ vocals: false, drums: false, bass: false, other: false });
-    if (mode === 'all') {
-      setStemMute({ vocals: false, drums: false, bass: false, other: false });
-      setStemVol({ vocals: 1, drums: 1, bass: 1, other: 1 });
-    } else if (mode === 'karaoke') {
-      setStemMute({ vocals: true, drums: false, bass: false, other: false });
-      setStemVol({ vocals: 1, drums: 1, bass: 1, other: 1 });
+  const applyPracticeMode = (
+    mode: 'all' | 'karaoke' | 'acapella' | 'drums' | 'bass-only' | 'melody-only'
+  ) => {
+    const clearFlags: Record<StemId, boolean> = {
+      vocals: false,
+      bass: false,
+      drums: false,
+      melody: false,
+      percussion: false,
+      backing: false,
+    };
+    const defaultVol: Record<StemId, number> = {
+      vocals: 1,
+      bass: 1,
+      drums: 1,
+      melody: 1,
+      percussion: 1,
+      backing: 1,
+    };
+    setStemSolo(clearFlags);
+    setStemMute(clearFlags);
+    setStemVol(defaultVol);
+
+    if (mode === 'karaoke') {
+      setStemMute({ ...clearFlags, vocals: true });
     } else if (mode === 'acapella') {
-      setStemSolo({ vocals: true, drums: false, bass: false, other: false });
-      setStemVol({ vocals: 1.15, drums: 1, bass: 1, other: 1 });
+      setStemSolo({ ...clearFlags, vocals: true });
+      setStemVol({ ...defaultVol, vocals: 1.15 });
     } else if (mode === 'drums') {
-      setStemSolo({ vocals: false, drums: true, bass: false, other: false });
-      setStemVol({ vocals: 1, drums: 1.2, bass: 1, other: 1 });
-    } else if (mode === 'bass-boost') {
-      setStemMute({ vocals: false, drums: false, bass: false, other: false });
-      setStemVol({ vocals: 0.9, drums: 1.0, bass: 1.45, other: 0.85 });
+      setStemSolo({ ...clearFlags, drums: true, percussion: true });
+      setStemVol({ ...defaultVol, drums: 1.15, percussion: 1.15 });
+    } else if (mode === 'bass-only') {
+      setStemSolo({ ...clearFlags, bass: true });
+      setStemVol({ ...defaultVol, bass: 1.25 });
+    } else if (mode === 'melody-only') {
+      setStemSolo({ ...clearFlags, melody: true, backing: true });
+      setStemVol({ ...defaultVol, melody: 1.15, backing: 1.05 });
     }
   };
 
@@ -489,7 +574,7 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
               <h1 className="font-display text-sm sm:text-base font-bold text-white truncate max-w-full">
                 {project.stemData.trackName}
               </h1>
-              <ProUnlockedBadge label="AI 4-STEM PRO UNLOCKED" />
+              <ProUnlockedBadge label="AI 6-STEM PRO UNLOCKED" />
             </div>
             <div className="text-xs text-slate-400 font-mono-tabular flex flex-wrap items-center gap-x-2 gap-y-0.5 mt-0.5">
               <span>{effectiveBpm} BPM</span>
@@ -563,7 +648,28 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
       {/* Waveform Scrubber + A/B Section Looping */}
       <div className="studio-panel rounded-lg p-3.5 sm:p-4 space-y-3 min-w-0">
         <div className="flex flex-wrap items-center justify-between gap-2.5 sm:gap-3">
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1.5 sm:gap-2 flex-wrap">
+            <button
+              type="button"
+              onClick={() => void handleSeek(0)}
+              disabled={!audioBuffer || isLoading}
+              title="Rewind to Start (0:00)"
+              aria-label="Rewind to Start"
+              className="h-9 w-9 rounded bg-[#0B0D11] border border-white/10 text-slate-300 hover:text-white inline-flex items-center justify-center disabled:opacity-50 cursor-pointer"
+            >
+              <SkipBack className="w-3.5 h-3.5 fill-current" />
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleSeek(currentSecRef.current - 5)}
+              disabled={!audioBuffer || isLoading}
+              title="Step Back 5 Seconds (-5s)"
+              aria-label="Step Back 5 Seconds"
+              className="h-9 px-2.5 rounded bg-[#0B0D11] border border-white/10 text-slate-300 hover:text-white text-xs font-mono-tabular font-semibold inline-flex items-center gap-1 disabled:opacity-50 cursor-pointer"
+            >
+              <Rewind className="w-3.5 h-3.5" />
+              <span>5s</span>
+            </button>
             <button
               type="button"
               onClick={handlePlayPause}
@@ -580,6 +686,17 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
             >
               <Square className="w-3.5 h-3.5 fill-current" />
               <span>Stop</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleSeek(currentSecRef.current + 5)}
+              disabled={!audioBuffer || isLoading}
+              title="Step Forward 5 Seconds (+5s)"
+              aria-label="Step Forward 5 Seconds"
+              className="h-9 px-2.5 rounded bg-[#0B0D11] border border-white/10 text-slate-300 hover:text-white text-xs font-mono-tabular font-semibold inline-flex items-center gap-1 disabled:opacity-50 cursor-pointer"
+            >
+              <span>5s</span>
+              <FastForward className="w-3.5 h-3.5" />
             </button>
             <div className="font-mono-tabular text-xs text-slate-200 bg-[#0B0D11] border border-white/10 rounded px-3 py-2">
               {formatClock(currentSec)} / {formatClock(duration)}
@@ -641,14 +758,19 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
           </div>
         </div>
 
-        {/* Clickable Waveform Display */}
+        {/* Interactive Click & Drag Scrubbable Waveform Display */}
         <div
-          onClick={(e) => {
-            const rect = e.currentTarget.getBoundingClientRect();
-            const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
-            void handleSeek(ratio * duration);
+          ref={waveformBoxRef}
+          onPointerDown={(e) => {
+            e.preventDefault();
+            beginWaveformScrub(e.clientX);
           }}
-          className="relative h-20 rounded bg-[#0B0D11] border border-white/[0.08] px-2 flex items-center gap-[2px] cursor-pointer overflow-hidden select-none"
+          role="slider"
+          aria-label="Stem track playhead"
+          aria-valuemin={0}
+          aria-valuemax={Math.round(duration)}
+          aria-valuenow={Math.round(currentSec)}
+          className="relative h-20 rounded bg-[#0B0D11] border border-white/[0.08] px-2 flex items-center gap-[2px] cursor-ew-resize touch-none overflow-hidden select-none"
         >
           {/* A-B Shaded Region */}
           {loopA !== null && loopB !== null && loopB > loopA && (
@@ -668,31 +790,33 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
               <div
                 key={i}
                 style={{ height: `${Math.max(10, Math.round(pk * 88))}%` }}
-                className={`flex-1 rounded-xs transition-colors ${
+                className={`flex-1 rounded-xs transition-colors pointer-events-none ${
                   played ? 'bg-[#00E5FF]' : 'bg-slate-600/50'
                 }`}
               />
             );
           })}
 
-          {/* Playhead */}
+          {/* Scrubbable Playhead Line & Handle */}
           <div
             style={{ left: `${(currentSec / duration) * 100}%` }}
-            className="absolute top-0 bottom-0 w-[2px] bg-[#E12B38] pointer-events-none"
-          />
+            className="absolute top-0 bottom-0 w-[2px] bg-[#E12B38] pointer-events-none shadow-[0_0_8px_rgba(225,43,56,0.75)]"
+          >
+            <div className="w-3 h-3 -ml-[5px] bg-[#E12B38] rotate-45 -mt-0.5 ring-2 ring-[#0B0D11]" />
+          </div>
         </div>
       </div>
 
-      {/* Main 12-Col Workspace: 4-Stem Mixer + Pitch/Speed + Chords & Lyrics */}
+      {/* Main 12-Col Workspace: 6-Stem Mixer + Pitch/Speed + Chords & Lyrics */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-5">
-        {/* Left 7 Cols: 4-Channel Stem Mixer + Pitch/Speed Shifter */}
+        {/* Left 7 Cols: 6-Channel Stem Isolator + Pitch/Speed Shifter */}
         <div className="lg:col-span-7 min-w-0 space-y-4 sm:space-y-5">
-          {/* 4-Channel Stem Mixer */}
+          {/* 6-Channel Precision AI Stem Isolator */}
           <div className="studio-panel rounded-lg p-3.5 sm:p-4 space-y-4 min-w-0">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2 flex-wrap">
-                <h2 className="font-display text-sm font-bold text-white">4-Channel AI Stem Mixer</h2>
-                <ProUnlockedBadge label="UNLIMITED STEMS" />
+                <h2 className="font-display text-sm font-bold text-white">6-Channel AI Stem Isolator</h2>
+                <ProUnlockedBadge label="6 STEMS UNLOCKED" />
               </div>
 
               <div className="flex items-center gap-1.5 flex-wrap">
@@ -715,70 +839,114 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
                   onClick={() => applyPracticeMode('acapella')}
                   className="px-2 py-1 rounded bg-[#0B0D11] border border-white/10 hover:border-white/25 text-[11px] text-slate-200 cursor-pointer"
                 >
-                  Acapella
+                  Vocals Only
                 </button>
                 <button
                   type="button"
                   onClick={() => applyPracticeMode('drums')}
                   className="px-2 py-1 rounded bg-[#0B0D11] border border-white/10 hover:border-white/25 text-[11px] text-slate-200 cursor-pointer"
                 >
-                  Drums Only
+                  Drums &amp; Hats
                 </button>
                 <button
                   type="button"
-                  onClick={() => applyPracticeMode('bass-boost')}
+                  onClick={() => applyPracticeMode('bass-only')}
                   className="px-2 py-1 rounded bg-[#0B0D11] border border-white/10 hover:border-white/25 text-[11px] text-slate-200 cursor-pointer"
                 >
-                  Bass Boost
+                  Bass Only
+                </button>
+                <button
+                  type="button"
+                  onClick={() => applyPracticeMode('melody-only')}
+                  className="px-2 py-1 rounded bg-[#0B0D11] border border-white/10 hover:border-white/25 text-[11px] text-slate-200 cursor-pointer"
+                >
+                  Melody / Chords
                 </button>
               </div>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               {STEM_META.map((stem) => {
+                const anySolo = Object.values(stemSolo).some(Boolean);
                 const muted = stemMute[stem.id];
                 const solo = stemSolo[stem.id];
+                const silencedBySolo = anySolo && !solo;
                 const vol = stemVol[stem.id];
                 const meter = stemMeters[stem.id];
                 return (
                   <div
                     key={stem.id}
-                    className="bg-[#0B0D11] border border-white/[0.08] rounded-md p-3.5 space-y-2.5 min-w-0"
+                    className={`bg-[#0B0D11] border rounded-md p-3.5 space-y-2.5 min-w-0 transition-opacity ${
+                      solo
+                        ? 'border-[#00E5FF]/50'
+                        : silencedBySolo || muted
+                          ? 'border-white/[0.06] opacity-55'
+                          : 'border-white/[0.08]'
+                    }`}
                   >
                     <div className="flex items-center justify-between gap-2">
-                      <div>
+                      <div className="min-w-0">
                         <div className="text-sm font-semibold text-white flex items-center gap-2">
                           <span
-                            className="w-2 h-2 rounded-xs"
+                            className="w-2 h-2 rounded-xs shrink-0"
                             style={{ backgroundColor: stem.color }}
                           />
-                          <span>{stem.label}</span>
+                          <span className="truncate">{stem.label}</span>
                         </div>
-                        <div className="text-[11px] text-slate-400">{stem.desc}</div>
+                        <div className="text-[11px] text-slate-400 truncate">{stem.desc}</div>
                       </div>
-                      <div className="flex items-center gap-1">
+                      <div className="flex items-center gap-1 shrink-0">
                         <button
                           type="button"
                           onClick={() =>
                             setStemMute((prev) => ({ ...prev, [stem.id]: !prev[stem.id] }))
                           }
+                          title={`Mute ${stem.label}`}
                           className={`w-7 h-7 rounded text-xs font-bold cursor-pointer ${
                             muted
                               ? 'bg-amber-500 text-[#0B0D11]'
-                              : 'bg-[#151820] border border-white/10 text-slate-300'
+                              : 'bg-[#151820] border border-white/10 text-slate-300 hover:text-white'
                           }`}
                         >
                           M
                         </button>
                         <button
                           type="button"
-                          onClick={() =>
-                            setStemSolo((prev) => ({ ...prev, [stem.id]: !prev[stem.id] }))
-                          }
+                          onClick={(e) => {
+                            setStemSolo((prev) => {
+                              const isCurrentlySolo = prev[stem.id];
+                              if (e.shiftKey) {
+                                const nextVal = !isCurrentlySolo;
+                                if (nextVal && muted) {
+                                  setStemMute((m) => ({ ...m, [stem.id]: false }));
+                                }
+                                return { ...prev, [stem.id]: nextVal };
+                              }
+                              const onlyThisAlready =
+                                isCurrentlySolo &&
+                                Object.entries(prev).filter(([, v]) => v).length === 1;
+                              const cleared: Record<StemId, boolean> = {
+                                vocals: false,
+                                bass: false,
+                                drums: false,
+                                melody: false,
+                                percussion: false,
+                                backing: false,
+                              };
+                              if (onlyThisAlready) {
+                                return cleared;
+                              }
+                              if (muted) {
+                                setStemMute((m) => ({ ...m, [stem.id]: false }));
+                              }
+                              return { ...cleared, [stem.id]: true };
+                            });
+                          }}
+                          title={`Solo ${stem.label} (mutes all other instruments; Shift+Click to combine)`}
                           className={`w-7 h-7 rounded text-xs font-bold cursor-pointer ${
                             solo
                               ? 'bg-[#00E5FF] text-[#0B0D11]'
-                              : 'bg-[#151820] border border-white/10 text-slate-300'
+                              : 'bg-[#151820] border border-white/10 text-slate-300 hover:text-white'
                           }`}
                         >
                           S

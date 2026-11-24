@@ -63,8 +63,11 @@ export const StudioView: React.FC<StudioViewProps> = ({
   const playheadRef = useRef(0);
   const isPlayingRef = useRef(false);
   const isRecordingRef = useRef(false);
+  const isScrubbingRef = useRef(false);
   const rafRef = useRef<number | null>(null);
   const lastRafTimeRef = useRef<number>(0);
+  const desktopTimelineInnerRef = useRef<HTMLDivElement | null>(null);
+  const mobileRulerInnerRef = useRef<HTMLDivElement | null>(null);
 
   // Scheduled playback sources
   const activeNodesRef = useRef<{
@@ -372,6 +375,11 @@ export const StudioView: React.FC<StudioViewProps> = ({
 
     const tick = (nowMs: number) => {
       if (!isPlayingRef.current) return;
+      if (isScrubbingRef.current) {
+        lastRafTimeRef.current = nowMs;
+        rafRef.current = requestAnimationFrame(tick);
+        return;
+      }
       const dt = Math.min(0.1, (nowMs - lastRafTimeRef.current) / 1000);
       lastRafTimeRef.current = nowMs;
 
@@ -383,7 +391,13 @@ export const StudioView: React.FC<StudioViewProps> = ({
       const loopStartSec = (proj.loopStartBar - 1) * barSec;
       const loopEndSec = (proj.loopEndBar - 1) * barSec;
 
-      if (proj.loopEnabled && !isRecordingRef.current && nextSec >= loopEndSec && loopEndSec > loopStartSec) {
+      if (
+        proj.loopEnabled &&
+        !isRecordingRef.current &&
+        effectivePrevSec < loopEndSec &&
+        nextSec >= loopEndSec &&
+        loopEndSec > loopStartSec
+      ) {
         nextSec = loopStartSec;
         effectivePrevSec = loopStartSec;
         lastScheduledStepRef.current = -1;
@@ -486,6 +500,77 @@ export const StudioView: React.FC<StudioViewProps> = ({
     stopScheduledAudio();
     if (rafRef.current) cancelAnimationFrame(rafRef.current);
   }, [stopScheduledAudio]);
+
+  const getTimelineMaxSec = useCallback(() => {
+    const proj = projectRef.current;
+    const bSec = (60 / proj.bpm) * 4;
+    const maxClip = proj.tracks.reduce(
+      (max, tr) => Math.max(max, ...tr.clips.map((c) => c.startSec + c.durationSec)),
+      16
+    );
+    const bars = Math.max(16, Math.ceil((maxClip + 8) / bSec));
+    return bars * bSec;
+  }, []);
+
+  const seekToSec = useCallback(
+    (sec: number) => {
+      const clamped = Math.max(0, Math.min(getTimelineMaxSec(), sec));
+      playheadRef.current = clamped;
+      setPlayheadSec(clamped);
+      const stepSec = 60 / projectRef.current.bpm / 4;
+      setActiveStep(((Math.floor(clamped / stepSec) % 16) + 16) % 16);
+      lastScheduledStepRef.current = -1;
+      scheduledSynthNotesRef.current.clear();
+      lastRafTimeRef.current = performance.now();
+      if (isPlayingRef.current) {
+        scheduleAudioClipsFrom(clamped);
+      }
+    },
+    [getTimelineMaxSec, scheduleAudioClipsFrom]
+  );
+
+  const beginScrub = useCallback(
+    (clientX: number, timelineEl: HTMLElement | null) => {
+      if (!timelineEl) return;
+      const calcSec = (cx: number) => {
+        const rect = timelineEl.getBoundingClientRect();
+        const x = Math.max(0, Math.min(rect.width, cx - rect.left));
+        return Math.max(0, Math.min(getTimelineMaxSec(), x / PIXELS_PER_SEC));
+      };
+
+      isScrubbingRef.current = true;
+      if (isPlayingRef.current) {
+        stopScheduledAudio();
+      }
+
+      const initialSec = calcSec(clientX);
+      playheadRef.current = initialSec;
+      setPlayheadSec(initialSec);
+      const stepSec = 60 / projectRef.current.bpm / 4;
+      setActiveStep(((Math.floor(initialSec / stepSec) % 16) + 16) % 16);
+
+      const onMove = (ev: PointerEvent) => {
+        const nextSec = calcSec(ev.clientX);
+        playheadRef.current = nextSec;
+        setPlayheadSec(nextSec);
+        const sSec = 60 / projectRef.current.bpm / 4;
+        setActiveStep(((Math.floor(nextSec / sSec) % 16) + 16) % 16);
+      };
+
+      const onUp = (ev: PointerEvent) => {
+        window.removeEventListener('pointermove', onMove);
+        window.removeEventListener('pointerup', onUp);
+        window.removeEventListener('pointercancel', onUp);
+        isScrubbingRef.current = false;
+        seekToSec(calcSec(ev.clientX));
+      };
+
+      window.addEventListener('pointermove', onMove);
+      window.addEventListener('pointerup', onUp);
+      window.addEventListener('pointercancel', onUp);
+    },
+    [getTimelineMaxSec, seekToSec, stopScheduledAudio]
+  );
 
   const finalizeRecording = useCallback(async () => {
     isRecordingRef.current = false;
@@ -833,6 +918,9 @@ export const StudioView: React.FC<StudioViewProps> = ({
         onPlay={handlePlay}
         onPause={handlePause}
         onStop={handleStop}
+        onRewindToStart={() => seekToSec(0)}
+        onStepBackward={() => seekToSec(playheadRef.current - 5)}
+        onStepForward={() => seekToSec(playheadRef.current + 5)}
         onToggleRecord={handleToggleRecord}
         onUpdateProject={(patch) => onUpdateProject((prev) => ({ ...prev, ...patch }))}
         onExportWav={handleExportWav}
@@ -987,18 +1075,13 @@ export const StudioView: React.FC<StudioViewProps> = ({
           {/* Mobile Bar Ruler */}
           <div className="w-full overflow-x-auto no-scrollbar bg-[#12151D] border-b border-white/[0.08]">
             <div
+              ref={mobileRulerInnerRef}
               style={{ width: timelineWidthPx }}
-              onClick={(e) => {
-                const rect = e.currentTarget.getBoundingClientRect();
-                const x = Math.max(0, e.clientX - rect.left);
-                const sec = x / PIXELS_PER_SEC;
-                playheadRef.current = sec;
-                setPlayheadSec(sec);
-                if (isPlayingRef.current) {
-                  scheduleAudioClipsFrom(sec);
-                }
+              onPointerDown={(e) => {
+                e.preventDefault();
+                beginScrub(e.clientX, mobileRulerInnerRef.current);
               }}
-              className="h-7 relative cursor-pointer select-none"
+              className="h-8 relative cursor-ew-resize touch-none select-none"
             >
               {project.loopEnabled && (
                 <div
@@ -1016,15 +1099,17 @@ export const StudioView: React.FC<StudioViewProps> = ({
                     left: barIdx * barSec * PIXELS_PER_SEC,
                     width: barSec * PIXELS_PER_SEC,
                   }}
-                  className="absolute top-0 bottom-0 border-l border-white/10 pl-1.5 flex items-center text-[10px] font-mono-tabular text-slate-400"
+                  className="absolute top-0 bottom-0 border-l border-white/10 pl-1.5 flex items-center text-[10px] font-mono-tabular text-slate-400 pointer-events-none"
                 >
                   {barIdx + 1}
                 </div>
               ))}
               <div
                 style={{ transform: `translateX(${playheadSec * PIXELS_PER_SEC}px)` }}
-                className="absolute top-0 bottom-0 left-0 w-[2px] bg-[#00E5FF] pointer-events-none"
-              />
+                className="absolute top-0 bottom-0 left-0 w-[2px] bg-[#00E5FF] z-10 pointer-events-none"
+              >
+                <div className="w-3 h-3 -ml-[5px] bg-[#00E5FF] rotate-45 -mt-0.5 ring-2 ring-[#12151D]" />
+              </div>
             </div>
           </div>
 
@@ -1166,7 +1251,15 @@ export const StudioView: React.FC<StudioViewProps> = ({
 
                 {/* Mobile Scrollable Waveform Lane */}
                 <div className="w-full overflow-x-auto bg-[#0B0D11]">
-                  <div style={{ width: timelineWidthPx }} className="h-16 relative">
+                  <div
+                    style={{ width: timelineWidthPx }}
+                    onClick={(e) => {
+                      const rect = e.currentTarget.getBoundingClientRect();
+                      const sec = Math.max(0, (e.clientX - rect.left) / PIXELS_PER_SEC);
+                      seekToSec(sec);
+                    }}
+                    className="h-16 relative cursor-pointer"
+                  >
                     {Array.from({ length: totalBars }, (_, barIdx) => (
                       <div
                         key={barIdx}
@@ -1186,6 +1279,10 @@ export const StudioView: React.FC<StudioViewProps> = ({
                             e.stopPropagation();
                             setSelectedClipRef({ trackId: track.id, clipId: clip.id });
                             handleSelectTrack(track);
+                            const parentRect = e.currentTarget.parentElement?.getBoundingClientRect();
+                            if (parentRect) {
+                              seekToSec(Math.max(0, (e.clientX - parentRect.left) / PIXELS_PER_SEC));
+                            }
                           }}
                           style={{
                             left: leftPx,
@@ -1221,7 +1318,16 @@ export const StudioView: React.FC<StudioViewProps> = ({
                     <div
                       style={{ transform: `translateX(${playheadSec * PIXELS_PER_SEC}px)` }}
                       className="absolute top-0 bottom-0 left-0 w-[2px] bg-[#00E5FF] pointer-events-none z-10"
-                    />
+                    >
+                      <div
+                        onPointerDown={(e) => {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          beginScrub(e.clientX, e.currentTarget.parentElement?.parentElement || null);
+                        }}
+                        className="pointer-events-auto absolute top-0 bottom-0 -left-3 w-6 touch-none cursor-ew-resize"
+                      />
+                    </div>
                   </div>
                 </div>
               </div>
@@ -1383,20 +1489,14 @@ export const StudioView: React.FC<StudioViewProps> = ({
 
           {/* Right Timeline Ruler & Waveform Lanes */}
           <div className="relative flex-1 overflow-x-auto bg-[#0B0D11]">
-            <div style={{ width: timelineWidthPx }} className="relative min-h-full">
-              {/* Bar Ruler (clickable to seek) */}
+            <div ref={desktopTimelineInnerRef} style={{ width: timelineWidthPx }} className="relative min-h-full">
+              {/* Bar Ruler (click or drag smoothly to scrub) */}
               <div
-                onClick={(e) => {
-                  const rect = e.currentTarget.getBoundingClientRect();
-                  const x = Math.max(0, e.clientX - rect.left);
-                  const sec = x / PIXELS_PER_SEC;
-                  playheadRef.current = sec;
-                  setPlayheadSec(sec);
-                  if (isPlayingRef.current) {
-                    scheduleAudioClipsFrom(sec);
-                  }
+                onPointerDown={(e) => {
+                  e.preventDefault();
+                  beginScrub(e.clientX, desktopTimelineInnerRef.current);
                 }}
-                className="h-7 border-b border-white/[0.08] bg-[#12151D] relative cursor-pointer select-none"
+                className="h-7 border-b border-white/[0.08] bg-[#12151D] relative cursor-ew-resize touch-none select-none"
               >
                 {/* Loop Region Highlight */}
                 {project.loopEnabled && (
@@ -1416,7 +1516,7 @@ export const StudioView: React.FC<StudioViewProps> = ({
                       left: barIdx * barSec * PIXELS_PER_SEC,
                       width: barSec * PIXELS_PER_SEC,
                     }}
-                    className="absolute top-0 bottom-0 border-l border-white/10 pl-1.5 flex items-center text-[10px] font-mono-tabular text-slate-400"
+                    className="absolute top-0 bottom-0 border-l border-white/10 pl-1.5 flex items-center text-[10px] font-mono-tabular text-slate-400 pointer-events-none"
                   >
                     {barIdx + 1}
                   </div>
@@ -1427,8 +1527,14 @@ export const StudioView: React.FC<StudioViewProps> = ({
               {project.tracks.map((track) => (
                 <div
                   key={track.id}
-                  onClick={() => handleSelectTrack(track)}
-                  className="h-24 border-b border-white/[0.06] relative"
+                  onClick={(e) => {
+                    handleSelectTrack(track);
+                    const rect = desktopTimelineInnerRef.current?.getBoundingClientRect();
+                    if (rect) {
+                      seekToSec(Math.max(0, (e.clientX - rect.left) / PIXELS_PER_SEC));
+                    }
+                  }}
+                  className="h-24 border-b border-white/[0.06] relative cursor-pointer"
                 >
                   {/* Vertical Bar Grid Lines */}
                   {Array.from({ length: totalBars }, (_, barIdx) => (
@@ -1452,6 +1558,10 @@ export const StudioView: React.FC<StudioViewProps> = ({
                           e.stopPropagation();
                           setSelectedClipRef({ trackId: track.id, clipId: clip.id });
                           handleSelectTrack(track);
+                          const rect = desktopTimelineInnerRef.current?.getBoundingClientRect();
+                          if (rect) {
+                            seekToSec(Math.max(0, (e.clientX - rect.left) / PIXELS_PER_SEC));
+                          }
                         }}
                         style={{
                           left: leftPx,
@@ -1502,12 +1612,27 @@ export const StudioView: React.FC<StudioViewProps> = ({
                 </div>
               ))}
 
-              {/* Playhead Vertical Line */}
+              {/* Playhead Vertical Line + Draggable Scrub Handle */}
               <div
                 style={{ transform: `translateX(${playheadSec * PIXELS_PER_SEC}px)` }}
-                className="absolute top-0 bottom-0 left-0 w-[2px] bg-[#00E5FF] pointer-events-none z-10 shadow-[0_0_8px_#00E5FF]"
+                className="absolute top-0 bottom-0 left-0 w-[2px] bg-[#00E5FF] pointer-events-none z-20 shadow-[0_0_8px_#00E5FF]"
               >
-                <div className="w-2.5 h-2.5 -ml-[4px] bg-[#00E5FF] rotate-45 -mt-1" />
+                <div
+                  role="slider"
+                  aria-label="Timeline playhead"
+                  aria-valuemin={0}
+                  aria-valuemax={Math.round(totalBars * barSec)}
+                  aria-valuenow={Math.round(playheadSec)}
+                  onPointerDown={(e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    beginScrub(e.clientX, desktopTimelineInnerRef.current);
+                  }}
+                  title="Drag to scrub playhead"
+                  className="pointer-events-auto absolute top-0 bottom-0 -left-2.5 w-5 cursor-ew-resize touch-none flex flex-col items-center group"
+                >
+                  <div className="w-3 h-3 bg-[#00E5FF] rotate-45 -mt-1 ring-2 ring-[#0B0D11] group-hover:scale-125 transition-transform" />
+                </div>
               </div>
             </div>
           </div>

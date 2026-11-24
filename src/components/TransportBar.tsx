@@ -2,9 +2,12 @@ import React from 'react';
 import {
   Circle,
   Download,
+  FastForward,
   Pause,
   Play,
   Repeat,
+  Rewind,
+  SkipBack,
   Square,
 } from 'lucide-react';
 import { formatBarsBeatsTime, MUSICAL_KEYS, MUSICAL_SCALES } from '../audio/musicTheory';
@@ -20,6 +23,9 @@ interface TransportBarProps {
   onPlay: () => void;
   onPause: () => void;
   onStop: () => void;
+  onRewindToStart: () => void;
+  onStepBackward: () => void;
+  onStepForward: () => void;
   onToggleRecord: () => void;
   onUpdateProject: (patch: Partial<StudioProject>) => void;
   onExportWav: () => void;
@@ -35,6 +41,9 @@ export const TransportBar: React.FC<TransportBarProps> = ({
   onPlay,
   onPause,
   onStop,
+  onRewindToStart,
+  onStepBackward,
+  onStepForward,
   onToggleRecord,
   onUpdateProject,
   onExportWav,
@@ -60,6 +69,25 @@ export const TransportBar: React.FC<TransportBarProps> = ({
       {/* Center: Transport Controls + Bars:Beats:Time */}
       <div className="flex items-center gap-2 sm:gap-3 flex-wrap">
         <div className="flex items-center gap-1 bg-[#0B0D11] border border-white/[0.08] rounded p-1">
+          <button
+            type="button"
+            onClick={onRewindToStart}
+            title="Rewind to Start (0:00)"
+            aria-label="Rewind to Start"
+            className="h-8 w-7 sm:w-8 flex items-center justify-center rounded bg-white/5 text-slate-300 hover:bg-white/10 hover:text-white transition-colors cursor-pointer"
+          >
+            <SkipBack className="w-3.5 h-3.5 fill-current" />
+          </button>
+          <button
+            type="button"
+            onClick={onStepBackward}
+            title="Step Back 5 Seconds (-5s)"
+            aria-label="Step Back 5 Seconds"
+            className="h-8 px-1.5 sm:px-2 flex items-center justify-center gap-0.5 rounded bg-white/5 text-slate-300 hover:bg-white/10 hover:text-white text-[11px] font-mono-tabular font-semibold transition-colors cursor-pointer"
+          >
+            <Rewind className="w-3 h-3" />
+            <span>5s</span>
+          </button>
           {isPlaying ? (
             <button
               type="button"
@@ -86,6 +114,16 @@ export const TransportBar: React.FC<TransportBarProps> = ({
             className="h-8 w-8 flex items-center justify-center rounded bg-white/5 text-slate-300 hover:bg-white/10 hover:text-white transition-colors cursor-pointer"
           >
             <Square className="w-3.5 h-3.5 fill-current" />
+          </button>
+          <button
+            type="button"
+            onClick={onStepForward}
+            title="Step Forward 5 Seconds (+5s)"
+            aria-label="Step Forward 5 Seconds"
+            className="h-8 px-1.5 sm:px-2 flex items-center justify-center gap-0.5 rounded bg-white/5 text-slate-300 hover:bg-white/10 hover:text-white text-[11px] font-mono-tabular font-semibold transition-colors cursor-pointer"
+          >
+            <span>5s</span>
+            <FastForward className="w-3 h-3" />
           </button>
           <button
             type="button"
