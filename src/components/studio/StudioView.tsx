@@ -1,9 +1,12 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  ChevronLeft,
+  ChevronRight,
   Copy,
   Disc,
   Drum,
   FileAudio,
+  Magnet,
   Mic,
   Piano,
   Plus,
@@ -43,6 +46,17 @@ type RackTab = 'drums' | 'synth' | 'vocal';
 
 const PIXELS_PER_SEC = 48;
 
+function formatClipStartTooltip(startSec: number, bpm: number): string {
+  const safe = Math.max(0, startSec);
+  const beatSec = 60 / Math.max(40, bpm);
+  const totalBeats = Math.floor((safe + 0.002) / beatSec);
+  const bar = Math.floor(totalBeats / 4) + 1;
+  const beat = (totalBeats % 4) + 1;
+  const mins = Math.floor(safe / 60);
+  const remSec = (safe % 60).toFixed(1).padStart(4, '0');
+  return `Start: Bar ${bar}.${beat} / ${mins}:${remSec}`;
+}
+
 export const StudioView: React.FC<StudioViewProps> = ({
   project,
   saveStatus,
@@ -58,6 +72,13 @@ export const StudioView: React.FC<StudioViewProps> = ({
   const [selectedClipRef, setSelectedClipRef] = useState<{ trackId: string; clipId: string } | null>(null);
   const [rackTab, setRackTab] = useState<RackTab>('drums');
   const [isExporting, setIsExporting] = useState(false);
+  const [snapToGrid, setSnapToGrid] = useState(true);
+  const [clipPositionTooltip, setClipPositionTooltip] = useState<{
+    trackId: string;
+    clipId: string;
+    startSec: number;
+    active: boolean;
+  } | null>(null);
 
   // Mic & Vocal FX live state
   const [micActive, setMicActive] = useState(false);
@@ -69,11 +90,15 @@ export const StudioView: React.FC<StudioViewProps> = ({
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const projectRef = useRef(project);
   projectRef.current = project;
+  const snapToGridRef = useRef(snapToGrid);
+  snapToGridRef.current = snapToGrid;
 
   const playheadRef = useRef(0);
   const isPlayingRef = useRef(false);
   const isRecordingRef = useRef(false);
   const isScrubbingRef = useRef(false);
+  const justDraggedClipUntilRef = useRef(0);
+  const clipTooltipTimerRef = useRef<number | null>(null);
   const rafRef = useRef<number | null>(null);
   const lastRafTimeRef = useRef<number>(0);
   const desktopTimelineInnerRef = useRef<HTMLDivElement | null>(null);
@@ -742,6 +767,7 @@ export const StudioView: React.FC<StudioViewProps> = ({
 
   useEffect(() => {
     return () => {
+      if (clipTooltipTimerRef.current) window.clearTimeout(clipTooltipTimerRef.current);
       isPlayingRef.current = false;
       isRecordingRef.current = false;
       if (rafRef.current) cancelAnimationFrame(rafRef.current);
@@ -914,6 +940,15 @@ export const StudioView: React.FC<StudioViewProps> = ({
 
   const handleUpdateSelectedClip = (patch: Partial<AudioClip>) => {
     if (!selectedClipRef) return;
+    const nextTracks = projectRef.current.tracks.map((t) =>
+      t.id === selectedClipRef.trackId
+        ? {
+            ...t,
+            clips: t.clips.map((c) => (c.id === selectedClipRef.clipId ? { ...c, ...patch } : c)),
+          }
+        : t
+    );
+    projectRef.current = { ...projectRef.current, tracks: nextTracks };
     onUpdateProject((prev) => ({
       ...prev,
       tracks: prev.tracks.map((t) =>
@@ -925,7 +960,146 @@ export const StudioView: React.FC<StudioViewProps> = ({
           : t
       ),
     }));
+    if (isPlayingRef.current) {
+      scheduledSynthNotesRef.current.clear();
+      scheduleAudioClipsFrom(playheadRef.current);
+    }
   };
+
+  const commitClipStartSec = useCallback(
+    (trackId: string, clipId: string, startSec: number) => {
+      const clamped = Math.max(0, Math.round(startSec * 1000) / 1000);
+      const nextTracks = projectRef.current.tracks.map((t) =>
+        t.id === trackId
+          ? {
+              ...t,
+              clips: t.clips.map((c) => (c.id === clipId ? { ...c, startSec: clamped } : c)),
+            }
+          : t
+      );
+      projectRef.current = { ...projectRef.current, tracks: nextTracks };
+      onUpdateProject((prev) => ({
+        ...prev,
+        tracks: prev.tracks.map((t) =>
+          t.id === trackId
+            ? {
+                ...t,
+                clips: t.clips.map((c) => (c.id === clipId ? { ...c, startSec: clamped } : c)),
+              }
+            : t
+        ),
+      }));
+      if (isPlayingRef.current) {
+        scheduledSynthNotesRef.current.clear();
+        scheduleAudioClipsFrom(playheadRef.current);
+      }
+    },
+    [onUpdateProject, scheduleAudioClipsFrom]
+  );
+
+  const nudgeSelectedClip = useCallback(
+    (direction: -1 | 1) => {
+      if (!selectedClipRef || !selectedClipObj) return;
+      let nextStart: number;
+      if (snapToGrid) {
+        const beatSec = 60 / Math.max(40, project.bpm);
+        const currentBeats = selectedClipObj.startSec / beatSec;
+        const targetBeat =
+          direction === -1
+            ? Math.max(0, Math.ceil(currentBeats - 1.001))
+            : Math.floor(currentBeats + 1.001);
+        nextStart = Math.max(0, Math.round(targetBeat * beatSec * 1000) / 1000);
+      } else {
+        nextStart = Math.max(0, Math.round((selectedClipObj.startSec + direction * 0.1) * 1000) / 1000);
+      }
+
+      commitClipStartSec(selectedClipRef.trackId, selectedClipRef.clipId, nextStart);
+      if (clipTooltipTimerRef.current) window.clearTimeout(clipTooltipTimerRef.current);
+      setClipPositionTooltip({
+        trackId: selectedClipRef.trackId,
+        clipId: selectedClipRef.clipId,
+        startSec: nextStart,
+        active: true,
+      });
+      clipTooltipTimerRef.current = window.setTimeout(() => {
+        setClipPositionTooltip(null);
+      }, 1400);
+    },
+    [commitClipStartSec, project.bpm, selectedClipObj, selectedClipRef, snapToGrid]
+  );
+
+  const beginClipDrag = useCallback(
+    (track: StudioTrack, clip: AudioClip, clientX: number, laneEl: HTMLElement | null) => {
+      setSelectedClipRef({ trackId: track.id, clipId: clip.id });
+      setSelectedTrackId(track.id);
+      if (track.type === 'drums') setRackTab('drums');
+      else if (track.type === 'synth') setRackTab('synth');
+      else if (track.type === 'mic') setRackTab('vocal');
+
+      if (clipTooltipTimerRef.current) {
+        window.clearTimeout(clipTooltipTimerRef.current);
+        clipTooltipTimerRef.current = null;
+      }
+
+      const startX = clientX;
+      const origStartSec = clip.startSec;
+      let didDrag = false;
+      let latestStart = origStartSec;
+
+      const calcStart = (cx: number) => {
+        const deltaSec = (cx - startX) / PIXELS_PER_SEC;
+        const raw = Math.max(0, origStartSec + deltaSec);
+        if (snapToGridRef.current) {
+          const beatSec = 60 / Math.max(40, projectRef.current.bpm);
+          return Math.max(0, Math.round(raw / beatSec) * beatSec);
+        }
+        return Math.max(0, Math.round(raw * 100) / 100);
+      };
+
+      const onMove = (ev: PointerEvent) => {
+        if (!didDrag && Math.abs(ev.clientX - startX) >= 4) {
+          didDrag = true;
+        }
+        if (!didDrag) return;
+        latestStart = calcStart(ev.clientX);
+        setClipPositionTooltip({
+          trackId: track.id,
+          clipId: clip.id,
+          startSec: latestStart,
+          active: true,
+        });
+      };
+
+      const onUp = (ev: PointerEvent) => {
+        window.removeEventListener('pointermove', onMove);
+        window.removeEventListener('pointerup', onUp);
+        window.removeEventListener('pointercancel', onUp);
+
+        if (didDrag) {
+          justDraggedClipUntilRef.current = performance.now() + 140;
+          latestStart = calcStart(ev.clientX);
+          commitClipStartSec(track.id, clip.id, latestStart);
+          setClipPositionTooltip({
+            trackId: track.id,
+            clipId: clip.id,
+            startSec: latestStart,
+            active: false,
+          });
+          clipTooltipTimerRef.current = window.setTimeout(() => {
+            setClipPositionTooltip(null);
+          }, 1100);
+        } else if (laneEl) {
+          const rect = laneEl.getBoundingClientRect();
+          seekToSec(Math.max(0, (ev.clientX - rect.left) / PIXELS_PER_SEC));
+        }
+      };
+
+      window.addEventListener('pointermove', onMove);
+      window.addEventListener('pointerup', onUp);
+      window.addEventListener('pointercancel', onUp);
+    },
+    [commitClipStartSec, seekToSec]
+  );
 
   const handleDuplicateClip = () => {
     if (!selectedClipRef || !selectedClipObj) return;
@@ -1047,94 +1221,124 @@ export const StudioView: React.FC<StudioViewProps> = ({
           />
         </div>
 
-        {/* Selected Clip Split / Trim Controls */}
-        {selectedClipObj ? (
-          <div className="flex items-center gap-1.5 bg-[#151820] border border-[#00E5FF]/35 rounded px-2.5 py-1 flex-wrap">
-            <span className="text-[11px] font-medium text-[#00E5FF] mr-1 truncate max-w-[140px]">
-              {selectedClipObj.name}
-            </span>
-            <button
-              type="button"
-              onClick={handleSplitClipAtPlayhead}
-              title="Split clip at playhead"
-              className="px-2 py-0.5 rounded bg-white/5 hover:bg-white/15 text-[11px] text-white inline-flex items-center gap-1 cursor-pointer"
-            >
-              <Scissors className="w-3 h-3" />
-              <span>Split</span>
-            </button>
-            <button
-              type="button"
-              onClick={() =>
-                handleUpdateSelectedClip({
-                  startSec: Math.max(0, selectedClipObj.startSec - 0.25),
-                })
-              }
-              className="px-2 py-0.5 rounded bg-white/5 hover:bg-white/15 text-[11px] text-slate-300 font-mono-tabular cursor-pointer"
-            >
-              -0.25s
-            </button>
-            <button
-              type="button"
-              onClick={() =>
-                handleUpdateSelectedClip({
-                  startSec: selectedClipObj.startSec + 0.25,
-                })
-              }
-              className="px-2 py-0.5 rounded bg-white/5 hover:bg-white/15 text-[11px] text-slate-300 font-mono-tabular cursor-pointer"
-            >
-              +0.25s
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                const delta = Math.min(0.25, selectedClipObj.durationSec - 0.3);
-                if (delta > 0) {
-                  handleUpdateSelectedClip({
-                    offsetSec: selectedClipObj.offsetSec + delta,
-                    startSec: selectedClipObj.startSec + delta,
-                    durationSec: selectedClipObj.durationSec - delta,
-                  });
-                }
-              }}
-              className="px-2 py-0.5 rounded bg-white/5 hover:bg-white/15 text-[11px] text-slate-300 cursor-pointer"
-            >
-              Trim In
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                if (selectedClipObj.durationSec > 0.5) {
-                  handleUpdateSelectedClip({
-                    durationSec: selectedClipObj.durationSec - 0.25,
-                  });
-                }
-              }}
-              className="px-2 py-0.5 rounded bg-white/5 hover:bg-white/15 text-[11px] text-slate-300 cursor-pointer"
-            >
-              Trim Out
-            </button>
-            <button
-              type="button"
-              onClick={handleDuplicateClip}
-              title="Duplicate Clip"
-              className="p-1 rounded bg-white/5 hover:bg-white/15 text-slate-300 cursor-pointer"
-            >
-              <Copy className="w-3 h-3" />
-            </button>
-            <button
-              type="button"
-              onClick={handleDeleteClip}
-              title="Delete Clip"
-              className="p-1 rounded bg-white/5 hover:bg-[#E12B38]/25 text-slate-300 hover:text-[#E12B38] cursor-pointer"
-            >
-              <Trash2 className="w-3 h-3" />
-            </button>
-          </div>
-        ) : (
-          <div className="text-[11px] text-slate-500">
-            Click any waveform block to Split, Trim, or Duplicate
-          </div>
-        )}
+        {/* Snap to Grid Toggle & Selected Clip Position / Split / Trim Controls */}
+        <div className="flex items-center gap-2 flex-wrap">
+          <button
+            type="button"
+            onClick={() => setSnapToGrid((s) => !s)}
+            title="Toggle Beat Grid Snapping when dragging or nudging clips"
+            className={`px-2.5 py-1 rounded border text-[11px] font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
+              snapToGrid
+                ? 'bg-[#00E5FF]/15 border-[#00E5FF]/60 text-[#00E5FF]'
+                : 'bg-[#151820] border-white/10 text-slate-400 hover:text-white'
+            }`}
+          >
+            <Magnet className="w-3 h-3" />
+            <span>Snap to Grid: {snapToGrid ? 'ON' : 'OFF'}</span>
+          </button>
+
+          {selectedClipObj ? (
+            <div className="flex items-center gap-1.5 bg-[#151820] border border-[#00E5FF]/35 rounded px-2.5 py-1 flex-wrap">
+              <span className="text-[11px] font-medium text-[#00E5FF] mr-0.5 truncate max-w-[130px]">
+                {selectedClipObj.name}
+              </span>
+              <span
+                className={`px-1.5 py-0.5 rounded text-[10px] font-mono-tabular font-semibold ${
+                  clipPositionTooltip &&
+                  clipPositionTooltip.trackId === selectedClipRef?.trackId &&
+                  clipPositionTooltip.clipId === selectedClipObj.id
+                    ? 'bg-[#00E5FF] text-[#0B0D11]'
+                    : 'bg-[#0B0D11] text-slate-300 border border-white/10'
+                }`}
+              >
+                {formatClipStartTooltip(
+                  clipPositionTooltip &&
+                    clipPositionTooltip.trackId === selectedClipRef?.trackId &&
+                    clipPositionTooltip.clipId === selectedClipObj.id
+                    ? clipPositionTooltip.startSec
+                    : selectedClipObj.startSec,
+                  project.bpm
+                )}
+              </span>
+              <button
+                type="button"
+                onClick={() => nudgeSelectedClip(-1)}
+                title={snapToGrid ? 'Nudge Left 1 Beat' : 'Nudge Left 0.1s'}
+                className="px-2 py-0.5 rounded bg-white/5 hover:bg-[#00E5FF]/20 border border-white/10 text-[11px] font-semibold text-white inline-flex items-center gap-0.5 cursor-pointer"
+              >
+                <ChevronLeft className="w-3 h-3" />
+                <span>Nudge</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => nudgeSelectedClip(1)}
+                title={snapToGrid ? 'Nudge Right 1 Beat' : 'Nudge Right 0.1s'}
+                className="px-2 py-0.5 rounded bg-white/5 hover:bg-[#00E5FF]/20 border border-white/10 text-[11px] font-semibold text-white inline-flex items-center gap-0.5 cursor-pointer"
+              >
+                <span>Nudge</span>
+                <ChevronRight className="w-3 h-3" />
+              </button>
+              <button
+                type="button"
+                onClick={handleSplitClipAtPlayhead}
+                title="Split clip at playhead"
+                className="px-2 py-0.5 rounded bg-white/5 hover:bg-white/15 text-[11px] text-white inline-flex items-center gap-1 cursor-pointer"
+              >
+                <Scissors className="w-3 h-3" />
+                <span>Split</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const delta = Math.min(0.25, selectedClipObj.durationSec - 0.3);
+                  if (delta > 0) {
+                    handleUpdateSelectedClip({
+                      offsetSec: selectedClipObj.offsetSec + delta,
+                      startSec: selectedClipObj.startSec + delta,
+                      durationSec: selectedClipObj.durationSec - delta,
+                    });
+                  }
+                }}
+                className="px-2 py-0.5 rounded bg-white/5 hover:bg-white/15 text-[11px] text-slate-300 cursor-pointer"
+              >
+                Trim In
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  if (selectedClipObj.durationSec > 0.5) {
+                    handleUpdateSelectedClip({
+                      durationSec: selectedClipObj.durationSec - 0.25,
+                    });
+                  }
+                }}
+                className="px-2 py-0.5 rounded bg-white/5 hover:bg-white/15 text-[11px] text-slate-300 cursor-pointer"
+              >
+                Trim Out
+              </button>
+              <button
+                type="button"
+                onClick={handleDuplicateClip}
+                title="Duplicate Clip"
+                className="p-1 rounded bg-white/5 hover:bg-white/15 text-slate-300 cursor-pointer"
+              >
+                <Copy className="w-3 h-3" />
+              </button>
+              <button
+                type="button"
+                onClick={handleDeleteClip}
+                title="Delete Clip"
+                className="p-1 rounded bg-white/5 hover:bg-[#E12B38]/25 text-slate-300 hover:text-[#E12B38] cursor-pointer"
+              >
+                <Trash2 className="w-3 h-3" />
+              </button>
+            </div>
+          ) : (
+            <div className="text-[11px] text-slate-500">
+              Drag any clip left/right or click to Split, Trim, or Nudge
+            </div>
+          )}
+        </div>
       </div>
 
       {/* Multi-Track Timeline */}
@@ -1323,6 +1527,7 @@ export const StudioView: React.FC<StudioViewProps> = ({
                   <div
                     style={{ width: timelineWidthPx }}
                     onClick={(e) => {
+                      if (performance.now() < justDraggedClipUntilRef.current) return;
                       const rect = e.currentTarget.getBoundingClientRect();
                       const sec = Math.max(0, (e.clientX - rect.left) / PIXELS_PER_SEC);
                       seekToSec(sec);
@@ -1339,49 +1544,62 @@ export const StudioView: React.FC<StudioViewProps> = ({
                     {track.clips.map((clip) => {
                       const isClipSelected =
                         selectedClipRef?.trackId === track.id && selectedClipRef?.clipId === clip.id;
-                      const leftPx = clip.startSec * PIXELS_PER_SEC;
+                      const isShowingTooltip =
+                        clipPositionTooltip &&
+                        clipPositionTooltip.trackId === track.id &&
+                        clipPositionTooltip.clipId === clip.id;
+                      const displayStartSec = isShowingTooltip ? clipPositionTooltip.startSec : clip.startSec;
+                      const leftPx = displayStartSec * PIXELS_PER_SEC;
                       const widthPx = Math.max(24, clip.durationSec * PIXELS_PER_SEC);
                       return (
-                        <div
-                          key={`m_${clip.id}`}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            setSelectedClipRef({ trackId: track.id, clipId: clip.id });
-                            handleSelectTrack(track);
-                            const parentRect = e.currentTarget.parentElement?.getBoundingClientRect();
-                            if (parentRect) {
-                              seekToSec(Math.max(0, (e.clientX - parentRect.left) / PIXELS_PER_SEC));
-                            }
-                          }}
-                          style={{
-                            left: leftPx,
-                            width: widthPx,
-                            borderColor: isClipSelected ? '#00E5FF' : `${track.color}88`,
-                            backgroundColor: `${track.color}20`,
-                          }}
-                          className={`absolute top-1.5 bottom-1.5 rounded border overflow-hidden cursor-pointer select-none flex flex-col justify-between ${
-                            isClipSelected ? 'ring-1 ring-[#00E5FF]' : ''
-                          }`}
-                        >
+                        <React.Fragment key={`m_${clip.id}`}>
                           <div
-                            className="px-1.5 py-0.5 text-[9px] font-semibold text-white truncate"
-                            style={{ backgroundColor: `${track.color}40` }}
+                            onPointerDown={(e) => {
+                              e.preventDefault();
+                              e.stopPropagation();
+                              beginClipDrag(track, clip, e.clientX, e.currentTarget.parentElement);
+                            }}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                            }}
+                            style={{
+                              left: leftPx,
+                              width: widthPx,
+                              borderColor: isClipSelected ? '#00E5FF' : `${track.color}88`,
+                              backgroundColor: `${track.color}20`,
+                            }}
+                            className={`absolute top-1.5 bottom-1.5 rounded border overflow-hidden cursor-grab active:cursor-grabbing touch-none select-none flex flex-col justify-between ${
+                              isClipSelected ? 'ring-1 ring-[#00E5FF] shadow-lg' : ''
+                            }`}
                           >
-                            {clip.name}
+                            <div
+                              className="px-1.5 py-0.5 text-[9px] font-semibold text-white truncate pointer-events-none"
+                              style={{ backgroundColor: `${track.color}40` }}
+                            >
+                              {clip.name}
+                            </div>
+                            <div className="flex-1 px-1 flex items-center gap-[1px] overflow-hidden pointer-events-none">
+                              {clip.peaks.map((pk, idx) => (
+                                <div
+                                  key={idx}
+                                  style={{
+                                    height: `${Math.max(12, Math.round(pk * 92))}%`,
+                                    backgroundColor: track.color,
+                                  }}
+                                  className="flex-1 min-w-[1px] rounded-xs opacity-85"
+                                />
+                              ))}
+                            </div>
                           </div>
-                          <div className="flex-1 px-1 flex items-center gap-[1px] overflow-hidden">
-                            {clip.peaks.map((pk, idx) => (
-                              <div
-                                key={idx}
-                                style={{
-                                  height: `${Math.max(12, Math.round(pk * 92))}%`,
-                                  backgroundColor: track.color,
-                                }}
-                                className="flex-1 min-w-[1px] rounded-xs opacity-85"
-                              />
-                            ))}
-                          </div>
-                        </div>
+                          {isShowingTooltip && (
+                            <div
+                              style={{ left: leftPx }}
+                              className="absolute top-0.5 z-30 px-2 py-0.5 rounded bg-[#0B0D11]/95 border border-[#00E5FF] text-[10px] font-mono-tabular font-semibold text-[#00E5FF] whitespace-nowrap shadow-[0_2px_10px_rgba(0,229,255,0.35)] pointer-events-none"
+                            >
+                              {formatClipStartTooltip(displayStartSec, project.bpm)}
+                            </div>
+                          )}
+                        </React.Fragment>
                       );
                     })}
                     <div
@@ -1597,6 +1815,7 @@ export const StudioView: React.FC<StudioViewProps> = ({
                 <div
                   key={track.id}
                   onClick={(e) => {
+                    if (performance.now() < justDraggedClipUntilRef.current) return;
                     handleSelectTrack(track);
                     const rect = desktopTimelineInnerRef.current?.getBoundingClientRect();
                     if (rect) {
@@ -1614,55 +1833,68 @@ export const StudioView: React.FC<StudioViewProps> = ({
                     />
                   ))}
 
-                  {/* Clips */}
+                  {/* Clips (Horizontally Draggable with Snap-to-Grid) */}
                   {track.clips.map((clip) => {
                     const isClipSelected =
                       selectedClipRef?.trackId === track.id && selectedClipRef?.clipId === clip.id;
-                    const leftPx = clip.startSec * PIXELS_PER_SEC;
+                    const isShowingTooltip =
+                      clipPositionTooltip &&
+                      clipPositionTooltip.trackId === track.id &&
+                      clipPositionTooltip.clipId === clip.id;
+                    const displayStartSec = isShowingTooltip ? clipPositionTooltip.startSec : clip.startSec;
+                    const leftPx = displayStartSec * PIXELS_PER_SEC;
                     const widthPx = Math.max(24, clip.durationSec * PIXELS_PER_SEC);
                     return (
-                      <div
-                        key={clip.id}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          setSelectedClipRef({ trackId: track.id, clipId: clip.id });
-                          handleSelectTrack(track);
-                          const rect = desktopTimelineInnerRef.current?.getBoundingClientRect();
-                          if (rect) {
-                            seekToSec(Math.max(0, (e.clientX - rect.left) / PIXELS_PER_SEC));
-                          }
-                        }}
-                        style={{
-                          left: leftPx,
-                          width: widthPx,
-                          borderColor: isClipSelected ? '#00E5FF' : `${track.color}88`,
-                          backgroundColor: `${track.color}20`,
-                        }}
-                        className={`absolute top-2 bottom-2 rounded border overflow-hidden cursor-pointer select-none flex flex-col justify-between transition-shadow ${
-                          isClipSelected ? 'ring-1 ring-[#00E5FF] shadow-lg' : ''
-                        }`}
-                      >
+                      <React.Fragment key={clip.id}>
                         <div
-                          className="px-2 py-0.5 text-[10px] font-semibold text-white truncate"
-                          style={{ backgroundColor: `${track.color}40` }}
+                          onPointerDown={(e) => {
+                            e.preventDefault();
+                            e.stopPropagation();
+                            beginClipDrag(track, clip, e.clientX, desktopTimelineInnerRef.current);
+                          }}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                          }}
+                          style={{
+                            left: leftPx,
+                            width: widthPx,
+                            borderColor: isClipSelected ? '#00E5FF' : `${track.color}88`,
+                            backgroundColor: `${track.color}20`,
+                          }}
+                          className={`absolute top-2 bottom-2 rounded border overflow-hidden cursor-grab active:cursor-grabbing touch-none select-none flex flex-col justify-between transition-shadow ${
+                            isClipSelected ? 'ring-1 ring-[#00E5FF] shadow-lg' : ''
+                          }`}
                         >
-                          {clip.name}
-                        </div>
+                          <div
+                            className="px-2 py-0.5 text-[10px] font-semibold text-white truncate pointer-events-none"
+                            style={{ backgroundColor: `${track.color}40` }}
+                          >
+                            {clip.name}
+                          </div>
 
-                        {/* Visual Waveform Bars */}
-                        <div className="flex-1 px-1 flex items-center gap-[1px] overflow-hidden">
-                          {clip.peaks.map((pk, idx) => (
-                            <div
-                              key={idx}
-                              style={{
-                                height: `${Math.max(12, Math.round(pk * 92))}%`,
-                                backgroundColor: track.color,
-                              }}
-                              className="flex-1 min-w-[1px] rounded-xs opacity-85"
-                            />
-                          ))}
+                          {/* Visual Waveform Bars */}
+                          <div className="flex-1 px-1 flex items-center gap-[1px] overflow-hidden pointer-events-none">
+                            {clip.peaks.map((pk, idx) => (
+                              <div
+                                key={idx}
+                                style={{
+                                  height: `${Math.max(12, Math.round(pk * 92))}%`,
+                                  backgroundColor: track.color,
+                                }}
+                                className="flex-1 min-w-[1px] rounded-xs opacity-85"
+                              />
+                            ))}
+                          </div>
                         </div>
-                      </div>
+                        {isShowingTooltip && (
+                          <div
+                            style={{ left: leftPx }}
+                            className="absolute top-0.5 z-30 px-2 py-0.5 rounded bg-[#0B0D11]/95 border border-[#00E5FF] text-[10px] font-mono-tabular font-semibold text-[#00E5FF] whitespace-nowrap shadow-[0_2px_10px_rgba(0,229,255,0.35)] pointer-events-none"
+                          >
+                            {formatClipStartTooltip(displayStartSec, project.bpm)}
+                          </div>
+                        )}
+                      </React.Fragment>
                     );
                   })}
 
