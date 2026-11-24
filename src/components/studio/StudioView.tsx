@@ -1,0 +1,1605 @@
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  Copy,
+  Disc,
+  Drum,
+  FileAudio,
+  Mic,
+  Piano,
+  Plus,
+  Scissors,
+  Trash2,
+} from 'lucide-react';
+import { audioHub } from '../../audio/audioContext';
+import { createTrack, makeId, TRACK_COLORS } from '../../audio/defaultProject';
+import { computeWaveformPeaks, freqToMidi, midiToNoteName } from '../../audio/musicTheory';
+import { DRUM_ROWS, triggerDrumHit, triggerSynthNote } from '../../audio/synthAndDrums';
+import { buildVocalFxChain, ensureAutoPitchWorklet, VocalChainController } from '../../audio/vocalFx';
+import { encodeAudioBufferToWav, renderProjectMixdown, triggerBlobDownload } from '../../audio/wavExporter';
+import { getAudioBlobFromDB, saveAudioBlobToDB } from '../../storage/projectDB';
+import { AudioClip, StudioProject, StudioTrack, SynthNoteEvent, TrackType } from '../../types/studio';
+import { TransportBar } from '../TransportBar';
+import { DrumMachineRack } from './DrumMachineRack';
+import { VirtualSynthRack } from './VirtualSynthRack';
+import { VocalFxRack } from './VocalFxRack';
+
+interface StudioViewProps {
+  project: StudioProject;
+  saveStatus: 'saved' | 'saving';
+  audioBufferMap: React.MutableRefObject<Map<string, AudioBuffer>>;
+  onUpdateProject: (updater: (prev: StudioProject) => StudioProject) => void;
+}
+
+type RackTab = 'drums' | 'synth' | 'vocal';
+
+const PIXELS_PER_SEC = 48;
+
+export const StudioView: React.FC<StudioViewProps> = ({
+  project,
+  saveStatus,
+  audioBufferMap,
+  onUpdateProject,
+}) => {
+  const [isPlaying, setIsPlaying] = useState(false);
+  const [isRecording, setIsRecording] = useState(false);
+  const [playheadSec, setPlayheadSec] = useState(0);
+  const [activeStep, setActiveStep] = useState(0);
+  const [selectedTrackId, setSelectedTrackId] = useState<string>(project.tracks[0]?.id || '');
+  const [selectedClipRef, setSelectedClipRef] = useState<{ trackId: string; clipId: string } | null>(null);
+  const [rackTab, setRackTab] = useState<RackTab>('drums');
+  const [isExporting, setIsExporting] = useState(false);
+
+  // Mic & Vocal FX live state
+  const [micActive, setMicActive] = useState(false);
+  const [micMonitor, setMicMonitor] = useState(false);
+  const [micLevel, setMicLevel] = useState(0);
+  const [detectedPitchLabel, setDetectedPitchLabel] = useState('');
+  const [micError, setMicError] = useState<string | null>(null);
+
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const projectRef = useRef(project);
+  projectRef.current = project;
+
+  const playheadRef = useRef(0);
+  const isPlayingRef = useRef(false);
+  const isRecordingRef = useRef(false);
+  const rafRef = useRef<number | null>(null);
+  const lastRafTimeRef = useRef<number>(0);
+
+  // Scheduled playback sources
+  const activeNodesRef = useRef<{
+    sources: AudioBufferSourceNode[];
+    trackGains: Map<string, { gain: GainNode; pan: StereoPannerNode }>;
+  }>({
+    sources: [],
+    trackGains: new Map(),
+  });
+  const lastScheduledStepRef = useRef<number>(-1);
+  const scheduledSynthNotesRef = useRef<Set<string>>(new Set());
+
+  // Mic capture refs
+  const micStreamRef = useRef<MediaStream | null>(null);
+  const micSourceRef = useRef<MediaStreamAudioSourceNode | null>(null);
+  const micAnalyserRef = useRef<AnalyserNode | null>(null);
+  const micMonitorGainRef = useRef<GainNode | null>(null);
+  const vocalChainRef = useRef<VocalChainController | null>(null);
+  const autoPitchNodeRef = useRef<AudioWorkletNode | null>(null);
+  const recorderProcRef = useRef<ScriptProcessorNode | null>(null);
+  const recordedChunksRef = useRef<Float32Array[]>([]);
+  const recordStartSecRef = useRef<number>(0);
+  const recordedMidiNotesRef = useRef<SynthNoteEvent[]>([]);
+
+  // Load any missing audio buffers referenced by clips from IndexedDB
+  useEffect(() => {
+    let cancelled = false;
+    const loadMissing = async () => {
+      const ctx = audioHub.getContext();
+      for (const track of project.tracks) {
+        for (const clip of track.clips) {
+          if (clip.audioBlobId && !audioBufferMap.current.has(clip.audioBlobId)) {
+            const stored = await getAudioBlobFromDB(clip.audioBlobId);
+            if (stored && !cancelled) {
+              const ab = await stored.blob.arrayBuffer();
+              const decoded = await ctx.decodeAudioData(ab);
+              audioBufferMap.current.set(clip.audioBlobId, decoded);
+            }
+          }
+        }
+      }
+    };
+    void loadMissing();
+    return () => {
+      cancelled = true;
+    };
+  }, [project.id, project.tracks, audioBufferMap]);
+
+  // Keep selectedTrackId valid
+  useEffect(() => {
+    if (!project.tracks.some((t) => t.id === selectedTrackId)) {
+      setSelectedTrackId(project.tracks[0]?.id || '');
+    }
+  }, [project.tracks, selectedTrackId]);
+
+  const selectedTrack = project.tracks.find((t) => t.id === selectedTrackId) || project.tracks[0];
+
+  // Auto-switch rack tab when user selects a track of different type
+  const handleSelectTrack = (track: StudioTrack) => {
+    setSelectedTrackId(track.id);
+    if (track.type === 'drums') setRackTab('drums');
+    else if (track.type === 'synth') setRackTab('synth');
+    else if (track.type === 'mic') setRackTab('vocal');
+  };
+
+  // Sync Vocal FX & AutoPitch when vocal track settings change
+  useEffect(() => {
+    const vocalTrack =
+      selectedTrack?.type === 'mic'
+        ? selectedTrack
+        : project.tracks.find((t) => t.type === 'mic');
+    if (vocalTrack && vocalChainRef.current) {
+      vocalChainRef.current.updateFx(vocalTrack.vocalFx);
+      vocalChainRef.current.updateAutoPitch(
+        vocalTrack.autoPitch,
+        project.musicalKey,
+        project.musicalScale
+      );
+    }
+  }, [selectedTrack, project.tracks, project.musicalKey, project.musicalScale]);
+
+  // Live Mic monitor gain toggle
+  useEffect(() => {
+    if (micMonitorGainRef.current) {
+      const ctx = audioHub.getContext();
+      micMonitorGainRef.current.gain.setTargetAtTime(micMonitor ? 0.85 : 0, ctx.currentTime, 0.02);
+    }
+  }, [micMonitor]);
+
+  // Live Mic input meter animation
+  useEffect(() => {
+    if (!micActive) {
+      setMicLevel(0);
+      return;
+    }
+    let id = 0;
+    const tick = () => {
+      if (micAnalyserRef.current) {
+        const data = new Float32Array(micAnalyserRef.current.fftSize);
+        micAnalyserRef.current.getFloatTimeDomainData(data);
+        let peak = 0;
+        for (let i = 0; i < data.length; i++) {
+          const v = Math.abs(data[i]);
+          if (v > peak) peak = v;
+        }
+        setMicLevel(Math.min(1, peak * 2.2));
+      }
+      id = requestAnimationFrame(tick);
+    };
+    id = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(id);
+  }, [micActive]);
+
+  const enableMic = useCallback(async () => {
+    setMicError(null);
+    try {
+      const ctx = await audioHub.resumeContext();
+      await ensureAutoPitchWorklet(ctx);
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          echoCancellation: false,
+          noiseSuppression: false,
+          autoGainControl: false,
+        },
+      });
+      micStreamRef.current = stream;
+
+      const src = ctx.createMediaStreamSource(stream);
+      micSourceRef.current = src;
+
+      const analyser = ctx.createAnalyser();
+      analyser.fftSize = 512;
+      micAnalyserRef.current = analyser;
+
+      let apNode: AudioWorkletNode | null = null;
+      try {
+        apNode = new AudioWorkletNode(ctx, 'autopitch-processor', {
+          numberOfInputs: 1,
+          numberOfOutputs: 1,
+          outputChannelCount: [2],
+          channelCount: 2,
+          channelCountMode: 'explicit',
+        });
+        apNode.port.onmessage = (e) => {
+          if (e.data.targetHz) {
+            setDetectedPitchLabel(midiToNoteName(freqToMidi(e.data.targetHz)));
+          }
+        };
+        autoPitchNodeRef.current = apNode;
+      } catch {
+        apNode = null;
+      }
+
+      const vocalTrack =
+        projectRef.current.tracks.find((t) => t.id === selectedTrackId && t.type === 'mic') ||
+        projectRef.current.tracks.find((t) => t.type === 'mic');
+
+      const chain = buildVocalFxChain(ctx, vocalTrack?.vocalFx || 'studio-clean', apNode);
+      vocalChainRef.current = chain;
+      if (vocalTrack) {
+        chain.updateAutoPitch(
+          vocalTrack.autoPitch,
+          projectRef.current.musicalKey,
+          projectRef.current.musicalScale
+        );
+      }
+
+      const monGain = ctx.createGain();
+      monGain.gain.value = micMonitor ? 0.85 : 0;
+      micMonitorGainRef.current = monGain;
+
+      // Capture PCM post-FX so AutoPitch & Vocal FX bake cleanly into takes
+      const proc = ctx.createScriptProcessor(2048, 1, 1);
+      proc.onaudioprocess = (ev) => {
+        if (isRecordingRef.current) {
+          const ch = ev.inputBuffer.getChannelData(0);
+          recordedChunksRef.current.push(new Float32Array(ch));
+        }
+      };
+      recorderProcRef.current = proc;
+
+      src.connect(analyser);
+      src.connect(chain.input);
+      chain.output.connect(monGain);
+      monGain.connect(audioHub.getMasterInput());
+
+      // Connect chain output -> proc -> silent gain -> destination so ScriptProcessor ticks cleanly
+      const silent = ctx.createGain();
+      silent.gain.value = 0;
+      chain.output.connect(proc);
+      proc.connect(silent);
+      silent.connect(ctx.destination);
+
+      setMicActive(true);
+    } catch (err) {
+      setMicError(err instanceof Error ? err.message : 'Microphone permission denied.');
+      setMicActive(false);
+    }
+  }, [micMonitor, selectedTrackId]);
+
+  const disableMic = useCallback(() => {
+    try {
+      micStreamRef.current?.getTracks().forEach((t) => t.stop());
+      micSourceRef.current?.disconnect();
+      recorderProcRef.current?.disconnect();
+      vocalChainRef.current?.dispose();
+    } catch {
+      // ignore
+    }
+    micStreamRef.current = null;
+    micSourceRef.current = null;
+    recorderProcRef.current = null;
+    vocalChainRef.current = null;
+    autoPitchNodeRef.current = null;
+    setMicActive(false);
+    setDetectedPitchLabel('');
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      disableMic();
+    };
+  }, [disableMic]);
+
+  // Live track volume / pan / mute / solo updates while playing
+  useEffect(() => {
+    const hasSolo = project.tracks.some((t) => t.solo);
+    const ctx = audioHub.getContext();
+    activeNodesRef.current.trackGains.forEach((nodes, trackId) => {
+      const tr = project.tracks.find((t) => t.id === trackId);
+      if (!tr) return;
+      const audible = hasSolo ? tr.solo : !tr.muted;
+      nodes.gain.gain.setTargetAtTime(audible ? tr.volume : 0, ctx.currentTime, 0.02);
+      nodes.pan.pan.setTargetAtTime(tr.pan, ctx.currentTime, 0.02);
+    });
+  }, [project.tracks]);
+
+  const stopScheduledAudio = useCallback(() => {
+    activeNodesRef.current.sources.forEach((s) => {
+      try {
+        s.stop();
+        s.disconnect();
+      } catch {
+        // ignore
+      }
+    });
+    activeNodesRef.current.sources = [];
+    activeNodesRef.current.trackGains.clear();
+  }, []);
+
+  const scheduleAudioClipsFrom = useCallback(
+    (startOffsetSec: number) => {
+      stopScheduledAudio();
+      const ctx = audioHub.getContext();
+      const masterIn = audioHub.getMasterInput();
+      const proj = projectRef.current;
+      const hasSolo = proj.tracks.some((t) => t.solo);
+      const now = ctx.currentTime;
+
+      proj.tracks.forEach((track) => {
+        const tGain = ctx.createGain();
+        const audible = hasSolo ? track.solo : !track.muted;
+        tGain.gain.value = audible ? track.volume : 0;
+        const tPan = ctx.createStereoPanner();
+        tPan.pan.value = track.pan;
+        tGain.connect(tPan);
+        tPan.connect(masterIn);
+        activeNodesRef.current.trackGains.set(track.id, { gain: tGain, pan: tPan });
+
+        track.clips.forEach((clip) => {
+          if (!clip.audioBlobId) return;
+          const buf = audioBufferMap.current.get(clip.audioBlobId);
+          if (!buf) return;
+
+          const clipEnd = clip.startSec + clip.durationSec;
+          if (clipEnd <= startOffsetSec) return;
+
+          const src = ctx.createBufferSource();
+          src.buffer = buf;
+          src.connect(tGain);
+
+          if (clip.startSec >= startOffsetSec) {
+            const delay = clip.startSec - startOffsetSec;
+            src.start(now + delay, clip.offsetSec, clip.durationSec);
+          } else {
+            const passed = startOffsetSec - clip.startSec;
+            const remaining = clip.durationSec - passed;
+            if (remaining > 0.01) {
+              src.start(now, clip.offsetSec + passed, remaining);
+            }
+          }
+          activeNodesRef.current.sources.push(src);
+        });
+      });
+    },
+    [audioBufferMap, stopScheduledAudio]
+  );
+
+  // Playback loop (advances playhead, triggers metronome, drum steps, synth clip notes, handles loop region)
+  const startPlaybackLoop = useCallback(() => {
+    if (rafRef.current) cancelAnimationFrame(rafRef.current);
+    lastRafTimeRef.current = performance.now();
+    lastScheduledStepRef.current = -1;
+    scheduledSynthNotesRef.current.clear();
+
+    const tick = (nowMs: number) => {
+      if (!isPlayingRef.current) return;
+      const dt = Math.min(0.1, (nowMs - lastRafTimeRef.current) / 1000);
+      lastRafTimeRef.current = nowMs;
+
+      const proj = projectRef.current;
+      let effectivePrevSec = playheadRef.current;
+      let nextSec = effectivePrevSec + dt;
+
+      const barSec = (60 / proj.bpm) * 4;
+      const loopStartSec = (proj.loopStartBar - 1) * barSec;
+      const loopEndSec = (proj.loopEndBar - 1) * barSec;
+
+      if (proj.loopEnabled && !isRecordingRef.current && nextSec >= loopEndSec && loopEndSec > loopStartSec) {
+        nextSec = loopStartSec;
+        effectivePrevSec = loopStartSec;
+        lastScheduledStepRef.current = -1;
+        scheduledSynthNotesRef.current.clear();
+        scheduleAudioClipsFrom(nextSec);
+      }
+
+      playheadRef.current = nextSec;
+      setPlayheadSec(nextSec);
+
+      const ctx = audioHub.getContext();
+      const masterIn = audioHub.getMasterInput();
+      const hasSolo = proj.tracks.some((t) => t.solo);
+
+      // Step grid & Metronome scheduling
+      const stepSec = 60 / proj.bpm / 4;
+      const currentGlobalStep = Math.floor(nextSec / stepSec);
+      const stepInBar = ((currentGlobalStep % 16) + 16) % 16;
+      setActiveStep(stepInBar);
+
+      if (currentGlobalStep !== lastScheduledStepRef.current) {
+        lastScheduledStepRef.current = currentGlobalStep;
+
+        if (proj.metronomeEnabled && stepInBar % 4 === 0) {
+          audioHub.playMetronomeClick(ctx.currentTime + 0.01, stepInBar === 0);
+        }
+
+        // Trigger drum clips (or live armed drum pattern if track has no drum clips yet)
+        proj.tracks.forEach((track) => {
+          if (track.type !== 'drums') return;
+          const audible = hasSolo ? track.solo : !track.muted;
+          if (!audible) return;
+
+          const activeClip = track.clips.find(
+            (c) => c.drumPattern && nextSec >= c.startSec && nextSec < c.startSec + c.durationSec
+          );
+          const patternToUse = activeClip?.drumPattern || (track.clips.length === 0 ? track.drumPattern : null);
+          if (!patternToUse) return;
+
+          const kit = activeClip?.drumKit || track.drumKit;
+          const swingDelay = stepInBar % 2 === 1 ? track.drumSwing * stepSec : 0;
+
+          const gNode = activeNodesRef.current.trackGains.get(track.id)?.gain || masterIn;
+          DRUM_ROWS.forEach((row) => {
+            if (patternToUse[row.id]?.[stepInBar]) {
+              triggerDrumHit(ctx, gNode, row.id, kit, ctx.currentTime + 0.01 + swingDelay, 0.85);
+            }
+          });
+        });
+      }
+
+      // Trigger Synth clip notes every frame so sub-step MIDI timing is never missed
+      proj.tracks.forEach((track) => {
+        if (track.type !== 'synth') return;
+        const audible = hasSolo ? track.solo : !track.muted;
+        if (!audible) return;
+        const gNode = activeNodesRef.current.trackGains.get(track.id)?.gain || masterIn;
+
+        track.clips.forEach((clip) => {
+          if (!clip.synthNotes) return;
+          if (nextSec < clip.startSec || nextSec > clip.startSec + clip.durationSec) return;
+          const preset = clip.synthPreset || track.synthPreset;
+          clip.synthNotes.forEach((n) => {
+            const absTime = clip.startSec + (n.startSec - clip.offsetSec);
+            const key = `${clip.id}_${n.id}`;
+            if (
+              n.startSec >= clip.offsetSec &&
+              n.startSec < clip.offsetSec + clip.durationSec &&
+              absTime <= nextSec + 0.015 &&
+              absTime >= Math.max(0, effectivePrevSec - 0.05) &&
+              !scheduledSynthNotesRef.current.has(key)
+            ) {
+              scheduledSynthNotesRef.current.add(key);
+              triggerSynthNote(ctx, gNode, n.midi, preset, ctx.currentTime + 0.008, n.durationSec, n.velocity);
+            }
+          });
+        });
+      });
+
+      rafRef.current = requestAnimationFrame(tick);
+    };
+
+    rafRef.current = requestAnimationFrame(tick);
+  }, [scheduleAudioClipsFrom]);
+
+  const handlePlay = useCallback(async () => {
+    const ctx = audioHub.getContext();
+    if (ctx.state !== 'running') {
+      await audioHub.resumeContext();
+    }
+    isPlayingRef.current = true;
+    setIsPlaying(true);
+    scheduleAudioClipsFrom(playheadRef.current);
+    startPlaybackLoop();
+  }, [scheduleAudioClipsFrom, startPlaybackLoop]);
+
+  const handlePause = useCallback(() => {
+    isPlayingRef.current = false;
+    setIsPlaying(false);
+    stopScheduledAudio();
+    if (rafRef.current) cancelAnimationFrame(rafRef.current);
+  }, [stopScheduledAudio]);
+
+  const finalizeRecording = useCallback(async () => {
+    isRecordingRef.current = false;
+    setIsRecording(false);
+    const armedTrack =
+      projectRef.current.tracks.find((t) => t.armed) ||
+      projectRef.current.tracks.find((t) => t.id === selectedTrackId) ||
+      projectRef.current.tracks[0];
+    if (!armedTrack) return;
+
+    const startSec = Math.max(0, recordStartSecRef.current - projectRef.current.micLatencyMs / 1000);
+
+    if (armedTrack.type === 'synth' && recordedMidiNotesRef.current.length > 0) {
+      const notes = [...recordedMidiNotesRef.current];
+      const maxEnd = Math.max(...notes.map((n) => n.startSec + n.durationSec), 2);
+      const clip: AudioClip = {
+        id: makeId('clp'),
+        name: `Synth Take ${armedTrack.clips.length + 1}`,
+        startSec,
+        offsetSec: 0,
+        durationSec: maxEnd,
+        sourceDurationSec: maxEnd,
+        peaks: Array.from({ length: 48 }, (_, i) => (i % 6 === 0 ? 0.85 : 0.4)),
+        synthNotes: notes,
+        synthPreset: armedTrack.synthPreset,
+      };
+      onUpdateProject((prev) => ({
+        ...prev,
+        tracks: prev.tracks.map((t) =>
+          t.id === armedTrack.id ? { ...t, clips: [...t.clips, clip] } : t
+        ),
+      }));
+      recordedMidiNotesRef.current = [];
+      return;
+    }
+
+    if (recordedChunksRef.current.length > 0) {
+      const chunks = recordedChunksRef.current;
+      recordedChunksRef.current = [];
+      const totalLen = chunks.reduce((acc, c) => acc + c.length, 0);
+      if (totalLen < 2000) return;
+
+      const ctx = audioHub.getContext();
+      const audioBuf = ctx.createBuffer(1, totalLen, ctx.sampleRate);
+      const out = audioBuf.getChannelData(0);
+      let offset = 0;
+      for (const c of chunks) {
+        out.set(c, offset);
+        offset += c.length;
+      }
+
+      const wavBlob = encodeAudioBufferToWav(audioBuf);
+      const blobId = makeId('aud');
+      await saveAudioBlobToDB(blobId, wavBlob, `Take ${armedTrack.clips.length + 1}.wav`);
+      audioBufferMap.current.set(blobId, audioBuf);
+
+      const clip: AudioClip = {
+        id: makeId('clp'),
+        name: `Vocal Take ${armedTrack.clips.length + 1}`,
+        startSec,
+        offsetSec: 0,
+        durationSec: audioBuf.duration,
+        sourceDurationSec: audioBuf.duration,
+        audioBlobId: blobId,
+        peaks: computeWaveformPeaks(audioBuf, 120),
+      };
+
+      onUpdateProject((prev) => ({
+        ...prev,
+        tracks: prev.tracks.map((t) =>
+          t.id === armedTrack.id ? { ...t, clips: [...t.clips, clip] } : t
+        ),
+      }));
+    }
+  }, [audioBufferMap, onUpdateProject, selectedTrackId]);
+
+  const handleStop = useCallback(() => {
+    if (isRecordingRef.current) {
+      void finalizeRecording();
+    }
+    handlePause();
+    playheadRef.current = 0;
+    setPlayheadSec(0);
+    setActiveStep(0);
+  }, [finalizeRecording, handlePause]);
+
+  const handleToggleRecord = useCallback(async () => {
+    const ctx = audioHub.getContext();
+    if (ctx.state !== 'running') {
+      await audioHub.resumeContext();
+    }
+    if (isRecordingRef.current) {
+      await finalizeRecording();
+      return;
+    }
+
+    const armedTrack =
+      projectRef.current.tracks.find((t) => t.armed) ||
+      projectRef.current.tracks.find((t) => t.id === selectedTrackId) ||
+      projectRef.current.tracks[0];
+
+    if (armedTrack?.type === 'mic' && !micActive) {
+      await enableMic();
+    }
+
+    recordedChunksRef.current = [];
+    recordedMidiNotesRef.current = [];
+    recordStartSecRef.current = playheadRef.current;
+    isRecordingRef.current = true;
+    setIsRecording(true);
+
+    if (!isPlayingRef.current) {
+      await handlePlay();
+    }
+  }, [enableMic, finalizeRecording, handlePlay, micActive, selectedTrackId]);
+
+  useEffect(() => {
+    return () => {
+      if (rafRef.current) cancelAnimationFrame(rafRef.current);
+      stopScheduledAudio();
+    };
+  }, [stopScheduledAudio]);
+
+  const handleAddTrack = (type: TrackType) => {
+    const newTrack = createTrack(type, project.tracks.length);
+    onUpdateProject((prev) => ({
+      ...prev,
+      tracks: [...prev.tracks.map((t) => ({ ...t, armed: false })), { ...newTrack, armed: true }],
+    }));
+    handleSelectTrack(newTrack);
+  };
+
+  const handleImportAudioFile = async (file: File) => {
+    const ctx = audioHub.getContext();
+    const arrayBuffer = await file.arrayBuffer();
+    const audioBuf = await ctx.decodeAudioData(arrayBuffer);
+    const blobId = makeId('imp');
+    await saveAudioBlobToDB(blobId, file, file.name);
+    audioBufferMap.current.set(blobId, audioBuf);
+
+    const newTrack = createTrack('audio', project.tracks.length, file.name.replace(/\.[^.]+$/, ''));
+    newTrack.armed = false;
+    newTrack.clips = [
+      {
+        id: makeId('clp'),
+        name: file.name,
+        startSec: playheadRef.current,
+        offsetSec: 0,
+        durationSec: audioBuf.duration,
+        sourceDurationSec: audioBuf.duration,
+        audioBlobId: blobId,
+        peaks: computeWaveformPeaks(audioBuf, 160),
+      },
+    ];
+
+    onUpdateProject((prev) => ({
+      ...prev,
+      tracks: [...prev.tracks, newTrack],
+    }));
+    setSelectedTrackId(newTrack.id);
+  };
+
+  const updateTrack = useCallback(
+    (trackId: string, patch: Partial<StudioTrack>) => {
+      onUpdateProject((prev) => ({
+        ...prev,
+        tracks: prev.tracks.map((t) => {
+          if (t.id !== trackId) return t;
+          const updated = { ...t, ...patch };
+          // Keep single Beat Maker clip synced with live 16-step edits
+          if (
+            updated.type === 'drums' &&
+            (patch.drumPattern || patch.drumKit) &&
+            updated.clips.length === 1 &&
+            updated.clips[0].drumPattern
+          ) {
+            updated.clips = [
+              {
+                ...updated.clips[0],
+                drumPattern: updated.drumPattern,
+                drumKit: updated.drumKit,
+              },
+            ];
+          }
+          return updated;
+        }),
+      }));
+    },
+    [onUpdateProject]
+  );
+
+  const handleCommitDrumClip = (trackId: string, bars: number) => {
+    const tr = project.tracks.find((t) => t.id === trackId);
+    if (!tr) return;
+    const barSec = (60 / project.bpm) * 4;
+    const dur = bars * barSec;
+    const clip: AudioClip = {
+      id: makeId('clp'),
+      name: `${tr.drumKit.toUpperCase()} (${bars} Bars)`,
+      startSec: playheadRef.current,
+      offsetSec: 0,
+      durationSec: dur,
+      sourceDurationSec: dur,
+      peaks: Array.from({ length: 64 }, (_, i) => (i % 4 === 0 ? 0.9 : i % 2 === 0 ? 0.55 : 0.25)),
+      drumPattern: JSON.parse(JSON.stringify(tr.drumPattern)),
+      drumKit: tr.drumKit,
+    };
+    onUpdateProject((prev) => ({
+      ...prev,
+      tracks: prev.tracks.map((t) => (t.id === trackId ? { ...t, clips: [...t.clips, clip] } : t)),
+    }));
+  };
+
+  const handleRecordMidiNote = useCallback((midi: number, durationSec: number) => {
+    if (!isRecordingRef.current) return;
+    const relStart = Math.max(0, playheadRef.current - recordStartSecRef.current - durationSec);
+    recordedMidiNotesRef.current.push({
+      id: makeId('note'),
+      midi,
+      startSec: relStart,
+      durationSec,
+      velocity: 0.82,
+    });
+  }, []);
+
+  // Clip Split / Cut & Trim actions
+  const selectedClipObj = selectedClipRef
+    ? project.tracks
+        .find((t) => t.id === selectedClipRef.trackId)
+        ?.clips.find((c) => c.id === selectedClipRef.clipId)
+    : undefined;
+
+  const handleSplitClipAtPlayhead = () => {
+    if (!selectedClipRef || !selectedClipObj) return;
+    const splitAt = playheadSec;
+    if (splitAt <= selectedClipObj.startSec + 0.1 || splitAt >= selectedClipObj.startSec + selectedClipObj.durationSec - 0.1) {
+      return;
+    }
+    const leftDur = splitAt - selectedClipObj.startSec;
+    const rightDur = selectedClipObj.durationSec - leftDur;
+    const ratio = leftDur / selectedClipObj.durationSec;
+    const peakCut = Math.max(1, Math.floor(selectedClipObj.peaks.length * ratio));
+
+    const leftClip: AudioClip = {
+      ...selectedClipObj,
+      durationSec: leftDur,
+      peaks: selectedClipObj.peaks.slice(0, peakCut),
+    };
+    const rightClip: AudioClip = {
+      ...selectedClipObj,
+      id: makeId('clp'),
+      name: `${selectedClipObj.name} (2)`,
+      startSec: splitAt,
+      offsetSec: selectedClipObj.offsetSec + leftDur,
+      durationSec: rightDur,
+      peaks: selectedClipObj.peaks.slice(peakCut),
+    };
+
+    onUpdateProject((prev) => ({
+      ...prev,
+      tracks: prev.tracks.map((t) =>
+        t.id === selectedClipRef.trackId
+          ? {
+              ...t,
+              clips: t.clips.flatMap((c) => (c.id === selectedClipObj.id ? [leftClip, rightClip] : [c])),
+            }
+          : t
+      ),
+    }));
+    setSelectedClipRef(null);
+  };
+
+  const handleUpdateSelectedClip = (patch: Partial<AudioClip>) => {
+    if (!selectedClipRef) return;
+    onUpdateProject((prev) => ({
+      ...prev,
+      tracks: prev.tracks.map((t) =>
+        t.id === selectedClipRef.trackId
+          ? {
+              ...t,
+              clips: t.clips.map((c) => (c.id === selectedClipRef.clipId ? { ...c, ...patch } : c)),
+            }
+          : t
+      ),
+    }));
+  };
+
+  const handleDuplicateClip = () => {
+    if (!selectedClipRef || !selectedClipObj) return;
+    const copy: AudioClip = {
+      ...selectedClipObj,
+      id: makeId('clp'),
+      startSec: selectedClipObj.startSec + selectedClipObj.durationSec,
+    };
+    onUpdateProject((prev) => ({
+      ...prev,
+      tracks: prev.tracks.map((t) =>
+        t.id === selectedClipRef.trackId ? { ...t, clips: [...t.clips, copy] } : t
+      ),
+    }));
+  };
+
+  const handleDeleteClip = () => {
+    if (!selectedClipRef) return;
+    onUpdateProject((prev) => ({
+      ...prev,
+      tracks: prev.tracks.map((t) =>
+        t.id === selectedClipRef.trackId
+          ? { ...t, clips: t.clips.filter((c) => c.id !== selectedClipRef.clipId) }
+          : t
+      ),
+    }));
+    setSelectedClipRef(null);
+  };
+
+  const handleExportWav = async () => {
+    setIsExporting(true);
+    try {
+      const rendered = await renderProjectMixdown(project, audioBufferMap.current);
+      const wavBlob = encodeAudioBufferToWav(rendered);
+      const safeName = (project.name || 'infinitystudio-mix').replace(/[^a-z0-9-_]+/gi, '_');
+      triggerBlobDownload(wavBlob, `${safeName}_mastered.wav`);
+    } finally {
+      setIsExporting(false);
+    }
+  };
+
+  const barSec = (60 / project.bpm) * 4;
+  const maxClipEnd = project.tracks.reduce(
+    (max, tr) => Math.max(max, ...tr.clips.map((c) => c.startSec + c.durationSec)),
+    16
+  );
+  const totalBars = Math.max(16, Math.ceil((maxClipEnd + 8) / barSec));
+  const timelineWidthPx = totalBars * barSec * PIXELS_PER_SEC;
+
+  return (
+    <div className="flex flex-col min-h-[calc(100vh-3.5rem)] w-full max-w-full overflow-x-hidden">
+      <TransportBar
+        project={project}
+        isPlaying={isPlaying}
+        isRecording={isRecording}
+        playheadSec={playheadSec}
+        isExporting={isExporting}
+        saveStatus={saveStatus}
+        onPlay={handlePlay}
+        onPause={handlePause}
+        onStop={handleStop}
+        onToggleRecord={handleToggleRecord}
+        onUpdateProject={(patch) => onUpdateProject((prev) => ({ ...prev, ...patch }))}
+        onExportWav={handleExportWav}
+      />
+
+      {/* Track Add & Clip Edit Toolbar */}
+      <div className="px-3 sm:px-4 lg:px-6 py-2 border-b border-white/[0.06] bg-[#0E1117] flex flex-wrap items-center justify-between gap-2 w-full max-w-full">
+        <div className="flex items-center gap-1.5 flex-wrap">
+          <span className="text-[11px] font-medium text-slate-400 mr-1">Add Track:</span>
+          <button
+            type="button"
+            onClick={() => handleAddTrack('mic')}
+            className="px-2.5 py-1 rounded bg-[#151820] hover:bg-white/10 border border-white/10 text-xs font-medium text-white inline-flex items-center gap-1.5 cursor-pointer"
+          >
+            <Plus className="w-3 h-3 text-[#E12B38]" />
+            <Mic className="w-3.5 h-3.5 text-[#E12B38]" />
+            <span>Voice / Mic</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => handleAddTrack('drums')}
+            className="px-2.5 py-1 rounded bg-[#151820] hover:bg-white/10 border border-white/10 text-xs font-medium text-white inline-flex items-center gap-1.5 cursor-pointer"
+          >
+            <Plus className="w-3 h-3 text-[#00E5FF]" />
+            <Drum className="w-3.5 h-3.5 text-[#00E5FF]" />
+            <span>Beat Maker</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => handleAddTrack('synth')}
+            className="px-2.5 py-1 rounded bg-[#151820] hover:bg-white/10 border border-white/10 text-xs font-medium text-white inline-flex items-center gap-1.5 cursor-pointer"
+          >
+            <Plus className="w-3 h-3 text-amber-400" />
+            <Piano className="w-3.5 h-3.5 text-amber-400" />
+            <span>MIDI Synth</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => fileInputRef.current?.click()}
+            className="px-2.5 py-1 rounded bg-[#151820] hover:bg-white/10 border border-white/10 text-xs font-medium text-white inline-flex items-center gap-1.5 cursor-pointer"
+          >
+            <FileAudio className="w-3.5 h-3.5 text-emerald-400" />
+            <span>Import Audio (.mp3/.wav)</span>
+          </button>
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept="audio/*"
+            className="hidden"
+            onChange={(e) => {
+              const file = e.target.files?.[0];
+              if (file) void handleImportAudioFile(file);
+              e.target.value = '';
+            }}
+          />
+        </div>
+
+        {/* Selected Clip Split / Trim Controls */}
+        {selectedClipObj ? (
+          <div className="flex items-center gap-1.5 bg-[#151820] border border-[#00E5FF]/35 rounded px-2.5 py-1 flex-wrap">
+            <span className="text-[11px] font-medium text-[#00E5FF] mr-1 truncate max-w-[140px]">
+              {selectedClipObj.name}
+            </span>
+            <button
+              type="button"
+              onClick={handleSplitClipAtPlayhead}
+              title="Split clip at playhead"
+              className="px-2 py-0.5 rounded bg-white/5 hover:bg-white/15 text-[11px] text-white inline-flex items-center gap-1 cursor-pointer"
+            >
+              <Scissors className="w-3 h-3" />
+              <span>Split</span>
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                handleUpdateSelectedClip({
+                  startSec: Math.max(0, selectedClipObj.startSec - 0.25),
+                })
+              }
+              className="px-2 py-0.5 rounded bg-white/5 hover:bg-white/15 text-[11px] text-slate-300 font-mono-tabular cursor-pointer"
+            >
+              -0.25s
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                handleUpdateSelectedClip({
+                  startSec: selectedClipObj.startSec + 0.25,
+                })
+              }
+              className="px-2 py-0.5 rounded bg-white/5 hover:bg-white/15 text-[11px] text-slate-300 font-mono-tabular cursor-pointer"
+            >
+              +0.25s
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                const delta = Math.min(0.25, selectedClipObj.durationSec - 0.3);
+                if (delta > 0) {
+                  handleUpdateSelectedClip({
+                    offsetSec: selectedClipObj.offsetSec + delta,
+                    startSec: selectedClipObj.startSec + delta,
+                    durationSec: selectedClipObj.durationSec - delta,
+                  });
+                }
+              }}
+              className="px-2 py-0.5 rounded bg-white/5 hover:bg-white/15 text-[11px] text-slate-300 cursor-pointer"
+            >
+              Trim In
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                if (selectedClipObj.durationSec > 0.5) {
+                  handleUpdateSelectedClip({
+                    durationSec: selectedClipObj.durationSec - 0.25,
+                  });
+                }
+              }}
+              className="px-2 py-0.5 rounded bg-white/5 hover:bg-white/15 text-[11px] text-slate-300 cursor-pointer"
+            >
+              Trim Out
+            </button>
+            <button
+              type="button"
+              onClick={handleDuplicateClip}
+              title="Duplicate Clip"
+              className="p-1 rounded bg-white/5 hover:bg-white/15 text-slate-300 cursor-pointer"
+            >
+              <Copy className="w-3 h-3" />
+            </button>
+            <button
+              type="button"
+              onClick={handleDeleteClip}
+              title="Delete Clip"
+              className="p-1 rounded bg-white/5 hover:bg-[#E12B38]/25 text-slate-300 hover:text-[#E12B38] cursor-pointer"
+            >
+              <Trash2 className="w-3 h-3" />
+            </button>
+          </div>
+        ) : (
+          <div className="text-[11px] text-slate-500">
+            Click any waveform block to Split, Trim, or Duplicate
+          </div>
+        )}
+      </div>
+
+      {/* Multi-Track Timeline */}
+      <div className="flex-1 flex flex-col overflow-hidden border-b border-white/[0.08] bg-[#0B0D11] w-full max-w-full min-w-0">
+        {/* Mobile Stacked Track Lanes (< 768px) */}
+        <div className="md:hidden w-full max-w-full divide-y divide-white/[0.08]">
+          {/* Mobile Bar Ruler */}
+          <div className="w-full overflow-x-auto no-scrollbar bg-[#12151D] border-b border-white/[0.08]">
+            <div
+              style={{ width: timelineWidthPx }}
+              onClick={(e) => {
+                const rect = e.currentTarget.getBoundingClientRect();
+                const x = Math.max(0, e.clientX - rect.left);
+                const sec = x / PIXELS_PER_SEC;
+                playheadRef.current = sec;
+                setPlayheadSec(sec);
+                if (isPlayingRef.current) {
+                  scheduleAudioClipsFrom(sec);
+                }
+              }}
+              className="h-7 relative cursor-pointer select-none"
+            >
+              {project.loopEnabled && (
+                <div
+                  style={{
+                    left: (project.loopStartBar - 1) * barSec * PIXELS_PER_SEC,
+                    width: (project.loopEndBar - project.loopStartBar) * barSec * PIXELS_PER_SEC,
+                  }}
+                  className="absolute top-0 bottom-0 bg-[#00E5FF]/15 border-x border-[#00E5FF]/50 pointer-events-none"
+                />
+              )}
+              {Array.from({ length: totalBars }, (_, barIdx) => (
+                <div
+                  key={barIdx}
+                  style={{
+                    left: barIdx * barSec * PIXELS_PER_SEC,
+                    width: barSec * PIXELS_PER_SEC,
+                  }}
+                  className="absolute top-0 bottom-0 border-l border-white/10 pl-1.5 flex items-center text-[10px] font-mono-tabular text-slate-400"
+                >
+                  {barIdx + 1}
+                </div>
+              ))}
+              <div
+                style={{ transform: `translateX(${playheadSec * PIXELS_PER_SEC}px)` }}
+                className="absolute top-0 bottom-0 left-0 w-[2px] bg-[#00E5FF] pointer-events-none"
+              />
+            </div>
+          </div>
+
+          {project.tracks.map((track) => {
+            const isSelected = track.id === selectedTrack?.id;
+            return (
+              <div
+                key={`mob_${track.id}`}
+                onClick={() => handleSelectTrack(track)}
+                className={`w-full max-w-full ${isSelected ? 'bg-[#171C27]' : 'bg-[#11141B]'}`}
+              >
+                {/* Mobile Full-Width Track Header */}
+                <div className="px-3 py-2.5 space-y-2 border-b border-white/[0.05]">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0 flex-1">
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          const nextColor =
+                            TRACK_COLORS[(TRACK_COLORS.indexOf(track.color) + 1) % TRACK_COLORS.length];
+                          updateTrack(track.id, { color: nextColor });
+                        }}
+                        className="w-2.5 h-5 rounded-xs shrink-0 cursor-pointer"
+                        style={{ backgroundColor: track.color }}
+                        aria-label="Cycle track color"
+                      />
+                      <input
+                        type="text"
+                        value={track.name}
+                        onClick={(e) => e.stopPropagation()}
+                        onChange={(e) => updateTrack(track.id, { name: e.target.value })}
+                        className="bg-transparent text-xs font-semibold text-white truncate flex-1 min-w-0 focus:outline-none focus:bg-[#0B0D11] rounded px-1"
+                      />
+                    </div>
+
+                    <div className="flex items-center gap-1 shrink-0" onClick={(e) => e.stopPropagation()}>
+                      <button
+                        type="button"
+                        onClick={() => updateTrack(track.id, { muted: !track.muted })}
+                        className={`w-7 h-7 rounded text-xs font-bold cursor-pointer ${
+                          track.muted
+                            ? 'bg-amber-500 text-[#0B0D11]'
+                            : 'bg-[#0B0D11] text-slate-400 border border-white/10'
+                        }`}
+                      >
+                        M
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => updateTrack(track.id, { solo: !track.solo })}
+                        className={`w-7 h-7 rounded text-xs font-bold cursor-pointer ${
+                          track.solo
+                            ? 'bg-[#00E5FF] text-[#0B0D11]'
+                            : 'bg-[#0B0D11] text-slate-400 border border-white/10'
+                        }`}
+                      >
+                        S
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onUpdateProject((prev) => ({
+                            ...prev,
+                            tracks: prev.tracks.map((t) => ({
+                              ...t,
+                              armed: t.id === track.id ? !t.armed : false,
+                            })),
+                          }));
+                        }}
+                        className={`w-7 h-7 rounded flex items-center justify-center cursor-pointer ${
+                          track.armed
+                            ? 'bg-[#E12B38] text-white'
+                            : 'bg-[#0B0D11] text-slate-400 border border-white/10'
+                        }`}
+                        aria-label="Arm track"
+                      >
+                        <Disc className="w-3.5 h-3.5" />
+                      </button>
+                      {project.tracks.length > 1 && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onUpdateProject((prev) => ({
+                              ...prev,
+                              tracks: prev.tracks.filter((t) => t.id !== track.id),
+                            }))
+                          }
+                          className="w-7 h-7 rounded text-slate-500 hover:text-[#E12B38] flex items-center justify-center cursor-pointer"
+                          aria-label="Delete track"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  <div
+                    className="flex items-center gap-3 text-[11px] text-slate-400"
+                    onClick={(e) => e.stopPropagation()}
+                  >
+                    <div className="flex items-center gap-1.5 flex-1 min-w-0">
+                      <span className="font-mono-tabular">VOL</span>
+                      <input
+                        type="range"
+                        min={0}
+                        max={1.25}
+                        step={0.01}
+                        value={track.volume}
+                        onChange={(e) => updateTrack(track.id, { volume: Number(e.target.value) })}
+                        className="studio-slider flex-1 min-w-0"
+                      />
+                      <span className="font-mono-tabular w-8 text-right text-slate-300">
+                        {Math.round(track.volume * 100)}%
+                      </span>
+                    </div>
+
+                    <div className="flex items-center gap-1.5 w-28 shrink-0">
+                      <span className="font-mono-tabular">PAN</span>
+                      <input
+                        type="range"
+                        min={-1}
+                        max={1}
+                        step={0.05}
+                        value={track.pan}
+                        onChange={(e) => updateTrack(track.id, { pan: Number(e.target.value) })}
+                        className="studio-slider w-12"
+                      />
+                      <span className="font-mono-tabular w-5 text-right text-slate-300">
+                        {track.pan === 0
+                          ? 'C'
+                          : track.pan < 0
+                            ? `L${Math.round(Math.abs(track.pan) * 10)}`
+                            : `R${Math.round(track.pan * 10)}`}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Mobile Scrollable Waveform Lane */}
+                <div className="w-full overflow-x-auto bg-[#0B0D11]">
+                  <div style={{ width: timelineWidthPx }} className="h-16 relative">
+                    {Array.from({ length: totalBars }, (_, barIdx) => (
+                      <div
+                        key={barIdx}
+                        style={{ left: barIdx * barSec * PIXELS_PER_SEC }}
+                        className="absolute top-0 bottom-0 border-l border-white/[0.04] pointer-events-none"
+                      />
+                    ))}
+                    {track.clips.map((clip) => {
+                      const isClipSelected =
+                        selectedClipRef?.trackId === track.id && selectedClipRef?.clipId === clip.id;
+                      const leftPx = clip.startSec * PIXELS_PER_SEC;
+                      const widthPx = Math.max(24, clip.durationSec * PIXELS_PER_SEC);
+                      return (
+                        <div
+                          key={`m_${clip.id}`}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setSelectedClipRef({ trackId: track.id, clipId: clip.id });
+                            handleSelectTrack(track);
+                          }}
+                          style={{
+                            left: leftPx,
+                            width: widthPx,
+                            borderColor: isClipSelected ? '#00E5FF' : `${track.color}88`,
+                            backgroundColor: `${track.color}20`,
+                          }}
+                          className={`absolute top-1.5 bottom-1.5 rounded border overflow-hidden cursor-pointer select-none flex flex-col justify-between ${
+                            isClipSelected ? 'ring-1 ring-[#00E5FF]' : ''
+                          }`}
+                        >
+                          <div
+                            className="px-1.5 py-0.5 text-[9px] font-semibold text-white truncate"
+                            style={{ backgroundColor: `${track.color}40` }}
+                          >
+                            {clip.name}
+                          </div>
+                          <div className="flex-1 px-1 flex items-center gap-[1px] overflow-hidden">
+                            {clip.peaks.map((pk, idx) => (
+                              <div
+                                key={idx}
+                                style={{
+                                  height: `${Math.max(12, Math.round(pk * 92))}%`,
+                                  backgroundColor: track.color,
+                                }}
+                                className="flex-1 min-w-[1px] rounded-xs opacity-85"
+                              />
+                            ))}
+                          </div>
+                        </div>
+                      );
+                    })}
+                    <div
+                      style={{ transform: `translateX(${playheadSec * PIXELS_PER_SEC}px)` }}
+                      className="absolute top-0 bottom-0 left-0 w-[2px] bg-[#00E5FF] pointer-events-none z-10"
+                    />
+                  </div>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+
+        {/* Desktop Side-by-Side Track Headers + Timeline Grid (>= 768px) */}
+        <div className="hidden md:flex flex-1 overflow-auto max-h-[420px]">
+          {/* Sticky Track Controls Column */}
+          <div className="w-72 lg:w-80 shrink-0 border-r border-white/[0.08] bg-[#11141B] sticky left-0 z-20">
+            <div className="h-7 border-b border-white/[0.08] px-3 flex items-center justify-between text-[10px] font-mono-tabular text-slate-400">
+              <span>TRACKS ({project.tracks.length})</span>
+              <span>M / S / ARM</span>
+            </div>
+
+            {project.tracks.map((track) => {
+              const isSelected = track.id === selectedTrack?.id;
+              return (
+                <div
+                  key={track.id}
+                  onClick={() => handleSelectTrack(track)}
+                  className={`h-24 border-b border-white/[0.06] px-3 py-2 flex flex-col justify-between cursor-pointer transition-colors ${
+                    isSelected ? 'bg-[#191E2A]' : 'hover:bg-[#151820]'
+                  }`}
+                >
+                  {/* Top Row: Color, Name, M / S / Arm / Delete */}
+                  <div className="flex items-center justify-between gap-1.5">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          const nextColor =
+                            TRACK_COLORS[(TRACK_COLORS.indexOf(track.color) + 1) % TRACK_COLORS.length];
+                          updateTrack(track.id, { color: nextColor });
+                        }}
+                        title="Cycle Track Color"
+                        className="w-2.5 h-5 rounded-xs shrink-0 cursor-pointer"
+                        style={{ backgroundColor: track.color }}
+                      />
+                      <input
+                        type="text"
+                        value={track.name}
+                        onClick={(e) => e.stopPropagation()}
+                        onChange={(e) => updateTrack(track.id, { name: e.target.value })}
+                        className="bg-transparent text-xs font-semibold text-white truncate w-28 focus:outline-none focus:bg-[#0B0D11] rounded px-1"
+                      />
+                    </div>
+
+                    <div className="flex items-center gap-1 shrink-0" onClick={(e) => e.stopPropagation()}>
+                      <button
+                        type="button"
+                        onClick={() => updateTrack(track.id, { muted: !track.muted })}
+                        title="Mute Track"
+                        className={`w-6 h-6 rounded text-[11px] font-bold transition-colors cursor-pointer ${
+                          track.muted
+                            ? 'bg-amber-500 text-[#0B0D11]'
+                            : 'bg-[#0B0D11] text-slate-400 hover:text-white border border-white/10'
+                        }`}
+                      >
+                        M
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => updateTrack(track.id, { solo: !track.solo })}
+                        title="Solo Track"
+                        className={`w-6 h-6 rounded text-[11px] font-bold transition-colors cursor-pointer ${
+                          track.solo
+                            ? 'bg-[#00E5FF] text-[#0B0D11]'
+                            : 'bg-[#0B0D11] text-slate-400 hover:text-white border border-white/10'
+                        }`}
+                      >
+                        S
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onUpdateProject((prev) => ({
+                            ...prev,
+                            tracks: prev.tracks.map((t) => ({
+                              ...t,
+                              armed: t.id === track.id ? !t.armed : false,
+                            })),
+                          }));
+                        }}
+                        title="Arm for Recording"
+                        className={`w-6 h-6 rounded text-[11px] font-bold flex items-center justify-center transition-colors cursor-pointer ${
+                          track.armed
+                            ? 'bg-[#E12B38] text-white'
+                            : 'bg-[#0B0D11] text-slate-400 hover:text-white border border-white/10'
+                        }`}
+                      >
+                        <Disc className="w-3 h-3" />
+                      </button>
+                      {project.tracks.length > 1 && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onUpdateProject((prev) => ({
+                              ...prev,
+                              tracks: prev.tracks.filter((t) => t.id !== track.id),
+                            }))
+                          }
+                          title="Delete Track"
+                          className="w-6 h-6 rounded text-slate-500 hover:text-[#E12B38] flex items-center justify-center cursor-pointer"
+                        >
+                          <Trash2 className="w-3 h-3" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Bottom Row: Volume Fader & Pan Knob/Slider */}
+                  <div
+                    className="flex items-center gap-3 text-[10px] text-slate-400"
+                    onClick={(e) => e.stopPropagation()}
+                  >
+                    <div className="flex items-center gap-1.5 flex-1">
+                      <span className="font-mono-tabular w-6">VOL</span>
+                      <input
+                        type="range"
+                        min={0}
+                        max={1.25}
+                        step={0.01}
+                        value={track.volume}
+                        onChange={(e) => updateTrack(track.id, { volume: Number(e.target.value) })}
+                        className="studio-slider flex-1"
+                      />
+                      <span className="font-mono-tabular w-7 text-right text-slate-300">
+                        {Math.round(track.volume * 100)}%
+                      </span>
+                    </div>
+
+                    <div className="flex items-center gap-1 w-24">
+                      <span className="font-mono-tabular">PAN</span>
+                      <input
+                        type="range"
+                        min={-1}
+                        max={1}
+                        step={0.05}
+                        value={track.pan}
+                        onChange={(e) => updateTrack(track.id, { pan: Number(e.target.value) })}
+                        className="studio-slider w-12"
+                      />
+                      <span className="font-mono-tabular w-5 text-right text-slate-300">
+                        {track.pan === 0
+                          ? 'C'
+                          : track.pan < 0
+                            ? `L${Math.round(Math.abs(track.pan) * 10)}`
+                            : `R${Math.round(track.pan * 10)}`}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+
+          {/* Right Timeline Ruler & Waveform Lanes */}
+          <div className="relative flex-1 overflow-x-auto bg-[#0B0D11]">
+            <div style={{ width: timelineWidthPx }} className="relative min-h-full">
+              {/* Bar Ruler (clickable to seek) */}
+              <div
+                onClick={(e) => {
+                  const rect = e.currentTarget.getBoundingClientRect();
+                  const x = Math.max(0, e.clientX - rect.left);
+                  const sec = x / PIXELS_PER_SEC;
+                  playheadRef.current = sec;
+                  setPlayheadSec(sec);
+                  if (isPlayingRef.current) {
+                    scheduleAudioClipsFrom(sec);
+                  }
+                }}
+                className="h-7 border-b border-white/[0.08] bg-[#12151D] relative cursor-pointer select-none"
+              >
+                {/* Loop Region Highlight */}
+                {project.loopEnabled && (
+                  <div
+                    style={{
+                      left: (project.loopStartBar - 1) * barSec * PIXELS_PER_SEC,
+                      width: (project.loopEndBar - project.loopStartBar) * barSec * PIXELS_PER_SEC,
+                    }}
+                    className="absolute top-0 bottom-0 bg-[#00E5FF]/15 border-x border-[#00E5FF]/50 pointer-events-none"
+                  />
+                )}
+
+                {Array.from({ length: totalBars }, (_, barIdx) => (
+                  <div
+                    key={barIdx}
+                    style={{
+                      left: barIdx * barSec * PIXELS_PER_SEC,
+                      width: barSec * PIXELS_PER_SEC,
+                    }}
+                    className="absolute top-0 bottom-0 border-l border-white/10 pl-1.5 flex items-center text-[10px] font-mono-tabular text-slate-400"
+                  >
+                    {barIdx + 1}
+                  </div>
+                ))}
+              </div>
+
+              {/* Track Lanes */}
+              {project.tracks.map((track) => (
+                <div
+                  key={track.id}
+                  onClick={() => handleSelectTrack(track)}
+                  className="h-24 border-b border-white/[0.06] relative"
+                >
+                  {/* Vertical Bar Grid Lines */}
+                  {Array.from({ length: totalBars }, (_, barIdx) => (
+                    <div
+                      key={barIdx}
+                      style={{ left: barIdx * barSec * PIXELS_PER_SEC }}
+                      className="absolute top-0 bottom-0 border-l border-white/[0.04] pointer-events-none"
+                    />
+                  ))}
+
+                  {/* Clips */}
+                  {track.clips.map((clip) => {
+                    const isClipSelected =
+                      selectedClipRef?.trackId === track.id && selectedClipRef?.clipId === clip.id;
+                    const leftPx = clip.startSec * PIXELS_PER_SEC;
+                    const widthPx = Math.max(24, clip.durationSec * PIXELS_PER_SEC);
+                    return (
+                      <div
+                        key={clip.id}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setSelectedClipRef({ trackId: track.id, clipId: clip.id });
+                          handleSelectTrack(track);
+                        }}
+                        style={{
+                          left: leftPx,
+                          width: widthPx,
+                          borderColor: isClipSelected ? '#00E5FF' : `${track.color}88`,
+                          backgroundColor: `${track.color}20`,
+                        }}
+                        className={`absolute top-2 bottom-2 rounded border overflow-hidden cursor-pointer select-none flex flex-col justify-between transition-shadow ${
+                          isClipSelected ? 'ring-1 ring-[#00E5FF] shadow-lg' : ''
+                        }`}
+                      >
+                        <div
+                          className="px-2 py-0.5 text-[10px] font-semibold text-white truncate"
+                          style={{ backgroundColor: `${track.color}40` }}
+                        >
+                          {clip.name}
+                        </div>
+
+                        {/* Visual Waveform Bars */}
+                        <div className="flex-1 px-1 flex items-center gap-[1px] overflow-hidden">
+                          {clip.peaks.map((pk, idx) => (
+                            <div
+                              key={idx}
+                              style={{
+                                height: `${Math.max(12, Math.round(pk * 92))}%`,
+                                backgroundColor: track.color,
+                              }}
+                              className="flex-1 min-w-[1px] rounded-xs opacity-85"
+                            />
+                          ))}
+                        </div>
+                      </div>
+                    );
+                  })}
+
+                  {/* Empty lane prompt */}
+                  {track.clips.length === 0 && (
+                    <div className="h-full flex items-center pl-4 text-[11px] text-slate-600 pointer-events-none">
+                      {track.type === 'mic'
+                        ? 'Arm track and press Record to capture live vocals with AutoPitch & FX'
+                        : track.type === 'drums'
+                          ? 'Program beats in the 16-Step Beat Maker below and commit to timeline'
+                          : track.type === 'synth'
+                            ? 'Arm track & press Record while playing the MIDI Synth below'
+                            : 'Empty audio lane'}
+                    </div>
+                  )}
+                </div>
+              ))}
+
+              {/* Playhead Vertical Line */}
+              <div
+                style={{ transform: `translateX(${playheadSec * PIXELS_PER_SEC}px)` }}
+                className="absolute top-0 bottom-0 left-0 w-[2px] bg-[#00E5FF] pointer-events-none z-10 shadow-[0_0_8px_#00E5FF]"
+              >
+                <div className="w-2.5 h-2.5 -ml-[4px] bg-[#00E5FF] rotate-45 -mt-1" />
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* Bottom Docked Instrument & Vocal FX Rack */}
+      <div className="bg-[#151820]/90 backdrop-blur-md w-full max-w-full min-w-0">
+        <div className="px-3 sm:px-4 lg:px-6 border-b border-white/[0.08] flex items-center gap-1 overflow-x-auto no-scrollbar">
+          <button
+            type="button"
+            onClick={() => setRackTab('drums')}
+            className={`px-3.5 py-2.5 text-xs font-semibold border-b-2 transition-colors whitespace-nowrap cursor-pointer ${
+              rackTab === 'drums'
+                ? 'border-[#00E5FF] text-white'
+                : 'border-transparent text-slate-400 hover:text-white'
+            }`}
+          >
+            16-Step Beat Maker
+          </button>
+          <button
+            type="button"
+            onClick={() => setRackTab('synth')}
+            className={`px-3.5 py-2.5 text-xs font-semibold border-b-2 transition-colors whitespace-nowrap cursor-pointer ${
+              rackTab === 'synth'
+                ? 'border-[#00E5FF] text-white'
+                : 'border-transparent text-slate-400 hover:text-white'
+            }`}
+          >
+            Virtual MIDI Piano &amp; Synth
+          </button>
+          <button
+            type="button"
+            onClick={() => setRackTab('vocal')}
+            className={`px-3.5 py-2.5 text-xs font-semibold border-b-2 transition-colors whitespace-nowrap cursor-pointer ${
+              rackTab === 'vocal'
+                ? 'border-[#E12B38] text-white'
+                : 'border-transparent text-slate-400 hover:text-white'
+            }`}
+          >
+            AutoPitch &amp; Vocal FX Rack
+          </button>
+        </div>
+
+        {rackTab === 'drums' && (
+          <DrumMachineRack
+            track={
+              selectedTrack?.type === 'drums'
+                ? selectedTrack
+                : project.tracks.find((t) => t.type === 'drums')
+            }
+            activeStep={activeStep}
+            isPlaying={isPlaying}
+            onUpdateTrack={updateTrack}
+            onCommitDrumClip={handleCommitDrumClip}
+          />
+        )}
+
+        {rackTab === 'synth' && (
+          <VirtualSynthRack
+            track={
+              selectedTrack?.type === 'synth'
+                ? selectedTrack
+                : project.tracks.find((t) => t.type === 'synth')
+            }
+            isRecording={isRecording}
+            onUpdateTrack={updateTrack}
+            onRecordMidiNote={handleRecordMidiNote}
+          />
+        )}
+
+        {rackTab === 'vocal' && (
+          <VocalFxRack
+            project={project}
+            track={
+              selectedTrack?.type === 'mic'
+                ? selectedTrack
+                : project.tracks.find((t) => t.type === 'mic')
+            }
+            micActive={micActive}
+            micMonitor={micMonitor}
+            micLevel={micLevel}
+            detectedPitchLabel={detectedPitchLabel}
+            micError={micError}
+            onEnableMic={enableMic}
+            onDisableMic={disableMic}
+            onToggleMonitor={() => setMicMonitor((m) => !m)}
+            onUpdateProject={(patch) => onUpdateProject((prev) => ({ ...prev, ...patch }))}
+            onUpdateTrack={updateTrack}
+          />
+        )}
+      </div>
+    </div>
+  );
+};

@@ -1,0 +1,149 @@
+import { StudioProject } from '../types/studio';
+import { buildMasteringChain } from './audioContext';
+import { DRUM_ROWS, triggerDrumHit, triggerSynthNote } from './synthAndDrums';
+import { buildVocalFxChain } from './vocalFx';
+
+export function encodeAudioBufferToWav(buffer: AudioBuffer): Blob {
+  const numChannels = Math.min(2, buffer.numberOfChannels);
+  const sampleRate = buffer.sampleRate;
+  const length = buffer.length;
+  const bytesPerSample = 2; // 16-bit PCM
+  const blockAlign = numChannels * bytesPerSample;
+  const dataSize = length * blockAlign;
+  const headerSize = 44;
+  const arrayBuffer = new ArrayBuffer(headerSize + dataSize);
+  const view = new DataView(arrayBuffer);
+
+  const writeStr = (offset: number, str: string) => {
+    for (let i = 0; i < str.length; i++) {
+      view.setUint8(offset + i, str.charCodeAt(i));
+    }
+  };
+
+  writeStr(0, 'RIFF');
+  view.setUint32(4, 36 + dataSize, true);
+  writeStr(8, 'WAVE');
+  writeStr(12, 'fmt ');
+  view.setUint32(16, 16, true); // PCM chunk size
+  view.setUint16(20, 1, true); // PCM format
+  view.setUint16(22, numChannels, true);
+  view.setUint32(24, sampleRate, true);
+  view.setUint32(28, sampleRate * blockAlign, true);
+  view.setUint16(32, blockAlign, true);
+  view.setUint16(34, 16, true);
+  writeStr(36, 'data');
+  view.setUint32(40, dataSize, true);
+
+  const chL = buffer.getChannelData(0);
+  const chR = numChannels > 1 ? buffer.getChannelData(1) : chL;
+
+  let offset = 44;
+  for (let i = 0; i < length; i++) {
+    const l = Math.max(-1, Math.min(1, chL[i]));
+    const r = Math.max(-1, Math.min(1, chR[i]));
+    view.setInt16(offset, l < 0 ? l * 0x8000 : l * 0x7fff, true);
+    offset += 2;
+    if (numChannels > 1) {
+      view.setInt16(offset, r < 0 ? r * 0x8000 : r * 0x7fff, true);
+      offset += 2;
+    }
+  }
+
+  return new Blob([arrayBuffer], { type: 'audio/wav' });
+}
+
+export function triggerBlobDownload(blob: Blob, filename: string) {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  setTimeout(() => URL.revokeObjectURL(url), 4000);
+}
+
+export async function renderProjectMixdown(
+  project: StudioProject,
+  audioBufferMap: Map<string, AudioBuffer>
+): Promise<AudioBuffer> {
+  const sampleRate = 44100;
+  let maxEndSec = 8;
+
+  const hasSolo = project.tracks.some((t) => t.solo);
+  const activeTracks = project.tracks.filter((t) => (hasSolo ? t.solo : !t.muted));
+
+  activeTracks.forEach((track) => {
+    track.clips.forEach((clip) => {
+      const end = clip.startSec + clip.durationSec;
+      if (end > maxEndSec) maxEndSec = end;
+    });
+  });
+
+  // Add slight tail for reverb/release
+  const totalSec = Math.min(600, maxEndSec + 1.5);
+  const offline = new OfflineAudioContext(2, Math.ceil(totalSec * sampleRate), sampleRate);
+
+  const mastering = buildMasteringChain(offline, project.mastering);
+  mastering.output.connect(offline.destination);
+
+  const stepSec = 60 / project.bpm / 4;
+
+  activeTracks.forEach((track) => {
+    const trackGain = offline.createGain();
+    trackGain.gain.value = track.volume;
+    const trackPan = offline.createStereoPanner();
+    trackPan.pan.value = track.pan;
+
+    if (track.type === 'mic') {
+      const vocalChain = buildVocalFxChain(offline, track.vocalFx);
+      trackGain.connect(vocalChain.input);
+      vocalChain.output.connect(trackPan);
+    } else {
+      trackGain.connect(trackPan);
+    }
+    trackPan.connect(mastering.input);
+
+    track.clips.forEach((clip) => {
+      if (clip.audioBlobId) {
+        const buf = audioBufferMap.get(clip.audioBlobId);
+        if (buf) {
+          const src = offline.createBufferSource();
+          src.buffer = buf;
+          src.connect(trackGain);
+          src.start(clip.startSec, clip.offsetSec, clip.durationSec);
+        }
+      }
+
+      if (clip.drumPattern) {
+        const kit = clip.drumKit || track.drumKit;
+        const barDur = stepSec * 16;
+        const reps = Math.max(1, Math.ceil(clip.durationSec / barDur));
+        for (let r = 0; r < reps; r++) {
+          for (let s = 0; s < 16; s++) {
+            const swingOffset = s % 2 === 1 ? track.drumSwing * stepSec : 0;
+            const hitTime = clip.startSec + r * barDur + s * stepSec + swingOffset;
+            if (hitTime >= clip.startSec + clip.durationSec) break;
+            DRUM_ROWS.forEach((row) => {
+              if (clip.drumPattern?.[row.id]?.[s]) {
+                triggerDrumHit(offline, trackGain, row.id, kit, hitTime, 0.9);
+              }
+            });
+          }
+        }
+      }
+
+      if (clip.synthNotes && clip.synthNotes.length > 0) {
+        const preset = clip.synthPreset || track.synthPreset;
+        clip.synthNotes.forEach((n) => {
+          if (n.startSec >= clip.offsetSec && n.startSec < clip.offsetSec + clip.durationSec) {
+            const when = clip.startSec + (n.startSec - clip.offsetSec);
+            triggerSynthNote(offline, trackGain, n.midi, preset, when, n.durationSec, n.velocity);
+          }
+        });
+      }
+    });
+  });
+
+  return offline.startRendering();
+}

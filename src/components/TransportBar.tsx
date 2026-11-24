@@ -1,0 +1,229 @@
+import React from 'react';
+import {
+  Circle,
+  Download,
+  Pause,
+  Play,
+  Repeat,
+  Square,
+} from 'lucide-react';
+import { formatBarsBeatsTime, MUSICAL_KEYS, MUSICAL_SCALES } from '../audio/musicTheory';
+import { MusicalKey, MusicalScale, StudioProject } from '../types/studio';
+
+interface TransportBarProps {
+  project: StudioProject;
+  isPlaying: boolean;
+  isRecording: boolean;
+  playheadSec: number;
+  isExporting: boolean;
+  saveStatus: 'saved' | 'saving';
+  onPlay: () => void;
+  onPause: () => void;
+  onStop: () => void;
+  onToggleRecord: () => void;
+  onUpdateProject: (patch: Partial<StudioProject>) => void;
+  onExportWav: () => void;
+}
+
+export const TransportBar: React.FC<TransportBarProps> = ({
+  project,
+  isPlaying,
+  isRecording,
+  playheadSec,
+  isExporting,
+  saveStatus,
+  onPlay,
+  onPause,
+  onStop,
+  onToggleRecord,
+  onUpdateProject,
+  onExportWav,
+}) => {
+  const { barsBeats, timeStr } = formatBarsBeatsTime(playheadSec, project.bpm);
+
+  return (
+    <div className="border-b border-white/[0.08] bg-[#151820]/90 backdrop-blur-md px-3 sm:px-4 lg:px-6 py-2.5 flex flex-wrap items-center justify-between gap-2.5 sm:gap-3 w-full max-w-full">
+      {/* Left: Project Name + Save State */}
+      <div className="flex items-center justify-between sm:justify-start gap-2.5 min-w-0 w-full sm:w-auto">
+        <input
+          type="text"
+          value={project.name}
+          onChange={(e) => onUpdateProject({ name: e.target.value })}
+          aria-label="Project title"
+          className="bg-transparent border border-transparent hover:border-white/15 focus:border-[#00E5FF]/50 focus:outline-none rounded px-2 py-1 text-sm font-display font-semibold text-white flex-1 sm:flex-none sm:w-44 truncate min-w-0"
+        />
+        <span className="text-[11px] text-slate-400 font-mono-tabular whitespace-nowrap shrink-0">
+          {saveStatus === 'saving' ? 'Saving...' : 'Saved locally'}
+        </span>
+      </div>
+
+      {/* Center: Transport Controls + Bars:Beats:Time */}
+      <div className="flex items-center gap-2 sm:gap-3 flex-wrap">
+        <div className="flex items-center gap-1 bg-[#0B0D11] border border-white/[0.08] rounded p-1">
+          {isPlaying ? (
+            <button
+              type="button"
+              onClick={onPause}
+              title="Pause"
+              className="h-8 w-8 flex items-center justify-center rounded bg-[#00E5FF]/15 text-[#00E5FF] hover:bg-[#00E5FF]/25 transition-colors cursor-pointer"
+            >
+              <Pause className="w-4 h-4" />
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={onPlay}
+              title="Play"
+              className="h-8 w-8 flex items-center justify-center rounded bg-white/5 text-white hover:bg-[#00E5FF]/20 hover:text-[#00E5FF] transition-colors cursor-pointer"
+            >
+              <Play className="w-4 h-4 fill-current" />
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={onStop}
+            title="Stop & Return to Zero"
+            className="h-8 w-8 flex items-center justify-center rounded bg-white/5 text-slate-300 hover:bg-white/10 hover:text-white transition-colors cursor-pointer"
+          >
+            <Square className="w-3.5 h-3.5 fill-current" />
+          </button>
+          <button
+            type="button"
+            onClick={onToggleRecord}
+            title="Record Armed Track"
+            className={`h-8 px-2.5 flex items-center gap-1.5 rounded text-xs font-semibold transition-colors cursor-pointer ${
+              isRecording
+                ? 'bg-[#E12B38] text-white'
+                : 'bg-[#E12B38]/15 text-[#E12B38] hover:bg-[#E12B38]/30'
+            }`}
+          >
+            <Circle className={`w-3 h-3 fill-current ${isRecording ? 'animate-pulse' : ''}`} />
+            <span>{isRecording ? 'REC' : 'Rec'}</span>
+          </button>
+        </div>
+
+        {/* Bars:Beats:Time Counter */}
+        <div className="bg-[#0B0D11] border border-white/[0.08] rounded px-3 py-1.5 flex items-center gap-3">
+          <div className="font-mono-tabular text-sm font-semibold text-[#00E5FF] tracking-tight">
+            {barsBeats}
+          </div>
+          <span className="text-white/20 text-xs">/</span>
+          <div className="font-mono-tabular text-xs text-slate-300">
+            {timeStr}
+          </div>
+        </div>
+
+        {/* Loop Toggle + Region */}
+        <div className="flex items-center gap-1.5 bg-[#0B0D11] border border-white/[0.08] rounded px-2 py-1">
+          <button
+            type="button"
+            onClick={() => onUpdateProject({ loopEnabled: !project.loopEnabled })}
+            title="Toggle Loop Region"
+            className={`h-7 px-2 rounded text-xs font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
+              project.loopEnabled
+                ? 'bg-[#00E5FF]/15 text-[#00E5FF]'
+                : 'text-slate-400 hover:text-white'
+            }`}
+          >
+            <Repeat className="w-3.5 h-3.5" />
+            <span>Loop</span>
+          </button>
+          <input
+            type="number"
+            min={1}
+            max={Math.max(1, project.loopEndBar - 1)}
+            value={project.loopStartBar}
+            onChange={(e) =>
+              onUpdateProject({ loopStartBar: Math.max(1, Number(e.target.value) || 1) })
+            }
+            aria-label="Loop start bar"
+            className="w-10 bg-[#151820] border border-white/10 rounded px-1 py-0.5 text-center font-mono-tabular text-xs text-white"
+          />
+          <span className="text-slate-500 text-xs">-</span>
+          <input
+            type="number"
+            min={project.loopStartBar + 1}
+            max={64}
+            value={project.loopEndBar}
+            onChange={(e) =>
+              onUpdateProject({
+                loopEndBar: Math.max(project.loopStartBar + 1, Number(e.target.value) || 5),
+              })
+            }
+            aria-label="Loop end bar"
+            className="w-10 bg-[#151820] border border-white/10 rounded px-1 py-0.5 text-center font-mono-tabular text-xs text-white"
+          />
+        </div>
+      </div>
+
+      {/* Right: BPM, Key/Scale, Metronome, Export WAV */}
+      <div className="flex items-center gap-2 flex-wrap">
+        <div className="flex items-center gap-1.5 bg-[#0B0D11] border border-white/[0.08] rounded px-2.5 py-1">
+          <span className="text-[11px] text-slate-400">BPM</span>
+          <input
+            type="number"
+            min={60}
+            max={200}
+            value={project.bpm}
+            onChange={(e) =>
+              onUpdateProject({
+                bpm: Math.min(200, Math.max(60, Number(e.target.value) || 120)),
+              })
+            }
+            aria-label="Tempo BPM"
+            className="w-12 bg-transparent font-mono-tabular text-xs font-semibold text-white text-center focus:outline-none"
+          />
+        </div>
+
+        <div className="flex items-center gap-1 bg-[#0B0D11] border border-white/[0.08] rounded px-2 py-1">
+          <select
+            value={project.musicalKey}
+            onChange={(e) => onUpdateProject({ musicalKey: e.target.value as MusicalKey })}
+            aria-label="Project musical key"
+            className="bg-transparent text-xs font-medium text-white focus:outline-none cursor-pointer"
+          >
+            {MUSICAL_KEYS.map((k) => (
+              <option key={k} value={k} className="bg-[#151820]">
+                {k}
+              </option>
+            ))}
+          </select>
+          <select
+            value={project.musicalScale}
+            onChange={(e) => onUpdateProject({ musicalScale: e.target.value as MusicalScale })}
+            aria-label="Project musical scale"
+            className="bg-transparent text-xs font-medium text-slate-300 focus:outline-none cursor-pointer"
+          >
+            {MUSICAL_SCALES.map((s) => (
+              <option key={s} value={s} className="bg-[#151820]">
+                {s}
+              </option>
+            ))}
+          </select>
+        </div>
+
+        <button
+          type="button"
+          onClick={() => onUpdateProject({ metronomeEnabled: !project.metronomeEnabled })}
+          className={`h-8 px-2.5 rounded border text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+            project.metronomeEnabled
+              ? 'bg-[#00E5FF]/15 border-[#00E5FF]/40 text-[#00E5FF]'
+              : 'bg-[#0B0D11] border-white/[0.08] text-slate-400 hover:text-white'
+          }`}
+        >
+          Metronome
+        </button>
+
+        <button
+          type="button"
+          onClick={onExportWav}
+          disabled={isExporting}
+          className="h-8 px-3 rounded bg-[#E12B38] hover:bg-[#F03846] disabled:opacity-50 text-white text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer"
+        >
+          <Download className="w-3.5 h-3.5" />
+          <span>{isExporting ? 'Rendering...' : 'Export .WAV'}</span>
+        </button>
+      </div>
+    </div>
+  );
+};

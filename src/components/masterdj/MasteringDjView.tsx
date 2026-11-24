@@ -1,0 +1,940 @@
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  Disc3,
+  Download,
+  Pause,
+  Play,
+  Radio,
+  RotateCcw,
+  Upload,
+  Zap,
+} from 'lucide-react';
+import { audioHub, MASTERING_PRESETS } from '../../audio/audioContext';
+import {
+  createDJDeckDSP,
+  DJDeckDSP,
+  triggerAirhornFX,
+  triggerSirenFX,
+} from '../../audio/djEngine';
+import { computeWaveformPeaks } from '../../audio/musicTheory';
+import {
+  createDemoDeckBBuffer,
+  createDemoSongBuffer,
+  detectBpmFromBuffer,
+} from '../../audio/stemAnalyzer';
+import { encodeAudioBufferToWav, renderProjectMixdown, triggerBlobDownload } from '../../audio/wavExporter';
+import { MasteringPresetId, MasteringSettings, StudioProject } from '../../types/studio';
+import { ProUnlockedBadge } from '../ProUnlockedBadge';
+
+interface MasteringDjViewProps {
+  project: StudioProject;
+  audioBufferMap: React.MutableRefObject<Map<string, AudioBuffer>>;
+  pendingDeckTrack: { buffer: AudioBuffer; name: string; bpm: number } | null;
+  onClearPendingDeckTrack: () => void;
+  onUpdateProject: (updater: (prev: StudioProject) => StudioProject) => void;
+}
+
+interface DeckUIState {
+  name: string;
+  bpm: number;
+  duration: number;
+  position: number;
+  isPlaying: boolean;
+  rate: number; // 0.84 to 1.16
+  gain: number;
+  eqLow: number; // -24 to +12
+  eqMid: number;
+  eqHigh: number;
+  killLow: boolean;
+  killMid: boolean;
+  killHigh: boolean;
+  echoActive: boolean;
+  peaks: number[];
+}
+
+function makeInitialDeck(label: string): DeckUIState {
+  return {
+    name: label,
+    bpm: 108,
+    duration: 0,
+    position: 0,
+    isPlaying: false,
+    rate: 1.0,
+    gain: 0.9,
+    eqLow: 0,
+    eqMid: 0,
+    eqHigh: 0,
+    killLow: false,
+    killMid: false,
+    killHigh: false,
+    echoActive: false,
+    peaks: [],
+  };
+}
+
+export const MasteringDjView: React.FC<MasteringDjViewProps> = ({
+  project,
+  audioBufferMap,
+  pendingDeckTrack,
+  onClearPendingDeckTrack,
+  onUpdateProject,
+}) => {
+  const m = project.mastering;
+
+  // Live Master Meters
+  const [meters, setMeters] = useState({ peakL: 0, peakR: 0, lufs: -60, grDb: 0 });
+  const [isExporting, setIsExporting] = useState(false);
+
+  // Dual-Deck DJ State
+  const [deckA, setDeckA] = useState<DeckUIState>(() => makeInitialDeck('Deck A — Empty'));
+  const [deckB, setDeckB] = useState<DeckUIState>(() => makeInitialDeck('Deck B — Empty'));
+  const [crossfader, setCrossfader] = useState(0.5); // 0 = A, 1 = B
+
+  const deckABufferRef = useRef<AudioBuffer | null>(null);
+  const deckBBufferRef = useRef<AudioBuffer | null>(null);
+  const deckASourceRef = useRef<AudioBufferSourceNode | null>(null);
+  const deckBSourceRef = useRef<AudioBufferSourceNode | null>(null);
+  const deckADspRef = useRef<DJDeckDSP | null>(null);
+  const deckBDspRef = useRef<DJDeckDSP | null>(null);
+
+  const deckARef = useRef(deckA);
+  const deckBRef = useRef(deckB);
+  deckARef.current = deckA;
+  deckBRef.current = deckB;
+
+  const fileInputARef = useRef<HTMLInputElement | null>(null);
+  const fileInputBRef = useRef<HTMLInputElement | null>(null);
+
+  const updateMastering = (patch: Partial<MasteringSettings>) => {
+    onUpdateProject((prev) => ({
+      ...prev,
+      mastering: { ...prev.mastering, ...patch },
+    }));
+  };
+
+  const applyMasteringPreset = (preset: MasteringPresetId) => {
+    onUpdateProject((prev) => ({
+      ...prev,
+      mastering: {
+        ...prev.mastering,
+        preset,
+        bypass: false,
+        ...MASTERING_PRESETS[preset],
+      },
+    }));
+  };
+
+  // Master Bus Meters + DJ Deck position & Platter RAF loop
+  useEffect(() => {
+    let rafId = 0;
+    let lastMs = performance.now();
+    const loop = (now: number) => {
+      const dt = Math.min(0.1, (now - lastMs) / 1000);
+      lastMs = now;
+      setMeters(audioHub.getMasterMeters());
+
+      if (deckARef.current.isPlaying) {
+        setDeckA((prev) => {
+          const next = prev.position + dt * prev.rate;
+          if (next >= prev.duration && prev.duration > 0) {
+            return { ...prev, position: 0, isPlaying: false };
+          }
+          return { ...prev, position: next };
+        });
+      }
+      if (deckBRef.current.isPlaying) {
+        setDeckB((prev) => {
+          const next = prev.position + dt * prev.rate;
+          if (next >= prev.duration && prev.duration > 0) {
+            return { ...prev, position: 0, isPlaying: false };
+          }
+          return { ...prev, position: next };
+        });
+      }
+      rafId = requestAnimationFrame(loop);
+    };
+    rafId = requestAnimationFrame(loop);
+    return () => cancelAnimationFrame(rafId);
+  }, []);
+
+  const ensureDeckDsp = useCallback((deck: 'A' | 'B'): DJDeckDSP => {
+    const ctx = audioHub.getContext();
+    const ref = deck === 'A' ? deckADspRef : deckBDspRef;
+    if (!ref.current) {
+      ref.current = createDJDeckDSP(ctx, audioHub.getMasterInput());
+    }
+    return ref.current;
+  }, []);
+
+  // Apply Crossfader + Deck EQs/Kills in real time
+  useEffect(() => {
+    const ctx = audioHub.getContext();
+    const gainA = Math.cos(crossfader * Math.PI * 0.5);
+    const gainB = Math.sin(crossfader * Math.PI * 0.5);
+
+    if (deckADspRef.current) {
+      const d = deckADspRef.current;
+      d.crossfadeGain.gain.setTargetAtTime(deckA.echoActive ? 0 : gainA, ctx.currentTime, 0.02);
+      d.gainNode.gain.setTargetAtTime(deckA.gain, ctx.currentTime, 0.02);
+      d.lowEq.gain.setTargetAtTime(deckA.killLow ? -42 : deckA.eqLow, ctx.currentTime, 0.02);
+      d.midEq.gain.setTargetAtTime(deckA.killMid ? -42 : deckA.eqMid, ctx.currentTime, 0.02);
+      d.highEq.gain.setTargetAtTime(deckA.killHigh ? -42 : deckA.eqHigh, ctx.currentTime, 0.02);
+      d.delaySend.gain.setTargetAtTime(deckA.echoActive ? 0.85 : 0, ctx.currentTime, 0.02);
+    }
+
+    if (deckBDspRef.current) {
+      const d = deckBDspRef.current;
+      d.crossfadeGain.gain.setTargetAtTime(deckB.echoActive ? 0 : gainB, ctx.currentTime, 0.02);
+      d.gainNode.gain.setTargetAtTime(deckB.gain, ctx.currentTime, 0.02);
+      d.lowEq.gain.setTargetAtTime(deckB.killLow ? -42 : deckB.eqLow, ctx.currentTime, 0.02);
+      d.midEq.gain.setTargetAtTime(deckB.killMid ? -42 : deckB.eqMid, ctx.currentTime, 0.02);
+      d.highEq.gain.setTargetAtTime(deckB.killHigh ? -42 : deckB.eqHigh, ctx.currentTime, 0.02);
+      d.delaySend.gain.setTargetAtTime(deckB.echoActive ? 0.85 : 0, ctx.currentTime, 0.02);
+    }
+  }, [crossfader, deckA, deckB]);
+
+  const loadBufferIntoDeck = useCallback((deck: 'A' | 'B', buf: AudioBuffer, name: string, bpm?: number) => {
+    const detected = bpm || detectBpmFromBuffer(buf);
+    const peaks = computeWaveformPeaks(buf, 110);
+    if (deck === 'A') {
+      try {
+        deckASourceRef.current?.stop();
+      } catch {
+        // ignore
+      }
+      deckASourceRef.current = null;
+      deckABufferRef.current = buf;
+      setDeckA((prev) => ({
+        ...prev,
+        name,
+        bpm: detected,
+        duration: buf.duration,
+        position: 0,
+        isPlaying: false,
+        peaks,
+        echoActive: false,
+      }));
+    } else {
+      try {
+        deckBSourceRef.current?.stop();
+      } catch {
+        // ignore
+      }
+      deckBSourceRef.current = null;
+      deckBBufferRef.current = buf;
+      setDeckB((prev) => ({
+        ...prev,
+        name,
+        bpm: detected,
+        duration: buf.duration,
+        position: 0,
+        isPlaying: false,
+        peaks,
+        echoActive: false,
+      }));
+    }
+  }, []);
+
+  // Load pending track sent from Mode 2 Stem Mixer
+  useEffect(() => {
+    if (pendingDeckTrack) {
+      loadBufferIntoDeck('A', pendingDeckTrack.buffer, pendingDeckTrack.name, pendingDeckTrack.bpm);
+      onClearPendingDeckTrack();
+    }
+  }, [pendingDeckTrack, loadBufferIntoDeck, onClearPendingDeckTrack]);
+
+  // Seed Deck A & Deck B with contrasting demo tracks if empty on mount
+  useEffect(() => {
+    const ctx = audioHub.getContext();
+    if (!deckABufferRef.current) {
+      void createDemoSongBuffer(ctx.sampleRate).then((buf) => {
+        if (!deckABufferRef.current) {
+          loadBufferIntoDeck('A', buf, 'Midnight Groove (Demo)', 108);
+        }
+      });
+    }
+    if (!deckBBufferRef.current) {
+      void createDemoDeckBBuffer(ctx.sampleRate).then((buf) => {
+        if (!deckBBufferRef.current) {
+          loadBufferIntoDeck('B', buf, 'Amapiano Sunset (Demo)', 114);
+        }
+      });
+    }
+  }, [loadBufferIntoDeck]);
+
+  const togglePlayDeck = async (deck: 'A' | 'B') => {
+    const ctx = audioHub.getContext();
+    if (ctx.state !== 'running') {
+      await audioHub.resumeContext();
+    }
+    const dsp = ensureDeckDsp(deck);
+    const state = deck === 'A' ? deckA : deckB;
+    const setState = deck === 'A' ? setDeckA : setDeckB;
+    const buf = deck === 'A' ? deckABufferRef.current : deckBBufferRef.current;
+    const srcRef = deck === 'A' ? deckASourceRef : deckBSourceRef;
+
+    if (!buf) return;
+
+    if (state.isPlaying) {
+      try {
+        srcRef.current?.stop();
+        srcRef.current?.disconnect();
+      } catch {
+        // ignore
+      }
+      srcRef.current = null;
+      setState((prev) => ({ ...prev, isPlaying: false }));
+    } else {
+      const src = ctx.createBufferSource();
+      src.buffer = buf;
+      src.playbackRate.value = state.rate;
+      src.connect(dsp.gainNode);
+      const pos = Math.max(0, Math.min(buf.duration - 0.05, state.position));
+      src.start(ctx.currentTime + 0.005, pos);
+      srcRef.current = src;
+      setState((prev) => ({ ...prev, isPlaying: true, echoActive: false }));
+    }
+  };
+
+  const cueDeck = (deck: 'A' | 'B') => {
+    const state = deck === 'A' ? deckA : deckB;
+    const setState = deck === 'A' ? setDeckA : setDeckB;
+    const srcRef = deck === 'A' ? deckASourceRef : deckBSourceRef;
+    if (state.isPlaying) {
+      try {
+        srcRef.current?.stop();
+      } catch {
+        // ignore
+      }
+      srcRef.current = null;
+    }
+    setState((prev) => ({ ...prev, isPlaying: false, position: 0, echoActive: false }));
+  };
+
+  const handleVinylBrake = (deck: 'A' | 'B') => {
+    const ctx = audioHub.getContext();
+    const srcRef = deck === 'A' ? deckASourceRef : deckBSourceRef;
+    const src = srcRef.current;
+    const setState = deck === 'A' ? setDeckA : setDeckB;
+    if (!src) return;
+    src.playbackRate.setValueAtTime(src.playbackRate.value, ctx.currentTime);
+    src.playbackRate.exponentialRampToValueAtTime(0.02, ctx.currentTime + 0.85);
+    setTimeout(() => {
+      try {
+        src.stop();
+        src.disconnect();
+      } catch {
+        // ignore
+      }
+      if (srcRef.current === src) {
+        srcRef.current = null;
+      }
+      setState((prev) => ({ ...prev, isPlaying: false }));
+    }, 880);
+  };
+
+  const handleEchoOut = (deck: 'A' | 'B') => {
+    const setState = deck === 'A' ? setDeckA : setDeckB;
+    setState((prev) => ({ ...prev, echoActive: !prev.echoActive }));
+  };
+
+  const handleUploadDeckFile = async (deck: 'A' | 'B', file: File) => {
+    const ctx = audioHub.getContext();
+    const ab = await file.arrayBuffer();
+    const decoded = await ctx.decodeAudioData(ab);
+    loadBufferIntoDeck(deck, decoded, file.name.replace(/\.[^.]+$/, ''));
+  };
+
+  const handleLoadStudioMixToDeck = async (deck: 'A' | 'B') => {
+    const rendered = await renderProjectMixdown(project, audioBufferMap.current);
+    loadBufferIntoDeck(deck, rendered, `${project.name} (Mixdown)`, project.bpm);
+  };
+
+  const handleExportMasterWav = async () => {
+    setIsExporting(true);
+    try {
+      const rendered = await renderProjectMixdown(project, audioBufferMap.current);
+      const wav = encodeAudioBufferToWav(rendered);
+      const safeName = (project.name || 'infinitystudio-master').replace(/[^a-z0-9-_]+/gi, '_');
+      triggerBlobDownload(wav, `${safeName}_master_suite.wav`);
+    } finally {
+      setIsExporting(false);
+    }
+  };
+
+  const renderDeck = (
+    deckId: 'A' | 'B',
+    state: DeckUIState,
+    setState: React.Dispatch<React.SetStateAction<DeckUIState>>,
+    srcRef: React.MutableRefObject<AudioBufferSourceNode | null>,
+    fileRef: React.RefObject<HTMLInputElement | null>
+  ) => {
+    const accent = deckId === 'A' ? '#00E5FF' : '#E12B38';
+    const effectiveBpm = (state.bpm * state.rate).toFixed(1);
+    const spinDeg = (state.position * 140) % 360;
+
+    return (
+      <div className="bg-[#0B0D11] border border-white/[0.08] rounded-lg p-3.5 sm:p-4 space-y-3.5 sm:space-y-4 min-w-0">
+        <div className="flex flex-wrap items-center justify-between gap-2.5">
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center gap-2 min-w-0">
+              <span
+                className="font-mono-tabular text-xs font-bold px-1.5 py-0.5 rounded-xs text-[#0B0D11]"
+                style={{ backgroundColor: accent }}
+              >
+                DECK {deckId}
+              </span>
+              <span className="text-sm font-semibold text-white truncate">{state.name}</span>
+            </div>
+            <div className="font-mono-tabular text-[11px] text-slate-400 mt-1">
+              {effectiveBpm} BPM · {state.position.toFixed(1)}s / {state.duration.toFixed(1)}s
+            </div>
+          </div>
+
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => fileRef.current?.click()}
+              className="px-2.5 py-1.5 rounded bg-[#151820] border border-white/15 hover:border-white/30 text-xs text-slate-200 inline-flex items-center gap-1 cursor-pointer"
+            >
+              <Upload className="w-3 h-3" />
+              <span>Load</span>
+            </button>
+            <input
+              ref={fileRef}
+              type="file"
+              accept="audio/*"
+              className="hidden"
+              onChange={(e) => {
+                const f = e.target.files?.[0];
+                if (f) void handleUploadDeckFile(deckId, f);
+                e.target.value = '';
+              }}
+            />
+            <button
+              type="button"
+              onClick={() => void handleLoadStudioMixToDeck(deckId)}
+              className="px-2.5 py-1.5 rounded bg-[#151820] border border-white/15 hover:border-[#00E5FF]/50 text-xs text-slate-200 cursor-pointer"
+            >
+              Studio Mix
+            </button>
+          </div>
+        </div>
+
+        {/* Platter + Waveform */}
+        <div className="flex flex-col sm:flex-row sm:items-center gap-3 sm:gap-4">
+          <div
+            style={{ transform: `rotate(${spinDeg}deg)` }}
+            className="w-20 h-20 sm:w-24 sm:h-24 mx-auto sm:mx-0 rounded-full bg-[#151820] border-2 border-white/15 flex items-center justify-center shrink-0 relative shadow-inner"
+          >
+            <Disc3 className="w-12 h-12 sm:w-16 sm:h-16 text-slate-600" />
+            <div
+              className="absolute top-1.5 sm:top-2 w-1.5 h-3 rounded-full"
+              style={{ backgroundColor: accent }}
+            />
+          </div>
+
+          <div className="flex-1 min-w-0 space-y-2">
+            <div className="h-12 rounded bg-[#151820] border border-white/[0.06] px-1.5 flex items-center gap-[1.5px] overflow-hidden relative">
+              {state.peaks.length > 0 ? (
+                state.peaks.map((pk, idx) => {
+                  const played =
+                    state.duration > 0 &&
+                    idx / state.peaks.length <= state.position / state.duration;
+                  return (
+                    <div
+                      key={idx}
+                      style={{
+                        height: `${Math.max(12, Math.round(pk * 85))}%`,
+                        backgroundColor: played ? accent : '#334155',
+                      }}
+                      className="flex-1 rounded-xs"
+                    />
+                  );
+                })
+              ) : (
+                <span className="text-xs text-slate-500 mx-auto">No track loaded</span>
+              )}
+            </div>
+
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => togglePlayDeck(deckId)}
+                disabled={state.duration === 0}
+                className="flex-1 py-1.5 rounded text-xs font-bold inline-flex items-center justify-center gap-1.5 text-[#0B0D11] disabled:opacity-40 cursor-pointer"
+                style={{ backgroundColor: accent }}
+              >
+                {state.isPlaying ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5 fill-current" />}
+                <span>{state.isPlaying ? 'Pause' : 'Play'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => cueDeck(deckId)}
+                className="px-3 py-1.5 rounded bg-[#151820] border border-white/15 text-xs font-semibold text-white hover:border-white/30 cursor-pointer"
+              >
+                CUE
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const other = deckId === 'A' ? deckB : deckA;
+                  if (other.bpm > 0 && state.bpm > 0) {
+                    const targetRate = Math.max(0.84, Math.min(1.16, (other.bpm * other.rate) / state.bpm));
+                    setState((prev) => ({ ...prev, rate: targetRate }));
+                    if (srcRef.current) {
+                      srcRef.current.playbackRate.value = targetRate;
+                    }
+                  }
+                }}
+                className="px-2.5 py-1.5 rounded bg-[#151820] border border-white/15 text-xs font-semibold text-slate-200 hover:border-[#00E5FF] cursor-pointer"
+              >
+                SYNC
+              </button>
+            </div>
+          </div>
+        </div>
+
+        {/* Pitch / Tempo + 3-Band EQ & Kill Switches */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-white/[0.06]">
+          <div className="space-y-2">
+            <div className="flex justify-between text-[11px] text-slate-400">
+              <span>Tempo / Pitch</span>
+              <span className="font-mono-tabular text-white">
+                {((state.rate - 1) * 100).toFixed(1)}%
+              </span>
+            </div>
+            <input
+              type="range"
+              min={0.84}
+              max={1.16}
+              step={0.005}
+              value={state.rate}
+              onChange={(e) => {
+                const r = Number(e.target.value);
+                setState((prev) => ({ ...prev, rate: r }));
+                if (srcRef.current) {
+                  srcRef.current.playbackRate.value = r;
+                }
+              }}
+              className="studio-slider w-full"
+            />
+            <div className="flex justify-between text-[11px] text-slate-400 pt-1">
+              <span>Channel Gain</span>
+              <span className="font-mono-tabular text-white">{Math.round(state.gain * 100)}%</span>
+            </div>
+            <input
+              type="range"
+              min={0}
+              max={1.2}
+              step={0.01}
+              value={state.gain}
+              onChange={(e) => setState((prev) => ({ ...prev, gain: Number(e.target.value) }))}
+              className="studio-slider w-full"
+            />
+          </div>
+
+          <div className="space-y-2">
+            {[
+              { label: 'HIGH', val: state.eqHigh, kill: state.killHigh, keyVal: 'eqHigh', keyKill: 'killHigh' },
+              { label: 'MID', val: state.eqMid, kill: state.killMid, keyVal: 'eqMid', keyKill: 'killMid' },
+              { label: 'LOW', val: state.eqLow, kill: state.killLow, keyVal: 'eqLow', keyKill: 'killLow' },
+            ].map((band) => (
+              <div key={band.label} className="flex items-center gap-2">
+                <span className="font-mono-tabular text-[10px] text-slate-400 w-8">{band.label}</span>
+                <input
+                  type="range"
+                  min={-24}
+                  max={12}
+                  step={0.5}
+                  value={band.val}
+                  onChange={(e) =>
+                    setState((prev) => ({ ...prev, [band.keyVal]: Number(e.target.value) }))
+                  }
+                  className="studio-slider flex-1"
+                />
+                <button
+                  type="button"
+                  onClick={() =>
+                    setState((prev) => ({ ...prev, [band.keyKill]: !prev[band.keyKill as keyof DeckUIState] }))
+                  }
+                  className={`px-1.5 py-0.5 rounded-xs text-[10px] font-bold cursor-pointer ${
+                    band.kill
+                      ? 'bg-[#E12B38] text-white'
+                      : 'bg-[#151820] border border-white/10 text-slate-400 hover:text-white'
+                  }`}
+                >
+                  KILL
+                </button>
+              </div>
+            ))}
+          </div>
+        </div>
+
+        {/* Deck Pad FX: Vinyl Brake & Echo Out */}
+        <div className="grid grid-cols-2 gap-2">
+          <button
+            type="button"
+            onClick={() => handleVinylBrake(deckId)}
+            className="py-1.5 px-3 rounded bg-[#151820] border border-white/15 hover:border-[#E12B38] text-xs font-semibold text-slate-200 cursor-pointer"
+          >
+            Vinyl Brake
+          </button>
+          <button
+            type="button"
+            onClick={() => handleEchoOut(deckId)}
+            className={`py-1.5 px-3 rounded border text-xs font-semibold cursor-pointer ${
+              state.echoActive
+                ? 'bg-[#00E5FF] border-[#00E5FF] text-[#0B0D11]'
+                : 'bg-[#151820] border-white/15 hover:border-[#00E5FF] text-slate-200'
+            }`}
+          >
+            Echo Out
+          </button>
+        </div>
+      </div>
+    );
+  };
+
+  const lufsPct = Math.max(0, Math.min(100, ((meters.lufs + 60) / 60) * 100));
+
+  return (
+    <div className="p-3 sm:p-4 lg:p-6 max-w-[1440px] mx-auto w-full max-w-full overflow-x-hidden space-y-4 sm:space-y-6">
+      {/* Section 1: Pro Mastering Rack */}
+      <section className="studio-panel rounded-lg p-3.5 sm:p-5 space-y-4 sm:space-y-5 min-w-0">
+        <div className="flex flex-wrap items-center justify-between gap-3 sm:gap-4 border-b border-white/[0.08] pb-4">
+          <div className="space-y-1 min-w-0">
+            <div className="flex items-center gap-2.5 flex-wrap">
+              <h1 className="font-display text-base sm:text-lg font-bold text-white">Pro Mastering Bus Rack</h1>
+              <ProUnlockedBadge label="MASTERING PRO UNLOCKED" />
+            </div>
+            <p className="text-xs text-slate-400">
+              Real-time 3-band parametric EQ, dynamics compressor, mid-side stereo imager &amp; brickwall limiter
+            </p>
+          </div>
+
+          <div className="flex items-center gap-2 flex-wrap">
+            {(['universal', 'fire', 'clarity', 'tape'] as MasteringPresetId[]).map((pid) => (
+              <button
+                key={pid}
+                type="button"
+                onClick={() => applyMasteringPreset(pid)}
+                className={`px-3 py-1.5 rounded border text-xs font-semibold capitalize transition-colors cursor-pointer ${
+                  m.preset === pid && !m.bypass
+                    ? 'bg-[#00E5FF] border-[#00E5FF] text-[#0B0D11]'
+                    : 'bg-[#0B0D11] border-white/10 text-slate-300 hover:border-white/25'
+                }`}
+              >
+                {pid}
+              </button>
+            ))}
+            <button
+              type="button"
+              onClick={() => updateMastering({ bypass: !m.bypass })}
+              className={`px-3 py-1.5 rounded border text-xs font-semibold cursor-pointer ${
+                m.bypass
+                  ? 'bg-[#E12B38] border-[#E12B38] text-white'
+                  : 'bg-[#0B0D11] border-white/10 text-slate-300'
+              }`}
+            >
+              {m.bypass ? 'Bypassed' : 'Bypass'}
+            </button>
+            <button
+              type="button"
+              onClick={handleExportMasterWav}
+              disabled={isExporting}
+              className="px-3.5 py-1.5 rounded bg-[#E12B38] hover:bg-[#F03846] text-white text-xs font-bold inline-flex items-center gap-1.5 disabled:opacity-50 cursor-pointer"
+            >
+              <Download className="w-3.5 h-3.5" />
+              <span>{isExporting ? 'Rendering .WAV...' : 'Offline Mixdown (.WAV)'}</span>
+            </button>
+          </div>
+        </div>
+
+        {/* 4 Mastering Modules + Live Stereo LUFS Meter */}
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-3 sm:gap-4">
+          {/* 3-Band Parametric EQ */}
+          <div className="bg-[#0B0D11] border border-white/[0.08] rounded-md p-3.5 space-y-2.5 min-w-0">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-display font-bold text-white">3-Band EQ</span>
+              <button
+                type="button"
+                onClick={() =>
+                  updateMastering({ eqLowGainDb: 0, eqMidGainDb: 0, eqHighGainDb: 0 })
+                }
+                className="text-[11px] text-slate-400 hover:text-white cursor-pointer"
+              >
+                Flat
+              </button>
+            </div>
+            {[
+              { label: `Low (${m.eqLowFreq}Hz)`, val: m.eqLowGainDb, key: 'eqLowGainDb' },
+              { label: `Mid (${m.eqMidFreq}Hz)`, val: m.eqMidGainDb, key: 'eqMidGainDb' },
+              { label: `High (${(m.eqHighFreq / 1000).toFixed(1)}kHz)`, val: m.eqHighGainDb, key: 'eqHighGainDb' },
+            ].map((b) => (
+              <div key={b.key} className="space-y-1">
+                <div className="flex justify-between text-[11px] text-slate-400">
+                  <span>{b.label}</span>
+                  <span className="font-mono-tabular text-[#00E5FF]">
+                    {b.val > 0 ? `+${b.val.toFixed(1)}` : b.val.toFixed(1)} dB
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={-12}
+                  max={12}
+                  step={0.5}
+                  value={b.val}
+                  onChange={(e) => updateMastering({ [b.key]: Number(e.target.value) })}
+                  className="studio-slider w-full"
+                />
+              </div>
+            ))}
+          </div>
+
+          {/* Dynamics Compressor */}
+          <div className="bg-[#0B0D11] border border-white/[0.08] rounded-md p-3.5 space-y-2.5 min-w-0">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-display font-bold text-white">Compressor</span>
+              <span className="font-mono-tabular text-[11px] text-[#E12B38]">
+                GR {meters.grDb.toFixed(1)} dB
+              </span>
+            </div>
+            <div className="space-y-1">
+              <div className="flex justify-between text-[11px] text-slate-400">
+                <span>Threshold</span>
+                <span className="font-mono-tabular text-white">{m.compThresholdDb} dB</span>
+              </div>
+              <input
+                type="range"
+                min={-40}
+                max={0}
+                step={1}
+                value={m.compThresholdDb}
+                onChange={(e) => updateMastering({ compThresholdDb: Number(e.target.value) })}
+                className="studio-slider w-full"
+              />
+            </div>
+            <div className="space-y-1">
+              <div className="flex justify-between text-[11px] text-slate-400">
+                <span>Ratio</span>
+                <span className="font-mono-tabular text-white">{m.compRatio.toFixed(1)}:1</span>
+              </div>
+              <input
+                type="range"
+                min={1}
+                max={12}
+                step={0.5}
+                value={m.compRatio}
+                onChange={(e) => updateMastering({ compRatio: Number(e.target.value) })}
+                className="studio-slider w-full"
+              />
+            </div>
+            <div className="space-y-1">
+              <div className="flex justify-between text-[11px] text-slate-400">
+                <span>Attack / Release</span>
+                <span className="font-mono-tabular text-white">
+                  {m.compAttackMs} / {m.compReleaseMs}ms
+                </span>
+              </div>
+              <input
+                type="range"
+                min={1}
+                max={80}
+                step={1}
+                value={m.compAttackMs}
+                onChange={(e) => updateMastering({ compAttackMs: Number(e.target.value) })}
+                className="studio-slider w-full"
+              />
+            </div>
+          </div>
+
+          {/* Stereo Imager */}
+          <div className="bg-[#0B0D11] border border-white/[0.08] rounded-md p-3.5 space-y-3 min-w-0">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-display font-bold text-white">Stereo Imager</span>
+              <span className="font-mono-tabular text-xs text-[#00E5FF]">{m.stereoWidth}%</span>
+            </div>
+            <input
+              type="range"
+              min={0}
+              max={200}
+              step={5}
+              value={m.stereoWidth}
+              onChange={(e) => updateMastering({ stereoWidth: Number(e.target.value) })}
+              className="studio-slider w-full"
+            />
+            <div className="flex justify-between text-[10px] font-mono-tabular text-slate-500">
+              <span>0% Mono</span>
+              <button
+                type="button"
+                onClick={() => updateMastering({ stereoWidth: 100 })}
+                className="hover:text-white cursor-pointer"
+              >
+                100%
+              </button>
+              <span>200% Wide</span>
+            </div>
+          </div>
+
+          {/* Brickwall Limiter */}
+          <div className="bg-[#0B0D11] border border-white/[0.08] rounded-md p-3.5 space-y-3 min-w-0">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-display font-bold text-white">Brickwall Limiter</span>
+              <span className="font-mono-tabular text-[11px] text-[#E12B38]">
+                {m.limiterCeilingDb.toFixed(1)} dBTP
+              </span>
+            </div>
+            <div className="space-y-1">
+              <div className="flex justify-between text-[11px] text-slate-400">
+                <span>Input Drive</span>
+                <span className="font-mono-tabular text-white">+{m.limiterDriveDb.toFixed(1)} dB</span>
+              </div>
+              <input
+                type="range"
+                min={0}
+                max={12}
+                step={0.5}
+                value={m.limiterDriveDb}
+                onChange={(e) => updateMastering({ limiterDriveDb: Number(e.target.value) })}
+                className="studio-slider studio-slider-crimson w-full"
+              />
+            </div>
+            <div className="space-y-1">
+              <div className="flex justify-between text-[11px] text-slate-400">
+                <span>Ceiling</span>
+                <span className="font-mono-tabular text-white">{m.limiterCeilingDb.toFixed(1)} dB</span>
+              </div>
+              <input
+                type="range"
+                min={-6}
+                max={-0.1}
+                step={0.1}
+                value={m.limiterCeilingDb}
+                onChange={(e) => updateMastering({ limiterCeilingDb: Number(e.target.value) })}
+                className="studio-slider w-full"
+              />
+            </div>
+          </div>
+
+          {/* Live Stereo LUFS / Peak Meters */}
+          <div className="bg-[#0B0D11] border border-white/[0.08] rounded-md p-3.5 flex flex-col justify-between space-y-2.5 min-w-0">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-display font-bold text-white">Master Meters</span>
+              <span className="font-mono-tabular text-xs font-bold text-[#00E5FF]">
+                {meters.lufs.toFixed(1)} LUFS
+              </span>
+            </div>
+
+            <div className="space-y-2">
+              <div className="space-y-1">
+                <div className="flex justify-between text-[10px] font-mono-tabular text-slate-400">
+                  <span>CH L</span>
+                  <span>{(meters.peakL * 100).toFixed(0)}%</span>
+                </div>
+                <div className="h-2.5 bg-[#151820] rounded-xs overflow-hidden">
+                  <div
+                    className={`h-full transition-all duration-75 ${
+                      meters.peakL > 0.92 ? 'bg-[#E12B38]' : 'bg-[#00E5FF]'
+                    }`}
+                    style={{ width: `${Math.min(100, meters.peakL * 100)}%` }}
+                  />
+                </div>
+              </div>
+
+              <div className="space-y-1">
+                <div className="flex justify-between text-[10px] font-mono-tabular text-slate-400">
+                  <span>CH R</span>
+                  <span>{(meters.peakR * 100).toFixed(0)}%</span>
+                </div>
+                <div className="h-2.5 bg-[#151820] rounded-xs overflow-hidden">
+                  <div
+                    className={`h-full transition-all duration-75 ${
+                      meters.peakR > 0.92 ? 'bg-[#E12B38]' : 'bg-[#00E5FF]'
+                    }`}
+                    style={{ width: `${Math.min(100, meters.peakR * 100)}%` }}
+                  />
+                </div>
+              </div>
+
+              <div className="space-y-1">
+                <div className="flex justify-between text-[10px] font-mono-tabular text-slate-400">
+                  <span>LOUDNESS</span>
+                  <span>{meters.lufs > -9 ? 'HOT' : 'NOMINAL'}</span>
+                </div>
+                <div className="h-2 bg-[#151820] rounded-xs overflow-hidden">
+                  <div
+                    className="h-full bg-emerald-400 transition-all duration-75"
+                    style={{ width: `${lufsPct}%` }}
+                  />
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* Section 2: Dual-Deck DJ Crossfader & Pad FX */}
+      <section className="studio-panel rounded-lg p-3.5 sm:p-5 space-y-4 sm:space-y-5 min-w-0">
+        <div className="flex flex-wrap items-center justify-between gap-3 sm:gap-4">
+          <div className="flex items-center gap-2.5 flex-wrap">
+            <h2 className="font-display text-base sm:text-lg font-bold text-white">Dual-Deck DJ Performance Console</h2>
+            <ProUnlockedBadge label="DJ PRO UNLOCKED" />
+          </div>
+
+          {/* Pad FX Bank */}
+          <div className="flex items-center gap-2 flex-wrap">
+            <span className="text-[11px] font-medium text-slate-400 mr-1">Pad FX:</span>
+            <button
+              type="button"
+              onClick={triggerAirhornFX}
+              className="px-3 py-1.5 rounded bg-[#E12B38]/15 border border-[#E12B38]/50 hover:bg-[#E12B38] text-white text-xs font-bold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+            >
+              <Zap className="w-3.5 h-3.5" />
+              <span>Airhorn</span>
+            </button>
+            <button
+              type="button"
+              onClick={triggerSirenFX}
+              className="px-3 py-1.5 rounded bg-[#00E5FF]/15 border border-[#00E5FF]/50 hover:bg-[#00E5FF] hover:text-[#0B0D11] text-[#00E5FF] text-xs font-bold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+            >
+              <Radio className="w-3.5 h-3.5" />
+              <span>Dub Siren</span>
+            </button>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 sm:gap-5 min-w-0">
+          {renderDeck('A', deckA, setDeckA, deckASourceRef, fileInputARef)}
+          {renderDeck('B', deckB, setDeckB, deckBSourceRef, fileInputBRef)}
+        </div>
+
+        {/* Center Crossfader */}
+        <div className="bg-[#0B0D11] border border-white/[0.08] rounded-md p-3.5 sm:p-4 w-full max-w-xl mx-auto space-y-2">
+          <div className="flex items-center justify-between text-xs font-mono-tabular">
+            <span className="text-[#00E5FF] font-bold">DECK A ({Math.round((1 - crossfader) * 100)}%)</span>
+            <button
+              type="button"
+              onClick={() => setCrossfader(0.5)}
+              className="text-slate-400 hover:text-white inline-flex items-center gap-1 text-[11px] cursor-pointer"
+            >
+              <RotateCcw className="w-3 h-3" />
+              <span>Center</span>
+            </button>
+            <span className="text-[#E12B38] font-bold">DECK B ({Math.round(crossfader * 100)}%)</span>
+          </div>
+          <input
+            type="range"
+            min={0}
+            max={1}
+            step={0.01}
+            value={crossfader}
+            onChange={(e) => setCrossfader(Number(e.target.value))}
+            aria-label="DJ Crossfader"
+            className="studio-slider w-full"
+          />
+        </div>
+      </section>
+    </div>
+  );
+};
