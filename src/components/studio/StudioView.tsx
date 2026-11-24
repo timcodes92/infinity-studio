@@ -12,6 +12,7 @@ import {
   Plus,
   Scissors,
   Trash2,
+  X,
 } from 'lucide-react';
 import { audioHub } from '../../audio/audioContext';
 import { createTrack, makeId, TRACK_COLORS } from '../../audio/defaultProject';
@@ -57,6 +58,13 @@ function formatClipStartTooltip(startSec: number, bpm: number): string {
   return `Start: Bar ${bar}.${beat} / ${mins}:${remSec}`;
 }
 
+function formatMmSsTenths(sec: number): string {
+  const safe = Math.max(0, sec);
+  const mins = Math.floor(safe / 60);
+  const rem = (safe % 60).toFixed(1).padStart(4, '0');
+  return `${String(mins).padStart(2, '0')}:${rem}s`;
+}
+
 export const StudioView: React.FC<StudioViewProps> = ({
   project,
   saveStatus,
@@ -73,6 +81,8 @@ export const StudioView: React.FC<StudioViewProps> = ({
   const [rackTab, setRackTab] = useState<RackTab>('drums');
   const [isExporting, setIsExporting] = useState(false);
   const [snapToGrid, setSnapToGrid] = useState(true);
+  const [splitPopoverOpen, setSplitPopoverOpen] = useState(false);
+  const [splitInputSec, setSplitInputSec] = useState<string>('0');
   const [clipPositionTooltip, setClipPositionTooltip] = useState<{
     trackId: string;
     clipId: string;
@@ -103,6 +113,7 @@ export const StudioView: React.FC<StudioViewProps> = ({
   const lastRafTimeRef = useRef<number>(0);
   const desktopTimelineInnerRef = useRef<HTMLDivElement | null>(null);
   const mobileRulerInnerRef = useRef<HTMLDivElement | null>(null);
+  const splitPopoverRef = useRef<HTMLDivElement | null>(null);
 
   // Scheduled playback sources
   const activeNodesRef = useRef<{
@@ -898,44 +909,108 @@ export const StudioView: React.FC<StudioViewProps> = ({
         ?.clips.find((c) => c.id === selectedClipRef.clipId)
     : undefined;
 
-  const handleSplitClipAtPlayhead = () => {
-    if (!selectedClipRef || !selectedClipObj) return;
-    const splitAt = playheadSec;
-    if (splitAt <= selectedClipObj.startSec + 0.1 || splitAt >= selectedClipObj.startSec + selectedClipObj.durationSec - 0.1) {
-      return;
-    }
-    const leftDur = splitAt - selectedClipObj.startSec;
-    const rightDur = selectedClipObj.durationSec - leftDur;
-    const ratio = leftDur / selectedClipObj.durationSec;
-    const peakCut = Math.max(1, Math.floor(selectedClipObj.peaks.length * ratio));
+  // Close Split popover on clip change or outside pointerdown / Escape
+  useEffect(() => {
+    setSplitPopoverOpen(false);
+  }, [selectedClipRef?.trackId, selectedClipRef?.clipId]);
 
-    const leftClip: AudioClip = {
-      ...selectedClipObj,
-      durationSec: leftDur,
-      peaks: selectedClipObj.peaks.slice(0, peakCut),
+  useEffect(() => {
+    if (!splitPopoverOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setSplitPopoverOpen(false);
     };
-    const rightClip: AudioClip = {
-      ...selectedClipObj,
-      id: makeId('clp'),
-      name: `${selectedClipObj.name} (2)`,
-      startSec: splitAt,
-      offsetSec: selectedClipObj.offsetSec + leftDur,
-      durationSec: rightDur,
-      peaks: selectedClipObj.peaks.slice(peakCut),
+    const onPointer = (e: PointerEvent) => {
+      if (splitPopoverRef.current && !splitPopoverRef.current.contains(e.target as Node)) {
+        setSplitPopoverOpen(false);
+      }
     };
+    window.addEventListener('keydown', onKey);
+    window.addEventListener('pointerdown', onPointer);
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      window.removeEventListener('pointerdown', onPointer);
+    };
+  }, [splitPopoverOpen]);
 
-    onUpdateProject((prev) => ({
-      ...prev,
-      tracks: prev.tracks.map((t) =>
+  const splitClipAtTimestamp = useCallback(
+    (rawSplitAt: number) => {
+      if (!selectedClipRef || !selectedClipObj) return;
+      const minSplit = selectedClipObj.startSec + 0.1;
+      const maxSplit = selectedClipObj.startSec + selectedClipObj.durationSec - 0.1;
+      if (maxSplit <= minSplit) return;
+
+      const splitAt = Math.round(Math.max(minSplit, Math.min(maxSplit, rawSplitAt)) * 1000) / 1000;
+      const leftDur = Math.round((splitAt - selectedClipObj.startSec) * 1000) / 1000;
+      const rightDur = Math.round((selectedClipObj.durationSec - leftDur) * 1000) / 1000;
+      if (leftDur < 0.08 || rightDur < 0.08) return;
+
+      const ratio = leftDur / selectedClipObj.durationSec;
+      const peakCut = Math.max(1, Math.min(selectedClipObj.peaks.length - 1, Math.floor(selectedClipObj.peaks.length * ratio)));
+      const cleanBaseName = selectedClipObj.name.replace(/\s+\((?:Part\s+[AB]|2)\)$/i, '');
+
+      const leftClip: AudioClip = {
+        ...selectedClipObj,
+        name: `${cleanBaseName} (Part A)`,
+        durationSec: leftDur,
+        peaks: selectedClipObj.peaks.length > 1 ? selectedClipObj.peaks.slice(0, peakCut) : [...selectedClipObj.peaks],
+      };
+      const rightClip: AudioClip = {
+        ...selectedClipObj,
+        id: makeId('clp'),
+        name: `${cleanBaseName} (Part B)`,
+        startSec: splitAt,
+        offsetSec: Math.round((selectedClipObj.offsetSec + leftDur) * 1000) / 1000,
+        durationSec: rightDur,
+        peaks: selectedClipObj.peaks.length > 1 ? selectedClipObj.peaks.slice(peakCut) : [...selectedClipObj.peaks],
+      };
+
+      const nextTracks = projectRef.current.tracks.map((t) =>
         t.id === selectedClipRef.trackId
           ? {
               ...t,
               clips: t.clips.flatMap((c) => (c.id === selectedClipObj.id ? [leftClip, rightClip] : [c])),
             }
           : t
-      ),
-    }));
-    setSelectedClipRef(null);
+      );
+      projectRef.current = { ...projectRef.current, tracks: nextTracks };
+
+      onUpdateProject((prev) => ({
+        ...prev,
+        tracks: prev.tracks.map((t) =>
+          t.id === selectedClipRef.trackId
+            ? {
+                ...t,
+                clips: t.clips.flatMap((c) => (c.id === selectedClipObj.id ? [leftClip, rightClip] : [c])),
+              }
+            : t
+        ),
+      }));
+
+      if (isPlayingRef.current) {
+        scheduledSynthNotesRef.current.clear();
+        scheduleAudioClipsFrom(playheadRef.current);
+      }
+
+      setSplitPopoverOpen(false);
+      setSelectedClipRef({ trackId: selectedClipRef.trackId, clipId: rightClip.id });
+    },
+    [onUpdateProject, scheduleAudioClipsFrom, selectedClipObj, selectedClipRef]
+  );
+
+  const openSplitPopover = () => {
+    if (!selectedClipObj) return;
+    if (splitPopoverOpen) {
+      setSplitPopoverOpen(false);
+      return;
+    }
+    const minSplit = selectedClipObj.startSec + 0.1;
+    const maxSplit = selectedClipObj.startSec + selectedClipObj.durationSec - 0.1;
+    const defaultSplit =
+      playheadSec >= minSplit && playheadSec <= maxSplit
+        ? playheadSec
+        : selectedClipObj.startSec + selectedClipObj.durationSec / 2;
+    setSplitInputSec(defaultSplit.toFixed(1));
+    setSplitPopoverOpen(true);
   };
 
   const handleUpdateSelectedClip = (patch: Partial<AudioClip>) => {
@@ -1278,15 +1353,144 @@ export const StudioView: React.FC<StudioViewProps> = ({
                 <span>Nudge</span>
                 <ChevronRight className="w-3 h-3" />
               </button>
-              <button
-                type="button"
-                onClick={handleSplitClipAtPlayhead}
-                title="Split clip at playhead"
-                className="px-2 py-0.5 rounded bg-white/5 hover:bg-white/15 text-[11px] text-white inline-flex items-center gap-1 cursor-pointer"
-              >
-                <Scissors className="w-3 h-3" />
-                <span>Split</span>
-              </button>
+              <div ref={splitPopoverRef} className="relative">
+                <button
+                  type="button"
+                  onClick={openSplitPopover}
+                  disabled={selectedClipObj.durationSec < 0.25}
+                  title="Split clip at Playhead or exact timestamp"
+                  className={`px-2 py-0.5 rounded text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer transition-colors disabled:opacity-40 ${
+                    splitPopoverOpen
+                      ? 'bg-[#00E5FF] text-[#0B0D11]'
+                      : 'bg-white/5 hover:bg-white/15 text-white border border-white/10'
+                  }`}
+                >
+                  <Scissors className="w-3 h-3" />
+                  <span>Split at Time</span>
+                </button>
+
+                {splitPopoverOpen && (() => {
+                  const minSplit = selectedClipObj.startSec + 0.1;
+                  const maxSplit = Math.max(minSplit + 0.05, selectedClipObj.startSec + selectedClipObj.durationSec - 0.1);
+                  const parsedNum = Number(splitInputSec);
+                  const clampedSplit = Number.isFinite(parsedNum)
+                    ? Math.max(minSplit, Math.min(maxSplit, parsedNum))
+                    : (minSplit + maxSplit) / 2;
+                  const playheadInRange = playheadSec >= minSplit && playheadSec <= maxSplit;
+                  const partADur = Math.max(0.1, clampedSplit - selectedClipObj.startSec);
+                  const partBDur = Math.max(0.1, selectedClipObj.startSec + selectedClipObj.durationSec - clampedSplit);
+
+                  return (
+                    <div
+                      onPointerDown={(e) => e.stopPropagation()}
+                      onClick={(e) => e.stopPropagation()}
+                      className="fixed left-1/2 -translate-x-1/2 top-32 w-[min(340px,calc(100vw-1.5rem))] z-50 rounded-lg bg-[#151820] border border-[#00E5FF]/50 shadow-[0_14px_38px_rgba(0,0,0,0.8)] p-3.5 space-y-3"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <Scissors className="w-3.5 h-3.5 text-[#00E5FF] shrink-0" />
+                          <span className="text-xs font-display font-bold text-white truncate">
+                            Split Clip at Exact Second
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setSplitPopoverOpen(false)}
+                          aria-label="Close split popover"
+                          className="p-1 rounded text-slate-400 hover:text-white hover:bg-white/10 cursor-pointer"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+
+                      {/* Quick Split at Playhead */}
+                      <button
+                        type="button"
+                        disabled={!playheadInRange}
+                        onClick={() => splitClipAtTimestamp(playheadSec)}
+                        className="w-full px-2.5 py-1.5 rounded bg-[#0B0D11] border border-white/15 hover:border-[#00E5FF]/60 disabled:opacity-40 text-[11px] font-semibold text-slate-200 flex items-center justify-between gap-2 cursor-pointer"
+                      >
+                        <span>Split at Current Playhead</span>
+                        <span className="font-mono-tabular text-[#00E5FF]">
+                          {playheadInRange ? formatMmSsTenths(playheadSec) : 'Outside clip'}
+                        </span>
+                      </button>
+
+                      {/* Interactive Timestamp Scrubber & Input */}
+                      <div className="space-y-2 bg-[#0B0D11] border border-white/[0.08] rounded p-2.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-[11px] text-slate-400">Exact Split Time</span>
+                          <span className="font-mono-tabular text-xs font-bold text-[#00E5FF]">
+                            {formatMmSsTenths(clampedSplit)}
+                          </span>
+                        </div>
+
+                        <input
+                          type="range"
+                          min={minSplit}
+                          max={maxSplit}
+                          step={0.1}
+                          value={clampedSplit}
+                          onChange={(e) => setSplitInputSec(Number(e.target.value).toFixed(1))}
+                          aria-label="Exact split timestamp slider"
+                          className="studio-slider w-full"
+                        />
+
+                        <div className="flex items-center gap-2">
+                          <label className="text-[10px] font-mono-tabular text-slate-400 shrink-0">
+                            Sec:
+                          </label>
+                          <input
+                            type="number"
+                            step="0.1"
+                            min={Number(minSplit.toFixed(1))}
+                            max={Number(maxSplit.toFixed(1))}
+                            value={splitInputSec}
+                            onChange={(e) => setSplitInputSec(e.target.value)}
+                            className="flex-1 min-w-0 bg-[#151820] border border-white/15 focus:border-[#00E5FF] rounded px-2 py-1 text-xs font-mono-tabular text-white focus:outline-none"
+                          />
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setSplitInputSec(
+                                (selectedClipObj.startSec + selectedClipObj.durationSec / 2).toFixed(1)
+                              )
+                            }
+                            className="px-2 py-1 rounded bg-white/5 hover:bg-white/15 border border-white/10 text-[10px] font-mono-tabular text-slate-300 cursor-pointer"
+                          >
+                            1/2 Mid
+                          </button>
+                        </div>
+                      </div>
+
+                      {/* Part A & Part B Slice Preview */}
+                      <div className="grid grid-cols-2 gap-2 text-[10px] font-mono-tabular">
+                        <div className="rounded bg-[#0B0D11] border border-white/10 px-2 py-1.5">
+                          <div className="text-slate-400">Part A</div>
+                          <div className="text-white font-semibold mt-0.5">
+                            {partADur.toFixed(1)}s len
+                          </div>
+                        </div>
+                        <div className="rounded bg-[#0B0D11] border border-white/10 px-2 py-1.5">
+                          <div className="text-slate-400">Part B</div>
+                          <div className="text-[#00E5FF] font-semibold mt-0.5">
+                            {partBDur.toFixed(1)}s len
+                          </div>
+                        </div>
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={() => splitClipAtTimestamp(clampedSplit)}
+                        className="w-full py-1.5 px-3 rounded bg-[#00E5FF] hover:bg-[#33EBFF] text-[#0B0D11] text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer"
+                      >
+                        <Scissors className="w-3.5 h-3.5" />
+                        <span>Slice into Part A &amp; Part B</span>
+                      </button>
+                    </div>
+                  );
+                })()}
+              </div>
               <button
                 type="button"
                 onClick={() => {
