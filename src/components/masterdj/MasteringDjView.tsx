@@ -27,6 +27,12 @@ import {
   detectBpmFromBuffer,
 } from '../../audio/stemAnalyzer';
 import { encodeAudioBufferToWav, renderProjectMixdown, triggerBlobDownload } from '../../audio/wavExporter';
+import {
+  extractDroppedTrackEntry,
+  isSharedTrackDragEvent,
+  setDraggingSharedTrack,
+  useDraggingSharedTrack,
+} from '../../audio/dragTrackStore';
 import { getAudioBlobFromDB, saveAudioBlobToDB } from '../../storage/projectDB';
 import {
   DJDeckPersistedState,
@@ -40,6 +46,7 @@ import { ProUnlockedBadge } from '../ProUnlockedBadge';
 interface MasteringDjViewProps {
   project: StudioProject;
   audioBufferMap: React.MutableRefObject<Map<string, AudioBuffer>>;
+  sharedTracks: SharedTrackEntry[];
   pendingDeckTrack: {
     buffer: AudioBuffer;
     name: string;
@@ -48,6 +55,7 @@ interface MasteringDjViewProps {
     blobId?: string;
   } | null;
   isVisible?: boolean;
+  onResolveSharedBuffer: (entry: SharedTrackEntry) => Promise<AudioBuffer | null>;
   onClearPendingDeckTrack: () => void;
   onUpdateProject: (updater: (prev: StudioProject) => StudioProject) => void;
   onRegisterAudioFile?: (file: File) => Promise<{ entry: SharedTrackEntry; buffer: AudioBuffer }>;
@@ -94,13 +102,23 @@ function makeInitialDeck(label: string): DeckUIState {
 export const MasteringDjView: React.FC<MasteringDjViewProps> = ({
   project,
   audioBufferMap,
+  sharedTracks,
   pendingDeckTrack,
   isVisible = true,
+  onResolveSharedBuffer,
   onClearPendingDeckTrack,
   onUpdateProject,
   onRegisterAudioFile,
 }) => {
   const m = project.mastering;
+  const draggingLibraryTrack = useDraggingSharedTrack();
+  const [dropDeckHover, setDropDeckHover] = useState<'A' | 'B' | null>(null);
+
+  useEffect(() => {
+    if (!draggingLibraryTrack) {
+      setDropDeckHover(null);
+    }
+  }, [draggingLibraryTrack]);
 
   // Live Master Meters
   const [meters, setMeters] = useState({ peakL: 0, peakR: 0, lufs: -60, grDb: 0 });
@@ -826,6 +844,21 @@ export const MasteringDjView: React.FC<MasteringDjViewProps> = ({
     }
   };
 
+  const handleDropTrackOnDeck = async (deckId: 'A' | 'B', e: React.DragEvent<HTMLDivElement>) => {
+    if (!isSharedTrackDragEvent(e.dataTransfer)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const entry = extractDroppedTrackEntry(e.dataTransfer, sharedTracks);
+    setDraggingSharedTrack(null);
+    setDropDeckHover(null);
+    if (!entry) return;
+
+    const buffer = await onResolveSharedBuffer(entry);
+    if (!buffer) return;
+    loadBufferIntoDeck(deckId, buffer, entry.name, entry.bpm, { blobId: entry.id });
+    persistDeckToProject(deckId, { blobId: entry.id, name: entry.name, bpm: entry.bpm });
+  };
+
   const renderDeck = (
     deckId: 'A' | 'B',
     state: DeckUIState,
@@ -836,9 +869,40 @@ export const MasteringDjView: React.FC<MasteringDjViewProps> = ({
     const accent = deckId === 'A' ? '#00E5FF' : '#E12B38';
     const effectiveBpm = (state.bpm * state.rate).toFixed(1);
     const spinDeg = (state.position * 140) % 360;
+    const isDropTarget = dropDeckHover === deckId;
 
     return (
-      <div className="bg-[#0B0D11] border border-white/[0.08] rounded-lg p-3.5 sm:p-4 space-y-3.5 sm:space-y-4 min-w-0">
+      <div
+        onDragOver={(e) => {
+          if (!isSharedTrackDragEvent(e.dataTransfer)) return;
+          e.preventDefault();
+          e.dataTransfer.dropEffect = 'copy';
+          if (dropDeckHover !== deckId) setDropDeckHover(deckId);
+        }}
+        onDragLeave={(e) => {
+          if (!e.currentTarget.contains(e.relatedTarget as Node)) {
+            setDropDeckHover((prev) => (prev === deckId ? null : prev));
+          }
+        }}
+        onDrop={(e) => void handleDropTrackOnDeck(deckId, e)}
+        className={`bg-[#0B0D11] border rounded-lg p-3.5 sm:p-4 space-y-3.5 sm:space-y-4 min-w-0 relative transition-all ${
+          isDropTarget
+            ? deckId === 'A'
+              ? 'border-[#00E5FF] ring-2 ring-[#00E5FF]/70 bg-[#00E5FF]/[0.06] shadow-[0_0_24px_rgba(0,229,255,0.25)]'
+              : 'border-[#E12B38] ring-2 ring-[#E12B38]/70 bg-[#E12B38]/[0.06] shadow-[0_0_24px_rgba(225,43,56,0.25)]'
+            : draggingLibraryTrack
+              ? 'border-white/25'
+              : 'border-white/[0.08]'
+        }`}
+      >
+        {isDropTarget && (
+          <div
+            style={{ borderColor: accent, color: accent }}
+            className="absolute top-2.5 right-3 z-30 px-2.5 py-1 rounded bg-[#0B0D11]/95 border text-[11px] font-mono-tabular font-bold shadow-lg pointer-events-none"
+          >
+            Drop here to load to Deck {deckId}
+          </div>
+        )}
         <div className="flex flex-wrap items-center justify-between gap-2.5">
           <div className="min-w-0 flex-1">
             <div className="flex items-center gap-2 min-w-0">

@@ -14,6 +14,12 @@ import {
   Upload,
 } from 'lucide-react';
 import { audioHub } from '../../audio/audioContext';
+import {
+  extractDroppedTrackEntry,
+  isSharedTrackDragEvent,
+  setDraggingSharedTrack,
+  useDraggingSharedTrack,
+} from '../../audio/dragTrackStore';
 import { globalAudio } from '../../audio/globalAudioManager';
 import { computeWaveformPeaks, transposeKey } from '../../audio/musicTheory';
 import {
@@ -33,7 +39,9 @@ import { ProUnlockedBadge } from '../ProUnlockedBadge';
 interface StemMixerViewProps {
   project: StudioProject;
   audioBufferMap: React.MutableRefObject<Map<string, AudioBuffer>>;
+  sharedTracks: SharedTrackEntry[];
   isVisible?: boolean;
+  onResolveSharedBuffer: (entry: SharedTrackEntry) => Promise<AudioBuffer | null>;
   onUpdateProject: (updater: (prev: StudioProject) => StudioProject) => void;
   onRegisterAudioFile?: (file: File) => Promise<{ entry: SharedTrackEntry; buffer: AudioBuffer }>;
   onSendBufferToDj: (buffer: AudioBuffer, name: string, bpm: number, blobId?: string) => void;
@@ -90,11 +98,15 @@ function formatClock(sec: number): string {
 export const StemMixerView: React.FC<StemMixerViewProps> = ({
   project,
   audioBufferMap,
+  sharedTracks,
   isVisible = true,
+  onResolveSharedBuffer,
   onUpdateProject,
   onRegisterAudioFile,
   onSendBufferToDj,
 }) => {
+  const draggingLibraryTrack = useDraggingSharedTrack();
+  const [dropZoneHover, setDropZoneHover] = useState<'waveform' | 'isolator' | null>(null);
   const [audioBuffer, setAudioBuffer] = useState<AudioBuffer | null>(null);
   const [peaks, setPeaks] = useState<number[]>([]);
   const [isLoading, setIsLoading] = useState(false);
@@ -159,6 +171,12 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
   const isVisibleRef = useRef(isVisible);
   const loadedProjectIdRef = useRef(project.id);
   const trackNameRef = useRef(project.stemData.trackName);
+  const audioBufferRef = useRef<AudioBuffer | null>(null);
+  const autoPlayOnLoadRef = useRef(false);
+  const handlePlayPauseRef = useRef<() => Promise<void>>(async () => {});
+  const handleSeekRef = useRef<(sec: number) => Promise<void>>(async () => {});
+  const pausePlaybackRef = useRef<() => void>(() => {});
+  const launchSourceAtOffsetRef = useRef<(graph: SixStemGraph, offsetSec: number, overrideBuffer?: AudioBuffer) => void>(() => {});
 
   stemVolRef.current = stemVol;
   stemMuteRef.current = stemMute;
@@ -166,9 +184,16 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
   pitchRef.current = pitchSemitones;
   isVisibleRef.current = isVisible;
   trackNameRef.current = project.stemData.trackName;
+  audioBufferRef.current = audioBuffer;
   loopARef.current = loopA;
   loopBRef.current = loopB;
   abLoopRef.current = abLoopEnabled;
+
+  useEffect(() => {
+    if (!draggingLibraryTrack) {
+      setDropZoneHover(null);
+    }
+  }, [draggingLibraryTrack]);
 
   // Restore saved stem mixer splits when switching active project
   useEffect(() => {
@@ -273,9 +298,31 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
           loaded = await createDemoSongBuffer(ctx.sampleRate);
         }
         if (!cancelled) {
+          audioBufferRef.current = loaded;
           setAudioBuffer(loaded);
           setPeaks(computeWaveformPeaks(loaded, 180));
-          void ensureGraph();
+          const graph = await ensureGraph();
+          if (!cancelled && autoPlayOnLoadRef.current) {
+            autoPlayOnLoadRef.current = false;
+            if (ctx.state !== 'running') {
+              await audioHub.resumeContext();
+            }
+            if (!cancelled) {
+              globalAudio.claim('stems', () => pausePlaybackRef.current(), {
+                title: trackNameRef.current,
+                subtitle: 'AI 6-Stem Isolator',
+                returnLabel: 'Return to Mixer',
+                currentSec: 0,
+                durationSec: loaded.duration,
+                isPlaying: true,
+                onTogglePlay: () => void handlePlayPauseRef.current(),
+                onSeek: (sec) => void handleSeekRef.current(sec),
+              });
+              isPlayingRef.current = true;
+              setIsPlaying(true);
+              launchSourceAtOffsetRef.current(graph, 0, loaded);
+            }
+          }
         }
       } finally {
         if (!cancelled) setIsLoading(false);
@@ -331,8 +378,9 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
   }, [playbackSpeed, getLivePlaybackSec]);
 
   const launchSourceAtOffset = useCallback(
-    (graph: SixStemGraph, offsetSec: number) => {
-      if (!audioBuffer) return;
+    (graph: SixStemGraph, offsetSec: number, overrideBuffer?: AudioBuffer) => {
+      const targetBuf = overrideBuffer || audioBufferRef.current;
+      if (!targetBuf) return;
       stopSource();
       const ctx = audioHub.getContext();
       const vols = stemVolRef.current;
@@ -351,12 +399,12 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
       graph.setPitchSemitones(pitchRef.current);
 
       const src = ctx.createBufferSource();
-      src.buffer = audioBuffer;
+      src.buffer = targetBuf;
       src.playbackRate.value = speedRef.current;
       src.connect(graph.input);
       globalAudio.registerSource('stems', src);
 
-      const maxStart = Math.max(0, audioBuffer.duration - 0.05);
+      const maxStart = Math.max(0, targetBuf.duration - 0.05);
       const clamped = Math.max(0, Math.min(maxStart, offsetSec));
       const startCtxTime = ctx.currentTime + 0.005;
       anchorCtxTimeRef.current = startCtxTime;
@@ -367,12 +415,13 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
       src.start(startCtxTime, clamped);
       sourceNodeRef.current = src;
     },
-    [audioBuffer, stopSource]
+    [stopSource]
   );
 
   const startFromOffset = useCallback(
-    async (offsetSec: number) => {
-      if (!audioBuffer) return;
+    async (offsetSec: number, overrideBuffer?: AudioBuffer) => {
+      const targetBuf = overrideBuffer || audioBufferRef.current;
+      if (!targetBuf) return;
       const token = ++playTokenRef.current;
       stopSource();
       const ctx = audioHub.getContext();
@@ -383,9 +432,9 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
       if (token !== playTokenRef.current || !isPlayingRef.current || isScrubbingRef.current) {
         return;
       }
-      launchSourceAtOffset(graph, offsetSec);
+      launchSourceAtOffset(graph, offsetSec, targetBuf);
     },
-    [audioBuffer, ensureGraph, launchSourceAtOffset, stopSource]
+    [ensureGraph, launchSourceAtOffset, stopSource]
   );
 
   const pausePlayback = useCallback(() => {
@@ -398,10 +447,11 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
     currentSecRef.current = livePos;
     setCurrentSec(livePos);
     globalAudio.release('stems');
-    if (audioBuffer) {
-      globalAudio.syncProgress('stems', livePos, audioBuffer.duration, false);
+    const buf = audioBufferRef.current;
+    if (buf) {
+      globalAudio.syncProgress('stems', livePos, buf.duration, false);
     }
-  }, [audioBuffer, getLivePlaybackSec, stopSource]);
+  }, [getLivePlaybackSec, stopSource]);
 
   // Playback & Meter RAF loop locked directly to Web Audio buffer offset
   useEffect(() => {
@@ -547,6 +597,70 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
         await startFromOffset(clamped);
       }
     }
+  };
+
+  launchSourceAtOffsetRef.current = launchSourceAtOffset;
+  pausePlaybackRef.current = pausePlayback;
+  handlePlayPauseRef.current = handlePlayPause;
+  handleSeekRef.current = handleSeek;
+
+  const handleDropSharedTrackOnStems = async (e: React.DragEvent<HTMLElement>) => {
+    if (!isSharedTrackDragEvent(e.dataTransfer)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const entry = extractDroppedTrackEntry(e.dataTransfer, sharedTracks);
+    setDraggingSharedTrack(null);
+    setDropZoneHover(null);
+    if (!entry) return;
+
+    const ctx = audioHub.getContext();
+    if (ctx.state !== 'running') {
+      await audioHub.resumeContext();
+    }
+
+    const buf = await onResolveSharedBuffer(entry);
+    if (!buf) return;
+
+    if (entry.id === project.stemData.audioBlobId && audioBufferRef.current) {
+      trackNameRef.current = entry.name;
+      anchorOffsetSecRef.current = 0;
+      currentSecRef.current = 0;
+      setCurrentSec(0);
+      globalAudio.claim('stems', pausePlayback, {
+        title: entry.name,
+        subtitle: 'AI 6-Stem Isolator',
+        returnLabel: 'Return to Mixer',
+        currentSec: 0,
+        durationSec: audioBufferRef.current.duration,
+        isPlaying: true,
+        onTogglePlay: () => void handlePlayPauseRef.current(),
+        onSeek: (sec) => void handleSeekRef.current(sec),
+      });
+      isPlayingRef.current = true;
+      setIsPlaying(true);
+      await startFromOffset(0, audioBufferRef.current);
+      return;
+    }
+
+    const { key, scale, chords } = analyzeChordsAndKey(buf, entry.bpm);
+    trackNameRef.current = entry.name;
+    autoPlayOnLoadRef.current = true;
+    setLoopA(null);
+    setLoopB(null);
+    setAbLoopEnabled(false);
+
+    onUpdateProject((prev) => ({
+      ...prev,
+      stemData: {
+        ...prev.stemData,
+        trackName: entry.name,
+        audioBlobId: entry.id,
+        detectedBpm: entry.bpm,
+        detectedKey: key,
+        detectedScale: scale,
+        chords,
+      },
+    }));
   };
 
   const beginWaveformScrub = (clientX: number) => {
@@ -827,8 +941,33 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
         </div>
       </div>
 
-      {/* Waveform Scrubber + A/B Section Looping */}
-      <div className="studio-panel rounded-lg p-3.5 sm:p-4 space-y-3 min-w-0">
+      {/* Waveform Scrubber + A/B Section Looping (Drop Target) */}
+      <div
+        onDragOver={(e) => {
+          if (!isSharedTrackDragEvent(e.dataTransfer)) return;
+          e.preventDefault();
+          e.dataTransfer.dropEffect = 'copy';
+          if (dropZoneHover !== 'waveform') setDropZoneHover('waveform');
+        }}
+        onDragLeave={(e) => {
+          if (!e.currentTarget.contains(e.relatedTarget as Node)) {
+            setDropZoneHover((prev) => (prev === 'waveform' ? null : prev));
+          }
+        }}
+        onDrop={(e) => void handleDropSharedTrackOnStems(e)}
+        className={`studio-panel rounded-lg p-3.5 sm:p-4 space-y-3 min-w-0 relative transition-all ${
+          dropZoneHover === 'waveform'
+            ? 'ring-2 ring-[#00E5FF] border-[#00E5FF] bg-[#00E5FF]/[0.06] shadow-[0_0_24px_rgba(0,229,255,0.22)]'
+            : draggingLibraryTrack
+              ? 'ring-1 ring-[#00E5FF]/35'
+              : ''
+        }`}
+      >
+        {dropZoneHover === 'waveform' && (
+          <div className="absolute top-2.5 right-3 z-30 px-2.5 py-1 rounded bg-[#0B0D11]/95 border border-[#00E5FF] text-[11px] font-mono-tabular font-bold text-[#00E5FF] shadow-lg pointer-events-none">
+            Drop here to load &amp; play in 6-Stem Isolator
+          </div>
+        )}
         <div className="flex flex-wrap items-center justify-between gap-2.5 sm:gap-3">
           <div className="flex items-center gap-1.5 sm:gap-2 flex-wrap">
             <button
@@ -993,8 +1132,33 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-5">
         {/* Left 7 Cols: 6-Channel Stem Isolator + Pitch/Speed Shifter */}
         <div className="lg:col-span-7 min-w-0 space-y-4 sm:space-y-5">
-          {/* 6-Channel Precision AI Stem Isolator */}
-          <div className="studio-panel rounded-lg p-3.5 sm:p-4 space-y-4 min-w-0">
+          {/* 6-Channel Precision AI Stem Isolator (Drop Target) */}
+          <div
+            onDragOver={(e) => {
+              if (!isSharedTrackDragEvent(e.dataTransfer)) return;
+              e.preventDefault();
+              e.dataTransfer.dropEffect = 'copy';
+              if (dropZoneHover !== 'isolator') setDropZoneHover('isolator');
+            }}
+            onDragLeave={(e) => {
+              if (!e.currentTarget.contains(e.relatedTarget as Node)) {
+                setDropZoneHover((prev) => (prev === 'isolator' ? null : prev));
+              }
+            }}
+            onDrop={(e) => void handleDropSharedTrackOnStems(e)}
+            className={`studio-panel rounded-lg p-3.5 sm:p-4 space-y-4 min-w-0 relative transition-all ${
+              dropZoneHover === 'isolator'
+                ? 'ring-2 ring-[#00E5FF] border-[#00E5FF] bg-[#00E5FF]/[0.06] shadow-[0_0_24px_rgba(0,229,255,0.22)]'
+                : draggingLibraryTrack
+                  ? 'ring-1 ring-[#00E5FF]/35'
+                  : ''
+            }`}
+          >
+            {dropZoneHover === 'isolator' && (
+              <div className="absolute top-2.5 right-3 z-30 px-2.5 py-1 rounded bg-[#0B0D11]/95 border border-[#00E5FF] text-[11px] font-mono-tabular font-bold text-[#00E5FF] shadow-lg pointer-events-none">
+                Drop here to load &amp; play stems
+              </div>
+            )}
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2 flex-wrap">
                 <h2 className="font-display text-sm font-bold text-white">6-Channel AI Stem Isolator</h2>

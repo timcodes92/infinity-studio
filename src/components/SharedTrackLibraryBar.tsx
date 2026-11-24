@@ -1,5 +1,10 @@
 import React, { useRef, useState } from 'react';
-import { AudioLines, ChevronDown, ChevronUp, Disc3, Layers, Library, Trash2, Upload } from 'lucide-react';
+import { AudioLines, ChevronDown, ChevronUp, Disc3, GripVertical, Layers, Library, Trash2, Upload } from 'lucide-react';
+import {
+  setDraggingSharedTrack,
+  SHARED_TRACK_MIME,
+  useDraggingSharedTrack,
+} from '../audio/dragTrackStore';
 import { SharedTrackEntry, StudioMode } from '../types/studio';
 
 interface SharedTrackLibraryBarProps {
@@ -32,6 +37,7 @@ export const SharedTrackLibraryBar: React.FC<SharedTrackLibraryBarProps> = ({
   const [collapsed, setCollapsed] = useState(false);
   const [isUploading, setIsUploading] = useState(false);
   const fileRef = useRef<HTMLInputElement | null>(null);
+  const draggingTrack = useDraggingSharedTrack();
 
   const handleFilePick = async (file: File) => {
     setIsUploading(true);
@@ -55,7 +61,7 @@ export const SharedTrackLibraryBar: React.FC<SharedTrackLibraryBarProps> = ({
               {tracks.length} {tracks.length === 1 ? 'track' : 'tracks'}
             </span>
             <span className="hidden lg:inline text-[11px] text-slate-500">
-              Upload once — load into Studio, 6-Stem Isolator, or DJ Decks A/B
+              Drag any song card into Studio Lanes, Stem Waveform, or DJ Decks A/B
             </span>
           </div>
 
@@ -122,22 +128,42 @@ export const SharedTrackLibraryBar: React.FC<SharedTrackLibraryBarProps> = ({
 
         {!collapsed && tracks.length > 0 && (
           <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-2.5">
-            {tracks.map((entry) => (
+            {tracks.map((entry) => {
+              const isBeingDragged = draggingTrack?.id === entry.id;
+              return (
               <div
                 key={entry.id}
-                className="bg-[#151820] border border-white/[0.08] rounded-md p-2.5 flex flex-col justify-between gap-2 min-w-0"
+                draggable
+                onDragStart={(e) => {
+                  e.dataTransfer.setData(SHARED_TRACK_MIME, entry.id);
+                  e.dataTransfer.setData('text/plain', entry.id);
+                  e.dataTransfer.effectAllowed = 'copy';
+                  setDraggingSharedTrack(entry);
+                }}
+                onDragEnd={() => {
+                  setDraggingSharedTrack(null);
+                }}
+                title="Drag card into Studio Track Lane, 6-Stem Isolator, or DJ Deck A / B"
+                className={`bg-[#151820] border rounded-md p-2.5 flex flex-col justify-between gap-2 min-w-0 cursor-grab active:cursor-grabbing transition-all select-none ${
+                  isBeingDragged
+                    ? 'border-[#00E5FF] opacity-65 ring-1 ring-[#00E5FF]/60 shadow-[0_0_14px_rgba(0,229,255,0.25)]'
+                    : 'border-white/[0.08] hover:border-white/25'
+                }`}
               >
                 <div className="flex items-start justify-between gap-2 min-w-0">
-                  <div className="min-w-0">
-                    <div className="text-xs font-semibold text-white truncate">{entry.name}</div>
-                    <div className="font-mono-tabular text-[10px] text-slate-400 mt-0.5 flex items-center gap-1.5 flex-wrap">
-                      <span>{entry.bpm} BPM</span>
-                      <span>·</span>
-                      <span>
-                        {entry.musicalKey} {entry.musicalScale}
-                      </span>
-                      <span>·</span>
-                      <span>{formatDuration(entry.durationSec)}</span>
+                  <div className="flex items-start gap-1.5 min-w-0">
+                    <GripVertical className="w-3.5 h-3.5 text-slate-500 shrink-0 mt-0.5" />
+                    <div className="min-w-0">
+                      <div className="text-xs font-semibold text-white truncate">{entry.name}</div>
+                      <div className="font-mono-tabular text-[10px] text-slate-400 mt-0.5 flex items-center gap-1.5 flex-wrap">
+                        <span>{entry.bpm} BPM</span>
+                        <span>·</span>
+                        <span>
+                          {entry.musicalKey} {entry.musicalScale}
+                        </span>
+                        <span>·</span>
+                        <span>{formatDuration(entry.durationSec)}</span>
+                      </div>
                     </div>
                   </div>
                   <button
@@ -192,7 +218,8 @@ export const SharedTrackLibraryBar: React.FC<SharedTrackLibraryBarProps> = ({
                   </button>
                 </div>
               </div>
-            ))}
+              );
+            })}
           </div>
         )}
       </div>

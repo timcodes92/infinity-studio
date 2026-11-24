@@ -360,6 +360,8 @@ export default function App() {
             project={activeProject}
             saveStatus={saveStatus}
             audioBufferMap={audioBufferMap}
+            sharedTracks={sharedTracks}
+            onResolveSharedBuffer={resolveSharedBuffer}
             onUpdateProject={handleUpdateProject}
             onRegisterAudioFile={registerAudioFileToLibrary}
           />
@@ -369,6 +371,8 @@ export default function App() {
           <StemMixerView
             project={activeProject}
             audioBufferMap={audioBufferMap}
+            sharedTracks={sharedTracks}
+            onResolveSharedBuffer={resolveSharedBuffer}
             isVisible={activeMode === 'stems'}
             onUpdateProject={handleUpdateProject}
             onRegisterAudioFile={registerAudioFileToLibrary}
@@ -383,6 +387,8 @@ export default function App() {
           <MasteringDjView
             project={activeProject}
             audioBufferMap={audioBufferMap}
+            sharedTracks={sharedTracks}
+            onResolveSharedBuffer={resolveSharedBuffer}
             pendingDeckTrack={pendingDeckTrack}
             isVisible={activeMode === 'master-dj'}
             onClearPendingDeckTrack={() => setPendingDeckTrack(null)}

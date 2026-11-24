@@ -16,6 +16,12 @@ import {
 } from 'lucide-react';
 import { audioHub } from '../../audio/audioContext';
 import { createTrack, makeId, TRACK_COLORS } from '../../audio/defaultProject';
+import {
+  extractDroppedTrackEntry,
+  isSharedTrackDragEvent,
+  setDraggingSharedTrack,
+  useDraggingSharedTrack,
+} from '../../audio/dragTrackStore';
 import { globalAudio } from '../../audio/globalAudioManager';
 import { computeWaveformPeaks, freqToMidi, midiToNoteName } from '../../audio/musicTheory';
 import { DRUM_ROWS, triggerDrumHit, triggerSynthNote } from '../../audio/synthAndDrums';
@@ -39,6 +45,8 @@ interface StudioViewProps {
   project: StudioProject;
   saveStatus: 'saved' | 'saving';
   audioBufferMap: React.MutableRefObject<Map<string, AudioBuffer>>;
+  sharedTracks: SharedTrackEntry[];
+  onResolveSharedBuffer: (entry: SharedTrackEntry) => Promise<AudioBuffer | null>;
   onUpdateProject: (updater: (prev: StudioProject) => StudioProject) => void;
   onRegisterAudioFile?: (file: File) => Promise<{ entry: SharedTrackEntry; buffer: AudioBuffer }>;
 }
@@ -69,9 +77,17 @@ export const StudioView: React.FC<StudioViewProps> = ({
   project,
   saveStatus,
   audioBufferMap,
+  sharedTracks,
+  onResolveSharedBuffer,
   onUpdateProject,
   onRegisterAudioFile,
 }) => {
+  const draggingLibraryTrack = useDraggingSharedTrack();
+  const [dropLanePreview, setDropLanePreview] = useState<{
+    trackId: string;
+    startSec: number;
+    trackName: string;
+  } | null>(null);
   const [isPlaying, setIsPlaying] = useState(false);
   const [isRecording, setIsRecording] = useState(false);
   const [playheadSec, setPlayheadSec] = useState(0);
@@ -909,6 +925,91 @@ export const StudioView: React.FC<StudioViewProps> = ({
         ?.clips.find((c) => c.id === selectedClipRef.clipId)
     : undefined;
 
+  useEffect(() => {
+    if (!draggingLibraryTrack) {
+      setDropLanePreview(null);
+    }
+  }, [draggingLibraryTrack]);
+
+  const calcDropTimeOnLane = useCallback((clientX: number, laneEl: HTMLElement | null): number => {
+    if (!laneEl) return 0;
+    const rect = laneEl.getBoundingClientRect();
+    const rawSec = Math.max(0, (clientX - rect.left) / PIXELS_PER_SEC);
+    if (rawSec < 0.15) return 0;
+    if (snapToGridRef.current) {
+      const beatSec = 60 / Math.max(40, projectRef.current.bpm);
+      return Math.max(0, Math.round((rawSec / beatSec) * 1000) / 1000 >= 0 ? Math.round(rawSec / beatSec) * beatSec : 0);
+    }
+    return Math.round(rawSec * 100) / 100;
+  }, []);
+
+  const handleDragOverLane = useCallback(
+    (e: React.DragEvent<HTMLElement>, trackId: string, laneEl: HTMLElement | null) => {
+      if (!isSharedTrackDragEvent(e.dataTransfer)) return;
+      e.preventDefault();
+      e.dataTransfer.dropEffect = 'copy';
+      const sec = calcDropTimeOnLane(e.clientX, laneEl);
+      const label = draggingLibraryTrack?.name || 'Track';
+      setDropLanePreview((prev) =>
+        prev && prev.trackId === trackId && Math.abs(prev.startSec - sec) < 0.01
+          ? prev
+          : { trackId, startSec: sec, trackName: label }
+      );
+    },
+    [calcDropTimeOnLane, draggingLibraryTrack]
+  );
+
+  const handleDropOnLane = useCallback(
+    async (e: React.DragEvent<HTMLElement>, trackId: string, laneEl: HTMLElement | null) => {
+      if (!isSharedTrackDragEvent(e.dataTransfer)) return;
+      e.preventDefault();
+      e.stopPropagation();
+
+      const entry = extractDroppedTrackEntry(e.dataTransfer, sharedTracks);
+      const dropSec = calcDropTimeOnLane(e.clientX, laneEl);
+      setDraggingSharedTrack(null);
+      setDropLanePreview(null);
+      if (!entry) return;
+
+      const buffer = await onResolveSharedBuffer(entry);
+      if (!buffer) return;
+
+      const newClip: AudioClip = {
+        id: makeId('clp'),
+        name: entry.fileName || entry.name,
+        startSec: dropSec,
+        offsetSec: 0,
+        durationSec: buffer.duration,
+        sourceDurationSec: buffer.duration,
+        audioBlobId: entry.id,
+        peaks: entry.peaks.length > 0 ? entry.peaks : computeWaveformPeaks(buffer, 160),
+      };
+
+      const nextTracks = projectRef.current.tracks.map((t) =>
+        t.id === trackId ? { ...t, clips: [...t.clips, newClip] } : t
+      );
+      projectRef.current = { ...projectRef.current, tracks: nextTracks };
+
+      onUpdateProject((prev) => ({
+        ...prev,
+        tracks: prev.tracks.map((t) =>
+          t.id === trackId ? { ...t, clips: [...t.clips, newClip] } : t
+        ),
+      }));
+
+      setSelectedTrackId(trackId);
+      setSelectedClipRef({ trackId, clipId: newClip.id });
+      playheadRef.current = dropSec;
+      setPlayheadSec(dropSec);
+      const stepSec = 60 / Math.max(40, projectRef.current.bpm) / 4;
+      setActiveStep(((Math.floor(dropSec / stepSec) % 16) + 16) % 16);
+      scheduledSynthNotesRef.current.clear();
+
+      await handlePlay();
+    },
+    [calcDropTimeOnLane, handlePlay, onResolveSharedBuffer, onUpdateProject, sharedTracks]
+  );
+
   // Close Split popover on clip change or outside pointerdown / Escape
   useEffect(() => {
     setSplitPopoverOpen(false);
@@ -1730,13 +1831,26 @@ export const StudioView: React.FC<StudioViewProps> = ({
                 <div className="w-full overflow-x-auto bg-[#0B0D11]">
                   <div
                     style={{ width: timelineWidthPx }}
+                    onDragOver={(e) => handleDragOverLane(e, track.id, e.currentTarget)}
+                    onDragLeave={(e) => {
+                      if (!e.currentTarget.contains(e.relatedTarget as Node)) {
+                        setDropLanePreview((prev) => (prev?.trackId === track.id ? null : prev));
+                      }
+                    }}
+                    onDrop={(e) => void handleDropOnLane(e, track.id, e.currentTarget)}
                     onClick={(e) => {
                       if (performance.now() < justDraggedClipUntilRef.current) return;
                       const rect = e.currentTarget.getBoundingClientRect();
                       const sec = Math.max(0, (e.clientX - rect.left) / PIXELS_PER_SEC);
                       seekToSec(sec);
                     }}
-                    className="h-16 relative cursor-pointer"
+                    className={`h-16 relative cursor-pointer transition-colors ${
+                      dropLanePreview?.trackId === track.id
+                        ? 'ring-2 ring-inset ring-[#00E5FF] bg-[#00E5FF]/12 shadow-[inset_0_0_24px_rgba(0,229,255,0.22)]'
+                        : draggingLibraryTrack
+                          ? 'ring-1 ring-inset ring-white/15'
+                          : ''
+                    }`}
                   >
                     {Array.from({ length: totalBars }, (_, barIdx) => (
                       <div
@@ -1745,6 +1859,16 @@ export const StudioView: React.FC<StudioViewProps> = ({
                         className="absolute top-0 bottom-0 border-l border-white/[0.04] pointer-events-none"
                       />
                     ))}
+                    {dropLanePreview?.trackId === track.id && (
+                      <div
+                        style={{ left: dropLanePreview.startSec * PIXELS_PER_SEC }}
+                        className="absolute top-0 bottom-0 w-[2px] bg-[#E12B38] z-30 pointer-events-none shadow-[0_0_10px_#E12B38]"
+                      >
+                        <div className="ml-1.5 mt-1 px-2 py-0.5 rounded bg-[#0B0D11]/95 border border-[#00E5FF] text-[10px] font-mono-tabular font-semibold text-[#00E5FF] whitespace-nowrap shadow-lg">
+                          Drop here to load &amp; play ({formatMmSsTenths(dropLanePreview.startSec)})
+                        </div>
+                      </div>
+                    )}
                     {track.clips.map((clip) => {
                       const isClipSelected =
                         selectedClipRef?.trackId === track.id && selectedClipRef?.clipId === clip.id;
@@ -2015,9 +2139,18 @@ export const StudioView: React.FC<StudioViewProps> = ({
               </div>
 
               {/* Track Lanes */}
-              {project.tracks.map((track) => (
+              {project.tracks.map((track) => {
+                const isDropTarget = dropLanePreview?.trackId === track.id;
+                return (
                 <div
                   key={track.id}
+                  onDragOver={(e) => handleDragOverLane(e, track.id, desktopTimelineInnerRef.current)}
+                  onDragLeave={(e) => {
+                    if (!e.currentTarget.contains(e.relatedTarget as Node)) {
+                      setDropLanePreview((prev) => (prev?.trackId === track.id ? null : prev));
+                    }
+                  }}
+                  onDrop={(e) => void handleDropOnLane(e, track.id, desktopTimelineInnerRef.current)}
                   onClick={(e) => {
                     if (performance.now() < justDraggedClipUntilRef.current) return;
                     handleSelectTrack(track);
@@ -2026,7 +2159,13 @@ export const StudioView: React.FC<StudioViewProps> = ({
                       seekToSec(Math.max(0, (e.clientX - rect.left) / PIXELS_PER_SEC));
                     }
                   }}
-                  className="h-24 border-b border-white/[0.06] relative cursor-pointer"
+                  className={`h-24 border-b border-white/[0.06] relative cursor-pointer transition-colors ${
+                    isDropTarget
+                      ? 'ring-2 ring-inset ring-[#00E5FF] bg-[#00E5FF]/12 shadow-[inset_0_0_24px_rgba(0,229,255,0.22)]'
+                      : draggingLibraryTrack
+                        ? 'ring-1 ring-inset ring-white/10 hover:ring-[#00E5FF]/40'
+                        : ''
+                  }`}
                 >
                   {/* Vertical Bar Grid Lines */}
                   {Array.from({ length: totalBars }, (_, barIdx) => (
@@ -2036,6 +2175,18 @@ export const StudioView: React.FC<StudioViewProps> = ({
                       className="absolute top-0 bottom-0 border-l border-white/[0.04] pointer-events-none"
                     />
                   ))}
+
+                  {/* Drop Target Timestamp Indicator & Glowing Badge */}
+                  {isDropTarget && (
+                    <div
+                      style={{ left: dropLanePreview.startSec * PIXELS_PER_SEC }}
+                      className="absolute top-0 bottom-0 w-[2px] bg-[#E12B38] z-30 pointer-events-none shadow-[0_0_12px_#E12B38]"
+                    >
+                      <div className="ml-2 mt-1.5 px-2.5 py-1 rounded bg-[#0B0D11]/95 border border-[#00E5FF] text-[10px] font-mono-tabular font-bold text-[#00E5FF] whitespace-nowrap shadow-[0_0_14px_rgba(0,229,255,0.35)]">
+                        Drop here to load &amp; play · {formatMmSsTenths(dropLanePreview.startSec)}
+                      </div>
+                    </div>
+                  )}
 
                   {/* Clips (Horizontally Draggable with Snap-to-Grid) */}
                   {track.clips.map((clip) => {
@@ -2103,7 +2254,7 @@ export const StudioView: React.FC<StudioViewProps> = ({
                   })}
 
                   {/* Empty lane prompt */}
-                  {track.clips.length === 0 && (
+                  {track.clips.length === 0 && !isDropTarget && (
                     <div className="h-full flex items-center pl-4 text-[11px] text-slate-600 pointer-events-none">
                       {track.type === 'mic'
                         ? 'Arm track and press Record to capture live vocals with AutoPitch & FX'
@@ -2111,11 +2262,12 @@ export const StudioView: React.FC<StudioViewProps> = ({
                           ? 'Program beats in the 16-Step Beat Maker below and commit to timeline'
                           : track.type === 'synth'
                             ? 'Arm track & press Record while playing the MIDI Synth below'
-                            : 'Empty audio lane'}
+                            : 'Drop a track card here or import audio'}
                     </div>
                   )}
                 </div>
-              ))}
+                );
+              })}
 
               {/* Playhead Vertical Line + Draggable Scrub Handle */}
               <div
