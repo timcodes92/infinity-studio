@@ -30,9 +30,9 @@ export const ProjectsModal: React.FC<ProjectsModalProps> = ({
       <div className="w-full max-w-2xl rounded-lg bg-[#151820] border border-white/12 shadow-2xl overflow-hidden">
         <div className="px-4 sm:px-5 py-3.5 sm:py-4 border-b border-white/[0.08] flex flex-wrap items-center justify-between gap-2.5">
           <div className="min-w-0">
-            <h2 className="font-display text-base font-bold text-white">Local Studio Projects</h2>
+            <h2 className="font-display text-base font-bold text-white">Session Studio Projects</h2>
             <p className="text-xs text-slate-400 mt-0.5">
-              Auto-saved offline in your browser&apos;s IndexedDB storage
+              Fast in-memory studio workspace · cleared cleanly on browser close or refresh
             </p>
           </div>
           <div className="flex items-center gap-2 shrink-0">

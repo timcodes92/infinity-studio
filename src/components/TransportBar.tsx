@@ -31,7 +31,7 @@ interface TransportBarProps {
   onExportWav: () => void;
 }
 
-export const TransportBar: React.FC<TransportBarProps> = ({
+export const TransportBar: React.FC<TransportBarProps> = React.memo(({
   project,
   isPlaying,
   isRecording,
@@ -62,7 +62,7 @@ export const TransportBar: React.FC<TransportBarProps> = ({
           className="bg-transparent border border-transparent hover:border-white/15 focus:border-[#00E5FF]/50 focus:outline-none rounded px-2 py-1 text-sm font-display font-semibold text-white flex-1 sm:flex-none sm:w-44 truncate min-w-0"
         />
         <span className="text-[11px] text-slate-400 font-mono-tabular whitespace-nowrap shrink-0">
-          {saveStatus === 'saving' ? 'Saving...' : 'Saved locally'}
+          {saveStatus === 'saving' ? 'Syncing...' : 'Session memory'}
         </span>
       </div>
 
@@ -264,4 +264,6 @@ export const TransportBar: React.FC<TransportBarProps> = ({
       </div>
     </div>
   );
-};
+});
+
+TransportBar.displayName = 'TransportBar';

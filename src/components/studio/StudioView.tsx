@@ -27,7 +27,6 @@ import { computeWaveformPeaks, freqToMidi, midiToNoteName } from '../../audio/mu
 import { DRUM_ROWS, triggerDrumHit, triggerSynthNote } from '../../audio/synthAndDrums';
 import { buildVocalFxChain, ensureAutoPitchWorklet, VocalChainController } from '../../audio/vocalFx';
 import { encodeAudioBufferToWav, renderProjectMixdown, triggerBlobDownload } from '../../audio/wavExporter';
-import { getAudioBlobFromDB, saveAudioBlobToDB } from '../../storage/projectDB';
 import {
   AudioClip,
   SharedTrackEntry,
@@ -46,6 +45,7 @@ interface StudioViewProps {
   saveStatus: 'saved' | 'saving';
   audioBufferMap: React.MutableRefObject<Map<string, AudioBuffer>>;
   sharedTracks: SharedTrackEntry[];
+  isVisible?: boolean;
   onResolveSharedBuffer: (entry: SharedTrackEntry) => Promise<AudioBuffer | null>;
   onUpdateProject: (updater: (prev: StudioProject) => StudioProject) => void;
   onRegisterAudioFile?: (file: File) => Promise<{ entry: SharedTrackEntry; buffer: AudioBuffer }>;
@@ -54,6 +54,23 @@ interface StudioViewProps {
 type RackTab = 'drums' | 'synth' | 'vocal';
 
 const PIXELS_PER_SEC = 48;
+const LOOKAHEAD_SEC = 0.085;
+
+const ClipWaveformBars: React.FC<{ peaks: number[]; color: string }> = React.memo(({ peaks, color }) => (
+  <div className="flex-1 px-1 flex items-center gap-[1px] overflow-hidden pointer-events-none">
+    {peaks.map((pk, idx) => (
+      <div
+        key={idx}
+        style={{
+          height: `${Math.max(12, Math.round(pk * 92))}%`,
+          backgroundColor: color,
+        }}
+        className="flex-1 min-w-[1px] rounded-xs opacity-85"
+      />
+    ))}
+  </div>
+));
+ClipWaveformBars.displayName = 'ClipWaveformBars';
 
 function formatClipStartTooltip(startSec: number, bpm: number): string {
   const safe = Math.max(0, startSec);
@@ -78,6 +95,7 @@ export const StudioView: React.FC<StudioViewProps> = ({
   saveStatus,
   audioBufferMap,
   sharedTracks,
+  isVisible = true,
   onResolveSharedBuffer,
   onUpdateProject,
   onRegisterAudioFile,
@@ -118,6 +136,8 @@ export const StudioView: React.FC<StudioViewProps> = ({
   projectRef.current = project;
   const snapToGridRef = useRef(snapToGrid);
   snapToGridRef.current = snapToGrid;
+  const isVisibleRef = useRef(isVisible);
+  isVisibleRef.current = isVisible;
 
   const playheadRef = useRef(0);
   const isPlayingRef = useRef(false);
@@ -126,9 +146,16 @@ export const StudioView: React.FC<StudioViewProps> = ({
   const justDraggedClipUntilRef = useRef(0);
   const clipTooltipTimerRef = useRef<number | null>(null);
   const rafRef = useRef<number | null>(null);
-  const lastRafTimeRef = useRef<number>(0);
+  const schedulerIntervalRef = useRef<number | null>(null);
+  const audioAnchorCtxTimeRef = useRef<number>(0);
+  const lastUiSyncMsRef = useRef<number>(0);
+  const lastMiniSyncMsRef = useRef<number>(0);
+  const lastUiStepRef = useRef<number>(-1);
   const desktopTimelineInnerRef = useRef<HTMLDivElement | null>(null);
   const mobileRulerInnerRef = useRef<HTMLDivElement | null>(null);
+  const desktopPlayheadRef = useRef<HTMLDivElement | null>(null);
+  const mobileRulerPlayheadRef = useRef<HTMLDivElement | null>(null);
+  const mobileLanePlayheadRefs = useRef<Map<string, HTMLDivElement>>(new Map());
   const splitPopoverRef = useRef<HTMLDivElement | null>(null);
 
   // Scheduled playback sources
@@ -139,7 +166,7 @@ export const StudioView: React.FC<StudioViewProps> = ({
     sources: [],
     trackGains: new Map(),
   });
-  const lastScheduledStepRef = useRef<number>(-1);
+  const nextStepToScheduleRef = useRef<number>(0);
   const scheduledSynthNotesRef = useRef<Set<string>>(new Set());
 
   // Mic capture refs
@@ -154,29 +181,14 @@ export const StudioView: React.FC<StudioViewProps> = ({
   const recordStartSecRef = useRef<number>(0);
   const recordedMidiNotesRef = useRef<SynthNoteEvent[]>([]);
 
-  // Load any missing audio buffers referenced by clips from IndexedDB
-  useEffect(() => {
-    let cancelled = false;
-    const loadMissing = async () => {
-      const ctx = audioHub.getContext();
-      for (const track of project.tracks) {
-        for (const clip of track.clips) {
-          if (clip.audioBlobId && !audioBufferMap.current.has(clip.audioBlobId)) {
-            const stored = await getAudioBlobFromDB(clip.audioBlobId);
-            if (stored && !cancelled) {
-              const ab = await stored.blob.arrayBuffer();
-              const decoded = await ctx.decodeAudioData(ab);
-              audioBufferMap.current.set(clip.audioBlobId, decoded);
-            }
-          }
-        }
-      }
-    };
-    void loadMissing();
-    return () => {
-      cancelled = true;
-    };
-  }, [project.id, project.tracks, audioBufferMap]);
+  const applyPlayheadTransforms = useCallback((sec: number) => {
+    const t = `translateX(${sec * PIXELS_PER_SEC}px)`;
+    if (desktopPlayheadRef.current) desktopPlayheadRef.current.style.transform = t;
+    if (mobileRulerPlayheadRef.current) mobileRulerPlayheadRef.current.style.transform = t;
+    mobileLanePlayheadRefs.current.forEach((el) => {
+      el.style.transform = t;
+    });
+  }, []);
 
   // Keep selectedTrackId valid
   useEffect(() => {
@@ -219,29 +231,33 @@ export const StudioView: React.FC<StudioViewProps> = ({
     }
   }, [micMonitor]);
 
-  // Live Mic input meter animation
+  // Live Mic input meter animation (paused automatically when tab is hidden)
   useEffect(() => {
-    if (!micActive) {
+    if (!micActive || !isVisible) {
       setMicLevel(0);
       return;
     }
     let id = 0;
-    const tick = () => {
-      if (micAnalyserRef.current) {
-        const data = new Float32Array(micAnalyserRef.current.fftSize);
-        micAnalyserRef.current.getFloatTimeDomainData(data);
-        let peak = 0;
-        for (let i = 0; i < data.length; i++) {
-          const v = Math.abs(data[i]);
-          if (v > peak) peak = v;
+    let lastDraw = 0;
+    const tick = (nowMs: number) => {
+      if (nowMs - lastDraw >= 40) {
+        lastDraw = nowMs;
+        if (micAnalyserRef.current) {
+          const data = new Float32Array(micAnalyserRef.current.fftSize);
+          micAnalyserRef.current.getFloatTimeDomainData(data);
+          let peak = 0;
+          for (let i = 0; i < data.length; i += 2) {
+            const v = Math.abs(data[i]);
+            if (v > peak) peak = v;
+          }
+          setMicLevel(Math.min(1, peak * 2.2));
         }
-        setMicLevel(Math.min(1, peak * 2.2));
       }
       id = requestAnimationFrame(tick);
     };
     id = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(id);
-  }, [micActive]);
+  }, [micActive, isVisible]);
 
   const enableMic = useCallback(async () => {
     setMicError(null);
@@ -440,150 +456,306 @@ export const StudioView: React.FC<StudioViewProps> = ({
     return bars * bSec;
   }, []);
 
-  // Playback loop (advances playhead, triggers metronome, drum steps, synth clip notes, handles loop region)
-  const startPlaybackLoop = useCallback(() => {
-    if (rafRef.current) cancelAnimationFrame(rafRef.current);
-    lastRafTimeRef.current = performance.now();
-    lastScheduledStepRef.current = -1;
-    scheduledSynthNotesRef.current.clear();
+  // Zero-drift Web Audio lookahead scheduler + throttled 60fps GPU playhead
+  const runAudioLookahead = useCallback(() => {
+    if (!isPlayingRef.current || isScrubbingRef.current) return;
+    const ctx = audioHub.getContext();
+    const proj = projectRef.current;
+    const masterIn = audioHub.getMasterInput();
+    const hasSolo = proj.tracks.some((t) => t.solo);
+    const barSec = (60 / proj.bpm) * 4;
+    const stepSec = 60 / proj.bpm / 4;
+    const loopStartSec = (proj.loopStartBar - 1) * barSec;
+    const loopEndSec = (proj.loopEndBar - 1) * barSec;
+    const loopSpan = loopEndSec - loopStartSec;
+    const canLoop = proj.loopEnabled && !isRecordingRef.current && loopSpan > 0.2;
 
-    const tick = (nowMs: number) => {
-      if (!isPlayingRef.current) return;
-      if (isScrubbingRef.current) {
-        lastRafTimeRef.current = nowMs;
-        rafRef.current = requestAnimationFrame(tick);
-        return;
-      }
-      const dt = Math.min(0.1, (nowMs - lastRafTimeRef.current) / 1000);
-      lastRafTimeRef.current = nowMs;
+    let currentTimelineSec = Math.max(0, ctx.currentTime - audioAnchorCtxTimeRef.current);
 
-      const proj = projectRef.current;
-      let effectivePrevSec = playheadRef.current;
-      let nextSec = effectivePrevSec + dt;
-
-      const barSec = (60 / proj.bpm) * 4;
-      const loopStartSec = (proj.loopStartBar - 1) * barSec;
-      const loopEndSec = (proj.loopEndBar - 1) * barSec;
-
-      if (
-        proj.loopEnabled &&
-        !isRecordingRef.current &&
-        effectivePrevSec < loopEndSec &&
-        nextSec >= loopEndSec &&
-        loopEndSec > loopStartSec
-      ) {
-        nextSec = loopStartSec;
-        effectivePrevSec = loopStartSec;
-        lastScheduledStepRef.current = -1;
+    if (canLoop && currentTimelineSec >= loopEndSec) {
+      const wraps = Math.floor((currentTimelineSec - loopStartSec) / loopSpan);
+      if (wraps >= 1) {
+        audioAnchorCtxTimeRef.current += wraps * loopSpan;
+        currentTimelineSec = Math.max(loopStartSec, ctx.currentTime - audioAnchorCtxTimeRef.current);
+        nextStepToScheduleRef.current = Math.floor((currentTimelineSec + 0.0005) / stepSec);
         scheduledSynthNotesRef.current.clear();
-        scheduleAudioClipsFrom(nextSec);
+        scheduleAudioClipsFrom(currentTimelineSec);
       }
+    }
 
-      playheadRef.current = nextSec;
-      setPlayheadSec(nextSec);
-      globalAudio.syncProgress('studio', nextSec, getTimelineMaxSec(), true);
+    const horizonSec = currentTimelineSec + LOOKAHEAD_SEC;
 
-      const ctx = audioHub.getContext();
-      const masterIn = audioHub.getMasterInput();
-      const hasSolo = proj.tracks.some((t) => t.solo);
+    while (nextStepToScheduleRef.current * stepSec <= horizonSec) {
+      const globalStep = nextStepToScheduleRef.current;
+      let stepTimelineSec = globalStep * stepSec;
+      let stepAnchorCtx = audioAnchorCtxTimeRef.current;
 
-      // Step grid & Metronome scheduling
-      const stepSec = 60 / proj.bpm / 4;
-      const currentGlobalStep = Math.floor(nextSec / stepSec);
-      const stepInBar = ((currentGlobalStep % 16) + 16) % 16;
-      setActiveStep(stepInBar);
-
-      if (currentGlobalStep !== lastScheduledStepRef.current) {
-        lastScheduledStepRef.current = currentGlobalStep;
+      if (canLoop && stepTimelineSec >= loopEndSec) {
+        // Schedule wrapped step inside the next loop cycle at exact hardware time
+        const wrappedStepTimelineSec =
+          loopStartSec + ((stepTimelineSec - loopStartSec) % loopSpan);
+        const stepInBar = ((Math.floor(wrappedStepTimelineSec / stepSec + 0.001) % 16) + 16) % 16;
+        const exactBaseCtxTime = stepAnchorCtx + stepTimelineSec;
 
         if (proj.metronomeEnabled && stepInBar % 4 === 0) {
-          audioHub.playMetronomeClick(ctx.currentTime + 0.01, stepInBar === 0);
+          audioHub.playMetronomeClick(Math.max(ctx.currentTime + 0.002, exactBaseCtxTime), stepInBar === 0);
         }
 
-        // Trigger drum clips (or live armed drum pattern if track has no drum clips yet)
         proj.tracks.forEach((track) => {
           if (track.type !== 'drums') return;
           const audible = hasSolo ? track.solo : !track.muted;
           if (!audible) return;
-
           const activeClip = track.clips.find(
-            (c) => c.drumPattern && nextSec >= c.startSec && nextSec < c.startSec + c.durationSec
+            (c) =>
+              c.drumPattern &&
+              wrappedStepTimelineSec >= c.startSec &&
+              wrappedStepTimelineSec < c.startSec + c.durationSec
           );
           const patternToUse = activeClip?.drumPattern || (track.clips.length === 0 ? track.drumPattern : null);
           if (!patternToUse) return;
-
           const kit = activeClip?.drumKit || track.drumKit;
-          const swingDelay = stepInBar % 2 === 1 ? track.drumSwing * stepSec : 0;
-
+          const swing = activeClip?.drumSwing ?? track.drumSwing;
+          const rowVols = activeClip?.drumRowVolumes ?? track.drumRowVolumes;
+          const rowMuted = activeClip?.drumRowMuted ?? track.drumRowMuted;
+          const swingDelay = stepInBar % 2 === 1 ? swing * stepSec : 0;
           const gNode = activeNodesRef.current.trackGains.get(track.id)?.gain || masterIn;
           DRUM_ROWS.forEach((row) => {
+            if (rowMuted?.[row.id]) return;
             if (patternToUse[row.id]?.[stepInBar]) {
-              triggerDrumHit(ctx, gNode, row.id, kit, ctx.currentTime + 0.01 + swingDelay, 0.85);
+              const vel = 0.88 * (rowVols?.[row.id] ?? 1);
+              triggerDrumHit(
+                ctx,
+                gNode,
+                row.id,
+                kit,
+                Math.max(ctx.currentTime + 0.002, exactBaseCtxTime + swingDelay),
+                vel
+              );
             }
           });
         });
+      } else {
+        const stepInBar = ((globalStep % 16) + 16) % 16;
+        const exactBaseCtxTime = stepAnchorCtx + stepTimelineSec;
+
+        if (exactBaseCtxTime >= ctx.currentTime - 0.025) {
+          if (proj.metronomeEnabled && stepInBar % 4 === 0) {
+            audioHub.playMetronomeClick(Math.max(ctx.currentTime + 0.002, exactBaseCtxTime), stepInBar === 0);
+          }
+
+          proj.tracks.forEach((track) => {
+            if (track.type !== 'drums') return;
+            const audible = hasSolo ? track.solo : !track.muted;
+            if (!audible) return;
+
+            const activeClip = track.clips.find(
+              (c) =>
+                c.drumPattern &&
+                stepTimelineSec >= c.startSec &&
+                stepTimelineSec < c.startSec + c.durationSec
+            );
+            const patternToUse = activeClip?.drumPattern || (track.clips.length === 0 ? track.drumPattern : null);
+            if (!patternToUse) return;
+
+            const kit = activeClip?.drumKit || track.drumKit;
+            const swing = activeClip?.drumSwing ?? track.drumSwing;
+            const rowVols = activeClip?.drumRowVolumes ?? track.drumRowVolumes;
+            const rowMuted = activeClip?.drumRowMuted ?? track.drumRowMuted;
+            const swingDelay = stepInBar % 2 === 1 ? swing * stepSec : 0;
+            const gNode = activeNodesRef.current.trackGains.get(track.id)?.gain || masterIn;
+
+            DRUM_ROWS.forEach((row) => {
+              if (rowMuted?.[row.id]) return;
+              if (patternToUse[row.id]?.[stepInBar]) {
+                const vel = 0.88 * (rowVols?.[row.id] ?? 1);
+                triggerDrumHit(
+                  ctx,
+                  gNode,
+                  row.id,
+                  kit,
+                  Math.max(ctx.currentTime + 0.002, exactBaseCtxTime + swingDelay),
+                  vel
+                );
+              }
+            });
+          });
+        }
       }
 
-      // Trigger Synth clip notes every frame so sub-step MIDI timing is never missed
-      proj.tracks.forEach((track) => {
-        if (track.type !== 'synth') return;
-        const audible = hasSolo ? track.solo : !track.muted;
-        if (!audible) return;
-        const gNode = activeNodesRef.current.trackGains.get(track.id)?.gain || masterIn;
+      nextStepToScheduleRef.current += 1;
+    }
 
-        track.clips.forEach((clip) => {
-          if (!clip.synthNotes) return;
-          if (nextSec < clip.startSec || nextSec > clip.startSec + clip.durationSec) return;
-          const preset = clip.synthPreset || track.synthPreset;
-          clip.synthNotes.forEach((n) => {
-            const absTime = clip.startSec + (n.startSec - clip.offsetSec);
-            const key = `${clip.id}_${n.id}`;
-            if (
-              n.startSec >= clip.offsetSec &&
-              n.startSec < clip.offsetSec + clip.durationSec &&
-              absTime <= nextSec + 0.015 &&
-              absTime >= Math.max(0, effectivePrevSec - 0.05) &&
-              !scheduledSynthNotesRef.current.has(key)
-            ) {
-              scheduledSynthNotesRef.current.add(key);
-              triggerSynthNote(ctx, gNode, n.midi, preset, ctx.currentTime + 0.008, n.durationSec, n.velocity);
-            }
-          });
+    // Lookahead Synth MIDI clip scheduling locked to hardware audio clock
+    proj.tracks.forEach((track) => {
+      if (track.type !== 'synth') return;
+      const audible = hasSolo ? track.solo : !track.muted;
+      if (!audible) return;
+      const gNode = activeNodesRef.current.trackGains.get(track.id)?.gain || masterIn;
+
+      track.clips.forEach((clip) => {
+        if (!clip.synthNotes) return;
+        if (horizonSec < clip.startSec || currentTimelineSec > clip.startSec + clip.durationSec) return;
+        const preset = clip.synthPreset || track.synthPreset;
+        clip.synthNotes.forEach((n) => {
+          const absTime = clip.startSec + (n.startSec - clip.offsetSec);
+          const key = `${clip.id}_${n.id}`;
+          if (
+            n.startSec >= clip.offsetSec &&
+            n.startSec < clip.offsetSec + clip.durationSec &&
+            absTime <= horizonSec &&
+            absTime >= Math.max(0, currentTimelineSec - 0.04) &&
+            !scheduledSynthNotesRef.current.has(key)
+          ) {
+            scheduledSynthNotesRef.current.add(key);
+            const exactCtxTime = Math.max(
+              ctx.currentTime + 0.002,
+              audioAnchorCtxTimeRef.current + absTime
+            );
+            triggerSynthNote(ctx, gNode, n.midi, preset, exactCtxTime, n.durationSec, n.velocity);
+          }
         });
       });
+    });
 
-      rafRef.current = requestAnimationFrame(tick);
-    };
+    playheadRef.current = currentTimelineSec;
 
-    rafRef.current = requestAnimationFrame(tick);
+    const nowMs = performance.now();
+    if (nowMs - lastMiniSyncMsRef.current >= 140) {
+      lastMiniSyncMsRef.current = nowMs;
+      globalAudio.syncProgress('studio', currentTimelineSec, getTimelineMaxSec(), true);
+    }
   }, [getTimelineMaxSec, scheduleAudioClipsFrom]);
+
+  const stopPlaybackTimers = useCallback(() => {
+    if (rafRef.current) {
+      cancelAnimationFrame(rafRef.current);
+      rafRef.current = null;
+    }
+    if (schedulerIntervalRef.current !== null) {
+      window.clearInterval(schedulerIntervalRef.current);
+      schedulerIntervalRef.current = null;
+    }
+  }, []);
+
+  const startPlaybackLoop = useCallback(() => {
+    stopPlaybackTimers();
+    const ctx = audioHub.getContext();
+    const stepSec = 60 / projectRef.current.bpm / 4;
+    audioAnchorCtxTimeRef.current = ctx.currentTime - playheadRef.current;
+    nextStepToScheduleRef.current = Math.ceil((playheadRef.current - 0.0005) / stepSec);
+    scheduledSynthNotesRef.current.clear();
+    lastUiSyncMsRef.current = 0;
+    lastMiniSyncMsRef.current = 0;
+    lastUiStepRef.current = -1;
+
+    runAudioLookahead();
+    schedulerIntervalRef.current = window.setInterval(runAudioLookahead, 25);
+
+    if (isVisibleRef.current) {
+      const tick = (nowMs: number) => {
+        if (!isPlayingRef.current || !isVisibleRef.current) {
+          rafRef.current = null;
+          return;
+        }
+        runAudioLookahead();
+        if (!isScrubbingRef.current) {
+          const sec = playheadRef.current;
+          applyPlayheadTransforms(sec);
+
+          const sSec = 60 / projectRef.current.bpm / 4;
+          const stepInBar = ((Math.floor((sec + 0.004) / sSec) % 16) + 16) % 16;
+          if (stepInBar !== lastUiStepRef.current) {
+            lastUiStepRef.current = stepInBar;
+            setActiveStep(stepInBar);
+          }
+
+          if (nowMs - lastUiSyncMsRef.current >= 55) {
+            lastUiSyncMsRef.current = nowMs;
+            setPlayheadSec(sec);
+          }
+        }
+        rafRef.current = requestAnimationFrame(tick);
+      };
+      rafRef.current = requestAnimationFrame(tick);
+    }
+  }, [applyPlayheadTransforms, runAudioLookahead, stopPlaybackTimers]);
+
+  // Pause visual RAF loop when Studio tab is hidden, and resume smoothly when visible again
+  useEffect(() => {
+    if (!isVisible) {
+      if (rafRef.current) {
+        cancelAnimationFrame(rafRef.current);
+        rafRef.current = null;
+      }
+      return;
+    }
+
+    const sec = playheadRef.current;
+    applyPlayheadTransforms(sec);
+    setPlayheadSec(sec);
+    const stepSec = 60 / projectRef.current.bpm / 4;
+    const stepInBar = ((Math.floor((sec + 0.004) / stepSec) % 16) + 16) % 16;
+    lastUiStepRef.current = stepInBar;
+    setActiveStep(stepInBar);
+
+    if (isPlayingRef.current && !rafRef.current) {
+      const tick = (nowMs: number) => {
+        if (!isPlayingRef.current || !isVisibleRef.current) {
+          rafRef.current = null;
+          return;
+        }
+        runAudioLookahead();
+        if (!isScrubbingRef.current) {
+          const cur = playheadRef.current;
+          applyPlayheadTransforms(cur);
+          const sSec = 60 / projectRef.current.bpm / 4;
+          const st = ((Math.floor((cur + 0.004) / sSec) % 16) + 16) % 16;
+          if (st !== lastUiStepRef.current) {
+            lastUiStepRef.current = st;
+            setActiveStep(st);
+          }
+          if (nowMs - lastUiSyncMsRef.current >= 55) {
+            lastUiSyncMsRef.current = nowMs;
+            setPlayheadSec(cur);
+          }
+        }
+        rafRef.current = requestAnimationFrame(tick);
+      };
+      rafRef.current = requestAnimationFrame(tick);
+    }
+  }, [isVisible, applyPlayheadTransforms, runAudioLookahead]);
 
   const seekToSec = useCallback(
     (sec: number) => {
       const maxSec = getTimelineMaxSec();
       const clamped = Math.max(0, Math.min(maxSec, sec));
+      const ctx = audioHub.getContext();
       playheadRef.current = clamped;
+      audioAnchorCtxTimeRef.current = ctx.currentTime - clamped;
+      applyPlayheadTransforms(clamped);
       setPlayheadSec(clamped);
       const stepSec = 60 / projectRef.current.bpm / 4;
-      setActiveStep(((Math.floor(clamped / stepSec) % 16) + 16) % 16);
-      lastScheduledStepRef.current = -1;
+      const stepInBar = ((Math.floor((clamped + 0.004) / stepSec) % 16) + 16) % 16;
+      lastUiStepRef.current = stepInBar;
+      setActiveStep(stepInBar);
+      nextStepToScheduleRef.current = Math.ceil((clamped - 0.0005) / stepSec);
       scheduledSynthNotesRef.current.clear();
-      lastRafTimeRef.current = performance.now();
       if (isPlayingRef.current) {
         scheduleAudioClipsFrom(clamped);
       }
       globalAudio.syncProgress('studio', clamped, maxSec, isPlayingRef.current);
     },
-    [getTimelineMaxSec, scheduleAudioClipsFrom]
+    [applyPlayheadTransforms, getTimelineMaxSec, scheduleAudioClipsFrom]
   );
 
   const handlePause = useCallback(() => {
     isPlayingRef.current = false;
     setIsPlaying(false);
+    stopPlaybackTimers();
     stopScheduledAudio();
-    if (rafRef.current) cancelAnimationFrame(rafRef.current);
+    setPlayheadSec(playheadRef.current);
     globalAudio.release('studio');
-  }, [stopScheduledAudio]);
+  }, [stopPlaybackTimers, stopScheduledAudio]);
 
   const handlePlay = useCallback(async () => {
     const ctx = audioHub.getContext();
@@ -626,19 +798,34 @@ export const StudioView: React.FC<StudioViewProps> = ({
 
       const initialSec = calcSec(clientX);
       playheadRef.current = initialSec;
+      applyPlayheadTransforms(initialSec);
       setPlayheadSec(initialSec);
       const stepSec = 60 / projectRef.current.bpm / 4;
-      setActiveStep(((Math.floor(initialSec / stepSec) % 16) + 16) % 16);
+      const st = ((Math.floor(initialSec / stepSec) % 16) + 16) % 16;
+      lastUiStepRef.current = st;
+      setActiveStep(st);
+
+      let scrubRafId = 0;
+      let pendingClientX = clientX;
+      let lastBadgeMs = 0;
 
       const onMove = (ev: PointerEvent) => {
-        const nextSec = calcSec(ev.clientX);
-        playheadRef.current = nextSec;
-        setPlayheadSec(nextSec);
-        const sSec = 60 / projectRef.current.bpm / 4;
-        setActiveStep(((Math.floor(nextSec / sSec) % 16) + 16) % 16);
+        pendingClientX = ev.clientX;
+        if (scrubRafId) return;
+        scrubRafId = requestAnimationFrame((nowMs) => {
+          scrubRafId = 0;
+          const nextSec = calcSec(pendingClientX);
+          playheadRef.current = nextSec;
+          applyPlayheadTransforms(nextSec);
+          if (nowMs - lastBadgeMs >= 32) {
+            lastBadgeMs = nowMs;
+            setPlayheadSec(nextSec);
+          }
+        });
       };
 
       const onUp = (ev: PointerEvent) => {
+        if (scrubRafId) cancelAnimationFrame(scrubRafId);
         window.removeEventListener('pointermove', onMove);
         window.removeEventListener('pointerup', onUp);
         window.removeEventListener('pointercancel', onUp);
@@ -650,7 +837,7 @@ export const StudioView: React.FC<StudioViewProps> = ({
       window.addEventListener('pointerup', onUp);
       window.addEventListener('pointercancel', onUp);
     },
-    [getTimelineMaxSec, seekToSec, stopScheduledAudio]
+    [applyPlayheadTransforms, getTimelineMaxSec, seekToSec, stopScheduledAudio]
   );
 
   const finalizeRecording = useCallback(async () => {
@@ -703,9 +890,7 @@ export const StudioView: React.FC<StudioViewProps> = ({
         offset += c.length;
       }
 
-      const wavBlob = encodeAudioBufferToWav(audioBuf);
       const blobId = makeId('aud');
-      await saveAudioBlobToDB(blobId, wavBlob, `Take ${armedTrack.clips.length + 1}.wav`);
       audioBufferMap.current.set(blobId, audioBuf);
 
       const clip: AudioClip = {
@@ -734,10 +919,12 @@ export const StudioView: React.FC<StudioViewProps> = ({
     }
     handlePause();
     playheadRef.current = 0;
+    applyPlayheadTransforms(0);
     setPlayheadSec(0);
+    lastUiStepRef.current = 0;
     setActiveStep(0);
     globalAudio.clearOwner('studio');
-  }, [finalizeRecording, handlePause]);
+  }, [applyPlayheadTransforms, finalizeRecording, handlePause]);
 
   const handleToggleRecord = useCallback(async () => {
     const ctx = audioHub.getContext();
@@ -797,11 +984,11 @@ export const StudioView: React.FC<StudioViewProps> = ({
       if (clipTooltipTimerRef.current) window.clearTimeout(clipTooltipTimerRef.current);
       isPlayingRef.current = false;
       isRecordingRef.current = false;
-      if (rafRef.current) cancelAnimationFrame(rafRef.current);
+      stopPlaybackTimers();
       stopScheduledAudio();
       globalAudio.stopOwner('studio');
     };
-  }, [stopScheduledAudio]);
+  }, [stopPlaybackTimers, stopScheduledAudio]);
 
   const handleAddTrack = (type: TrackType) => {
     const newTrack = createTrack(type, project.tracks.length);
@@ -828,7 +1015,6 @@ export const StudioView: React.FC<StudioViewProps> = ({
       const ctx = audioHub.getContext();
       const arrayBuffer = await file.arrayBuffer();
       audioBuf = await ctx.decodeAudioData(arrayBuffer);
-      await saveAudioBlobToDB(blobId, file, file.name);
       audioBufferMap.current.set(blobId, audioBuf);
       peaks = computeWaveformPeaks(audioBuf, 160);
     }
@@ -857,15 +1043,18 @@ export const StudioView: React.FC<StudioViewProps> = ({
 
   const updateTrack = useCallback(
     (trackId: string, patch: Partial<StudioTrack>) => {
-      onUpdateProject((prev) => ({
-        ...prev,
-        tracks: prev.tracks.map((t) => {
+      onUpdateProject((prev) => {
+        const nextTracks = prev.tracks.map((t) => {
           if (t.id !== trackId) return t;
           const updated = { ...t, ...patch };
-          // Keep single Beat Maker clip synced with live 16-step edits
+          // Keep single Beat Maker clip synced with live 16-step edits, swing, and per-row mix
           if (
             updated.type === 'drums' &&
-            (patch.drumPattern || patch.drumKit) &&
+            (patch.drumPattern ||
+              patch.drumKit ||
+              patch.drumSwing !== undefined ||
+              patch.drumRowVolumes ||
+              patch.drumRowMuted) &&
             updated.clips.length === 1 &&
             updated.clips[0].drumPattern
           ) {
@@ -874,37 +1063,53 @@ export const StudioView: React.FC<StudioViewProps> = ({
                 ...updated.clips[0],
                 drumPattern: updated.drumPattern,
                 drumKit: updated.drumKit,
+                drumSwing: updated.drumSwing,
+                drumRowVolumes: updated.drumRowVolumes,
+                drumRowMuted: updated.drumRowMuted,
               },
             ];
           }
           return updated;
-        }),
-      }));
+        });
+        projectRef.current = { ...prev, tracks: nextTracks };
+        return { ...prev, tracks: nextTracks };
+      });
     },
     [onUpdateProject]
   );
 
-  const handleCommitDrumClip = (trackId: string, bars: number) => {
-    const tr = project.tracks.find((t) => t.id === trackId);
-    if (!tr) return;
-    const barSec = (60 / project.bpm) * 4;
-    const dur = bars * barSec;
-    const clip: AudioClip = {
-      id: makeId('clp'),
-      name: `${tr.drumKit.toUpperCase()} (${bars} Bars)`,
-      startSec: playheadRef.current,
-      offsetSec: 0,
-      durationSec: dur,
-      sourceDurationSec: dur,
-      peaks: Array.from({ length: 64 }, (_, i) => (i % 4 === 0 ? 0.9 : i % 2 === 0 ? 0.55 : 0.25)),
-      drumPattern: JSON.parse(JSON.stringify(tr.drumPattern)),
-      drumKit: tr.drumKit,
-    };
-    onUpdateProject((prev) => ({
-      ...prev,
-      tracks: prev.tracks.map((t) => (t.id === trackId ? { ...t, clips: [...t.clips, clip] } : t)),
-    }));
-  };
+  const handleCommitDrumClip = useCallback(
+    (trackId: string, bars: number) => {
+      const tr = projectRef.current.tracks.find((t) => t.id === trackId);
+      if (!tr) return;
+      const barSec = (60 / projectRef.current.bpm) * 4;
+      const dur = bars * barSec;
+      const clip: AudioClip = {
+        id: makeId('clp'),
+        name: `${tr.drumKit.toUpperCase()} (${bars} Bars)`,
+        startSec: playheadRef.current,
+        offsetSec: 0,
+        durationSec: dur,
+        sourceDurationSec: dur,
+        peaks: Array.from({ length: 64 }, (_, i) => (i % 4 === 0 ? 0.9 : i % 2 === 0 ? 0.55 : 0.25)),
+        drumPattern: JSON.parse(JSON.stringify(tr.drumPattern)),
+        drumKit: tr.drumKit,
+        drumSwing: tr.drumSwing,
+        drumRowVolumes: tr.drumRowVolumes ? { ...tr.drumRowVolumes } : undefined,
+        drumRowMuted: tr.drumRowMuted ? { ...tr.drumRowMuted } : undefined,
+      };
+      const nextTracks = projectRef.current.tracks.map((t) =>
+        t.id === trackId ? { ...t, clips: [...t.clips, clip] } : t
+      );
+      projectRef.current = { ...projectRef.current, tracks: nextTracks };
+      onUpdateProject((prev) => ({
+        ...prev,
+        tracks: prev.tracks.map((t) => (t.id === trackId ? { ...t, clips: [...t.clips, clip] } : t)),
+      }));
+      setSelectedClipRef({ trackId, clipId: clip.id });
+    },
+    [onUpdateProject]
+  );
 
   const handleRecordMidiNote = useCallback((midi: number, durationSec: number) => {
     if (!isRecordingRef.current) return;
@@ -1232,21 +1437,29 @@ export const StudioView: React.FC<StudioViewProps> = ({
         return Math.max(0, Math.round(raw * 100) / 100);
       };
 
+      let dragRafId = 0;
+      let latestClientX = startX;
+
       const onMove = (ev: PointerEvent) => {
+        latestClientX = ev.clientX;
         if (!didDrag && Math.abs(ev.clientX - startX) >= 4) {
           didDrag = true;
         }
-        if (!didDrag) return;
-        latestStart = calcStart(ev.clientX);
-        setClipPositionTooltip({
-          trackId: track.id,
-          clipId: clip.id,
-          startSec: latestStart,
-          active: true,
+        if (!didDrag || dragRafId) return;
+        dragRafId = requestAnimationFrame(() => {
+          dragRafId = 0;
+          latestStart = calcStart(latestClientX);
+          setClipPositionTooltip({
+            trackId: track.id,
+            clipId: clip.id,
+            startSec: latestStart,
+            active: true,
+          });
         });
       };
 
       const onUp = (ev: PointerEvent) => {
+        if (dragRafId) cancelAnimationFrame(dragRafId);
         window.removeEventListener('pointermove', onMove);
         window.removeEventListener('pointerup', onUp);
         window.removeEventListener('pointercancel', onUp);
@@ -1683,6 +1896,7 @@ export const StudioView: React.FC<StudioViewProps> = ({
                 </div>
               ))}
               <div
+                ref={mobileRulerPlayheadRef}
                 style={{ transform: `translateX(${playheadSec * PIXELS_PER_SEC}px)` }}
                 className="absolute top-0 bottom-0 left-0 w-[2px] bg-[#00E5FF] z-10 pointer-events-none"
               >
@@ -1906,18 +2120,7 @@ export const StudioView: React.FC<StudioViewProps> = ({
                             >
                               {clip.name}
                             </div>
-                            <div className="flex-1 px-1 flex items-center gap-[1px] overflow-hidden pointer-events-none">
-                              {clip.peaks.map((pk, idx) => (
-                                <div
-                                  key={idx}
-                                  style={{
-                                    height: `${Math.max(12, Math.round(pk * 92))}%`,
-                                    backgroundColor: track.color,
-                                  }}
-                                  className="flex-1 min-w-[1px] rounded-xs opacity-85"
-                                />
-                              ))}
-                            </div>
+                            <ClipWaveformBars peaks={clip.peaks} color={track.color} />
                           </div>
                           {isShowingTooltip && (
                             <div
@@ -1931,6 +2134,10 @@ export const StudioView: React.FC<StudioViewProps> = ({
                       );
                     })}
                     <div
+                      ref={(el) => {
+                        if (el) mobileLanePlayheadRefs.current.set(track.id, el);
+                        else mobileLanePlayheadRefs.current.delete(track.id);
+                      }}
                       style={{ transform: `translateX(${playheadSec * PIXELS_PER_SEC}px)` }}
                       className="absolute top-0 bottom-0 left-0 w-[2px] bg-[#00E5FF] pointer-events-none z-10"
                     >
@@ -2228,18 +2435,7 @@ export const StudioView: React.FC<StudioViewProps> = ({
                           </div>
 
                           {/* Visual Waveform Bars */}
-                          <div className="flex-1 px-1 flex items-center gap-[1px] overflow-hidden pointer-events-none">
-                            {clip.peaks.map((pk, idx) => (
-                              <div
-                                key={idx}
-                                style={{
-                                  height: `${Math.max(12, Math.round(pk * 92))}%`,
-                                  backgroundColor: track.color,
-                                }}
-                                className="flex-1 min-w-[1px] rounded-xs opacity-85"
-                              />
-                            ))}
-                          </div>
+                          <ClipWaveformBars peaks={clip.peaks} color={track.color} />
                         </div>
                         {isShowingTooltip && (
                           <div
@@ -2271,6 +2467,7 @@ export const StudioView: React.FC<StudioViewProps> = ({
 
               {/* Playhead Vertical Line + Draggable Scrub Handle */}
               <div
+                ref={desktopPlayheadRef}
                 style={{ transform: `translateX(${playheadSec * PIXELS_PER_SEC}px)` }}
                 className="absolute top-0 bottom-0 left-0 w-[2px] bg-[#00E5FF] pointer-events-none z-20 shadow-[0_0_8px_#00E5FF]"
               >

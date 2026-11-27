@@ -6,7 +6,7 @@ export type MusicalScale = 'Major' | 'Minor' | 'Dorian' | 'Mixolydian' | 'Pentat
 export type TrackType = 'mic' | 'drums' | 'synth' | 'audio';
 
 export type DrumKitId = 'afrobeats' | 'amapiano' | 'trap' | 'drill' | 'hiphop';
-export type DrumRowId = 'kick' | 'snare' | 'hihat' | 'clap' | '808' | 'rimshot';
+export type DrumRowId = 'kick' | '808' | 'snare' | 'logdrum' | 'hihat' | 'clap' | 'rimshot';
 
 export type SynthPresetId = 'grand-piano' | 'rhodes' | '808-sub' | 'warm-pad' | 'lead-synth';
 
@@ -43,12 +43,15 @@ export interface AudioClip {
   offsetSec: number; // trim start inside source buffer
   durationSec: number; // visible duration on timeline
   sourceDurationSec: number;
-  audioBlobId?: string; // reference into IndexedDB audio store
+  audioBlobId?: string; // reference into session in-memory audio pool
   peaks: number[]; // normalized 0..1 peak envelope
   synthNotes?: SynthNoteEvent[];
   synthPreset?: SynthPresetId;
   drumPattern?: Record<DrumRowId, boolean[]>;
   drumKit?: DrumKitId;
+  drumSwing?: number;
+  drumRowVolumes?: Partial<Record<DrumRowId, number>>;
+  drumRowMuted?: Partial<Record<DrumRowId, boolean>>;
 }
 
 export interface StudioTrack {
@@ -67,6 +70,8 @@ export interface StudioTrack {
   drumKit: DrumKitId;
   drumPattern: Record<DrumRowId, boolean[]>;
   drumSwing: number; // 0 to 0.4
+  drumRowVolumes?: Partial<Record<DrumRowId, number>>;
+  drumRowMuted?: Partial<Record<DrumRowId, boolean>>;
   clips: AudioClip[];
 }
 

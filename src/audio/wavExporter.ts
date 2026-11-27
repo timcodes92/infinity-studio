@@ -117,16 +117,21 @@ export async function renderProjectMixdown(
 
       if (clip.drumPattern) {
         const kit = clip.drumKit || track.drumKit;
+        const swing = clip.drumSwing ?? track.drumSwing;
+        const rowVols = clip.drumRowVolumes ?? track.drumRowVolumes;
+        const rowMuted = clip.drumRowMuted ?? track.drumRowMuted;
         const barDur = stepSec * 16;
         const reps = Math.max(1, Math.ceil(clip.durationSec / barDur));
         for (let r = 0; r < reps; r++) {
           for (let s = 0; s < 16; s++) {
-            const swingOffset = s % 2 === 1 ? track.drumSwing * stepSec : 0;
+            const swingOffset = s % 2 === 1 ? swing * stepSec : 0;
             const hitTime = clip.startSec + r * barDur + s * stepSec + swingOffset;
             if (hitTime >= clip.startSec + clip.durationSec) break;
             DRUM_ROWS.forEach((row) => {
+              if (rowMuted?.[row.id]) return;
               if (clip.drumPattern?.[row.id]?.[s]) {
-                triggerDrumHit(offline, trackGain, row.id, kit, hitTime, 0.9);
+                const rowVol = rowVols?.[row.id] ?? 1;
+                triggerDrumHit(offline, trackGain, row.id, kit, hitTime, 0.9 * rowVol);
               }
             });
           }

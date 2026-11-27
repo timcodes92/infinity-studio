@@ -13,25 +13,15 @@ import { SharedTrackLibraryBar } from './components/SharedTrackLibraryBar';
 import { StemMixerView } from './components/stems/StemMixerView';
 import { StudioView } from './components/studio/StudioView';
 import { useOnlineStatus } from './hooks/usePWAInstall';
-import {
-  deleteProjectFromDB,
-  deleteSharedTrackFromDB,
-  getAudioBlobFromDB,
-  listProjectsFromDB,
-  listSharedTracksFromDB,
-  saveAudioBlobToDB,
-  saveProjectToDB,
-  saveSharedTrackToDB,
-} from './storage/projectDB';
+import { purgeLegacyIndexedDB } from './storage/projectDB';
 import { SharedTrackEntry, StudioMode, StudioProject } from './types/studio';
 
 export default function App() {
   const [activeMode, setActiveMode] = useState<StudioMode>('studio');
-  const [projects, setProjects] = useState<StudioProject[]>([]);
+  const [initialStarter] = useState<StudioProject>(() => createStarterProject());
+  const [projects, setProjects] = useState<StudioProject[]>(() => [initialStarter]);
   const [sharedTracks, setSharedTracks] = useState<SharedTrackEntry[]>([]);
-  const [activeProject, setActiveProject] = useState<StudioProject>(() => createStarterProject());
-  const [isLoaded, setIsLoaded] = useState(false);
-  const [saveStatus, setSaveStatus] = useState<'saved' | 'saving'>('saved');
+  const [activeProject, setActiveProject] = useState<StudioProject>(() => initialStarter);
   const [projectsModalOpen, setProjectsModalOpen] = useState(false);
   const [pendingDeckTrack, setPendingDeckTrack] = useState<{
     buffer: AudioBuffer;
@@ -43,46 +33,27 @@ export default function App() {
 
   const audioBufferMap = useRef<Map<string, AudioBuffer>>(new Map());
   const quickImportInputRef = useRef<HTMLInputElement | null>(null);
-  const saveTimerRef = useRef<number | null>(null);
   const [isExportingDrawer, setIsExportingDrawer] = useState(false);
   const isOnline = useOnlineStatus();
   const miniSnapshot = useSyncExternalStore(globalAudio.subscribe, globalAudio.getSnapshot);
 
-  // Load projects and shared track library from IndexedDB on initial mount
+  // Clean up any legacy IndexedDB storage lazily & wipe session buffers on page refresh/close
   useEffect(() => {
-    let cancelled = false;
-    const load = async () => {
-      try {
-        const [stored, library] = await Promise.all([
-          listProjectsFromDB(),
-          listSharedTracksFromDB().catch(() => []),
-        ]);
-        if (cancelled) return;
-        setSharedTracks(library);
-        if (stored.length > 0) {
-          setProjects(stored);
-          setActiveProject(stored[0]);
-        } else {
-          const starter = createStarterProject();
-          await saveProjectToDB(starter);
-          if (!cancelled) {
-            setProjects([starter]);
-            setActiveProject(starter);
-          }
-        }
-      } catch {
-        const starter = createStarterProject();
-        if (!cancelled) {
-          setProjects([starter]);
-          setActiveProject(starter);
-        }
-      } finally {
-        if (!cancelled) setIsLoaded(true);
-      }
+    const idleId = window.setTimeout(() => {
+      purgeLegacyIndexedDB();
+    }, 300);
+
+    const handleSessionUnload = () => {
+      globalAudio.stopAll();
+      audioBufferMap.current.clear();
     };
-    void load();
+
+    window.addEventListener('pagehide', handleSessionUnload);
+    window.addEventListener('beforeunload', handleSessionUnload);
     return () => {
-      cancelled = true;
+      window.clearTimeout(idleId);
+      window.removeEventListener('pagehide', handleSessionUnload);
+      window.removeEventListener('beforeunload', handleSessionUnload);
     };
   }, []);
 
@@ -91,21 +62,14 @@ export default function App() {
     audioHub.updateMastering(activeProject.mastering);
   }, [activeProject.mastering]);
 
-  // Debounced IndexedDB Auto-Save
+  // Fast In-Memory Project State Update
   const handleUpdateProject = useCallback((updater: (prev: StudioProject) => StudioProject) => {
-    setSaveStatus('saving');
     setActiveProject((prev) => {
       const updated = { ...updater(prev), updatedAt: Date.now() };
       setProjects((list) => {
         const exists = list.some((p) => p.id === updated.id);
         return exists ? list.map((p) => (p.id === updated.id ? updated : p)) : [updated, ...list];
       });
-
-      if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current);
-      saveTimerRef.current = window.setTimeout(() => {
-        void saveProjectToDB(updated).then(() => setSaveStatus('saved'));
-      }, 350);
-
       return updated;
     });
   }, []);
@@ -114,17 +78,16 @@ export default function App() {
     setActiveMode(mode);
   }, []);
 
-  const handleCreateProject = async () => {
+  const handleCreateProject = () => {
     globalAudio.stopAll();
     const num = projects.length + 1;
     const fresh = createStarterProject(`Studio Session ${String(num).padStart(2, '0')}`);
-    await saveProjectToDB(fresh);
     setProjects((prev) => [fresh, ...prev]);
     setActiveProject(fresh);
     setProjectsModalOpen(false);
   };
 
-  const handleDuplicateProject = async (source: StudioProject) => {
+  const handleDuplicateProject = (source: StudioProject) => {
     globalAudio.stopAll();
     const copy: StudioProject = {
       ...JSON.parse(JSON.stringify(source)),
@@ -132,16 +95,14 @@ export default function App() {
       name: `${source.name} (Copy)`,
       updatedAt: Date.now(),
     };
-    await saveProjectToDB(copy);
     setProjects((prev) => [copy, ...prev]);
     setActiveProject(copy);
   };
 
-  const handleDeleteProject = async (id: string) => {
+  const handleDeleteProject = (id: string) => {
     if (activeProject.id === id) {
       globalAudio.stopAll();
     }
-    await deleteProjectFromDB(id);
     setProjects((prev) => {
       const remaining = prev.filter((p) => p.id !== id);
       if (activeProject.id === id && remaining.length > 0) {
@@ -152,15 +113,7 @@ export default function App() {
   };
 
   const resolveSharedBuffer = useCallback(async (entry: SharedTrackEntry): Promise<AudioBuffer | null> => {
-    const cached = audioBufferMap.current.get(entry.id);
-    if (cached) return cached;
-    const rec = await getAudioBlobFromDB(entry.id);
-    if (!rec) return null;
-    const ctx = audioHub.getContext();
-    const ab = await rec.blob.arrayBuffer();
-    const decoded = await ctx.decodeAudioData(ab);
-    audioBufferMap.current.set(entry.id, decoded);
-    return decoded;
+    return audioBufferMap.current.get(entry.id) || null;
   }, []);
 
   const registerAudioFileToLibrary = useCallback(
@@ -169,7 +122,6 @@ export default function App() {
       const ab = await file.arrayBuffer();
       const decoded = await ctx.decodeAudioData(ab);
       const blobId = makeId('lib');
-      await saveAudioBlobToDB(blobId, file, file.name);
       audioBufferMap.current.set(blobId, decoded);
 
       const cleanName = file.name.replace(/\.[^.]+$/, '');
@@ -188,7 +140,6 @@ export default function App() {
         peaks,
         addedAt: Date.now(),
       };
-      await saveSharedTrackToDB(entry);
       setSharedTracks((prev) => [entry, ...prev]);
       return { entry, buffer: decoded };
     },
@@ -267,9 +218,45 @@ export default function App() {
   );
 
   const handleDeleteLibraryTrack = useCallback((id: string) => {
+    audioBufferMap.current.delete(id);
     setSharedTracks((prev) => prev.filter((t) => t.id !== id));
-    void deleteSharedTrackFromDB(id);
   }, []);
+
+  const handleClearAllLibraryTracks = useCallback(() => {
+    globalAudio.stopAll();
+    const removedIds = new Set(sharedTracks.map((t) => t.id));
+    removedIds.forEach((id) => audioBufferMap.current.delete(id));
+    setSharedTracks([]);
+    if (removedIds.size > 0) {
+      handleUpdateProject((proj) => ({
+        ...proj,
+        tracks: proj.tracks.map((tr) => ({
+          ...tr,
+          clips: tr.clips.filter((c) => !c.audioBlobId || !removedIds.has(c.audioBlobId)),
+        })),
+        stemData:
+          proj.stemData.audioBlobId && removedIds.has(proj.stemData.audioBlobId)
+            ? {
+                ...proj.stemData,
+                trackName: 'InfinityStudio Demo — Midnight Groove',
+                audioBlobId: undefined,
+              }
+            : proj.stemData,
+        djDecks: proj.djDecks
+          ? {
+              deckA:
+                proj.djDecks.deckA?.blobId && removedIds.has(proj.djDecks.deckA.blobId)
+                  ? undefined
+                  : proj.djDecks.deckA,
+              deckB:
+                proj.djDecks.deckB?.blobId && removedIds.has(proj.djDecks.deckB.blobId)
+                  ? undefined
+                  : proj.djDecks.deckB,
+            }
+          : undefined,
+      }));
+    }
+  }, [handleUpdateProject, sharedTracks]);
 
   const handleQuickImportAudio = async (file: File) => {
     const { entry, buffer } = await registerAudioFileToLibrary(file);
@@ -300,14 +287,6 @@ export default function App() {
       setIsExportingDrawer(false);
     }
   };
-
-  if (!isLoaded) {
-    return (
-      <div className="min-h-screen bg-[#0B0D11] flex items-center justify-center">
-        <div className="text-sm font-mono-tabular text-slate-400">Loading InfinityStudio...</div>
-      </div>
-    );
-  }
 
   const currentTabOwner: PlaybackOwner =
     activeMode === 'studio' ? 'studio' : activeMode === 'stems' ? 'stems' : 'dj';
@@ -348,6 +327,7 @@ export default function App() {
         onSplitStems={handleSplitStemsFromLibrary}
         onLoadToDjDeck={handleLoadLibraryTrackToDeck}
         onRemoveTrack={handleDeleteLibraryTrack}
+        onClearAll={handleClearAllLibraryTracks}
       />
 
       <main
@@ -358,9 +338,10 @@ export default function App() {
         <div className={activeMode === 'studio' ? 'flex-1 flex flex-col min-w-0' : 'hidden'}>
           <StudioView
             project={activeProject}
-            saveStatus={saveStatus}
+            saveStatus="saved"
             audioBufferMap={audioBufferMap}
             sharedTracks={sharedTracks}
+            isVisible={activeMode === 'studio'}
             onResolveSharedBuffer={resolveSharedBuffer}
             onUpdateProject={handleUpdateProject}
             onRegisterAudioFile={registerAudioFileToLibrary}
@@ -420,7 +401,7 @@ export default function App() {
             showMiniPlayer ? 'bottom-24 sm:bottom-20' : 'bottom-4'
           } left-4 z-50 rounded bg-amber-500/95 px-3 py-1.5 text-xs font-semibold text-[#0B0D11] shadow-lg`}
         >
-          Offline Mode — Local IndexedDB studio active
+          Offline Mode — Session audio engine active
         </div>
       )}
     </div>

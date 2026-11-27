@@ -32,7 +32,6 @@ import {
   SixStemId,
 } from '../../audio/stemAnalyzer';
 import { encodeAudioBufferToWav, triggerBlobDownload } from '../../audio/wavExporter';
-import { getAudioBlobFromDB, saveAudioBlobToDB } from '../../storage/projectDB';
 import { SharedTrackEntry, StudioProject } from '../../types/studio';
 import { ProUnlockedBadge } from '../ProUnlockedBadge';
 
@@ -95,6 +94,112 @@ function formatClock(sec: number): string {
   return `${String(m).padStart(2, '0')}:${String(rem).padStart(2, '0')}`;
 }
 
+const StemStaticBars = React.memo<{ peaks: number[]; barClassName: string }>(({ peaks, barClassName }) => (
+  <>
+    {peaks.map((pk, i) => (
+      <div
+        key={i}
+        style={{ height: `${Math.max(10, Math.round(pk * 88))}%` }}
+        className={`flex-1 rounded-xs pointer-events-none ${barClassName}`}
+      />
+    ))}
+  </>
+));
+StemStaticBars.displayName = 'StemStaticBars';
+
+interface StemChannelCardProps {
+  stem: (typeof STEM_META)[number];
+  vol: number;
+  muted: boolean;
+  solo: boolean;
+  silencedBySolo: boolean;
+  meter: number;
+  onToggleMute: (id: StemId) => void;
+  onToggleSolo: (id: StemId, shiftKey: boolean) => void;
+  onChangeVol: (id: StemId, value: number) => void;
+}
+
+const StemChannelCard = React.memo<StemChannelCardProps>(
+  ({ stem, vol, muted, solo, silencedBySolo, meter, onToggleMute, onToggleSolo, onChangeVol }) => (
+    <div
+      className={`bg-[#0B0D11] border rounded-md p-3.5 space-y-2.5 min-w-0 transition-opacity ${
+        solo
+          ? 'border-[#00E5FF]/50'
+          : silencedBySolo || muted
+            ? 'border-white/[0.06] opacity-55'
+            : 'border-white/[0.08]'
+      }`}
+    >
+      <div className="flex items-center justify-between gap-2">
+        <div className="min-w-0">
+          <div className="text-sm font-semibold text-white flex items-center gap-2">
+            <span
+              className="w-2 h-2 rounded-xs shrink-0"
+              style={{ backgroundColor: stem.color }}
+            />
+            <span className="truncate">{stem.label}</span>
+          </div>
+          <div className="text-[11px] text-slate-400 truncate">{stem.desc}</div>
+        </div>
+        <div className="flex items-center gap-1 shrink-0">
+          <button
+            type="button"
+            onClick={() => onToggleMute(stem.id)}
+            title={`Mute ${stem.label}`}
+            className={`w-7 h-7 rounded text-xs font-bold cursor-pointer ${
+              muted
+                ? 'bg-amber-500 text-[#0B0D11]'
+                : 'bg-[#151820] border border-white/10 text-slate-300 hover:text-white'
+            }`}
+          >
+            M
+          </button>
+          <button
+            type="button"
+            onClick={(e) => onToggleSolo(stem.id, e.shiftKey)}
+            title={`Solo ${stem.label} (mutes all other instruments; Shift+Click to combine)`}
+            className={`w-7 h-7 rounded text-xs font-bold cursor-pointer ${
+              solo
+                ? 'bg-[#00E5FF] text-[#0B0D11]'
+                : 'bg-[#151820] border border-white/10 text-slate-300 hover:text-white'
+            }`}
+          >
+            S
+          </button>
+        </div>
+      </div>
+
+      {/* Volume Slider */}
+      <div className="flex items-center gap-2">
+        <input
+          type="range"
+          min={0}
+          max={1.5}
+          step={0.01}
+          value={vol}
+          onChange={(e) => onChangeVol(stem.id, Number(e.target.value))}
+          className="studio-slider flex-1"
+        />
+        <span className="font-mono-tabular text-xs text-slate-300 w-10 text-right">
+          {Math.round(vol * 100)}%
+        </span>
+      </div>
+
+      {/* Real-Time Stem Peak Meter */}
+      <div className="h-1.5 w-full bg-[#151820] rounded-xs overflow-hidden">
+        <div
+          className="h-full transition-all duration-75"
+          style={{
+            width: `${Math.min(100, Math.round(meter * 100))}%`,
+            backgroundColor: stem.color,
+          }}
+        />
+      </div>
+    </div>
+  )
+);
+StemChannelCard.displayName = 'StemChannelCard';
+
 export const StemMixerView: React.FC<StemMixerViewProps> = ({
   project,
   audioBufferMap,
@@ -150,6 +255,9 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const waveformBoxRef = useRef<HTMLDivElement | null>(null);
+  const playedWaveformMaskRef = useRef<HTMLDivElement | null>(null);
+  const playheadLineRef = useRef<HTMLDivElement | null>(null);
+  const meterScratchRef = useRef<Float32Array<ArrayBuffer> | null>(null);
   const stemGraphRef = useRef<SixStemGraph | null>(null);
   const sourceNodeRef = useRef<AudioBufferSourceNode | null>(null);
   const currentSecRef = useRef(0);
@@ -160,6 +268,7 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
   const loopBRef = useRef<number | null>(null);
   const abLoopRef = useRef(false);
   const rafRef = useRef<number | null>(null);
+  const bgIntervalRef = useRef<number | null>(null);
   const playTokenRef = useRef(0);
   const anchorCtxTimeRef = useRef(0);
   const anchorOffsetSecRef = useRef(0);
@@ -266,7 +375,7 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
     return stemGraphRef.current;
   }, []);
 
-  // Load saved stem audio from top-level media pool / IndexedDB or synthesize demo track
+  // Load stem audio from session in-memory pool or synthesize demo track
   useEffect(() => {
     let cancelled = false;
     const initBuffer = async () => {
@@ -281,19 +390,8 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
       setCurrentSec(0);
       try {
         const ctx = audioHub.getContext();
-        let loaded: AudioBuffer | null = null;
         const blobId = project.stemData.audioBlobId;
-        if (blobId) {
-          loaded = audioBufferMap.current.get(blobId) || null;
-          if (!loaded) {
-            const rec = await getAudioBlobFromDB(blobId);
-            if (rec) {
-              const ab = await rec.blob.arrayBuffer();
-              loaded = await ctx.decodeAudioData(ab);
-              audioBufferMap.current.set(blobId, loaded);
-            }
-          }
-        }
+        let loaded: AudioBuffer | null = blobId ? audioBufferMap.current.get(blobId) || null : null;
         if (!loaded) {
           loaded = await createDemoSongBuffer(ctx.sampleRate);
         }
@@ -453,56 +551,119 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
     }
   }, [getLivePlaybackSec, stopSource]);
 
-  // Playback & Meter RAF loop locked directly to Web Audio buffer offset
+  const syncPlayheadDom = useCallback((sec: number, dur: number) => {
+    const pct = Math.max(0, Math.min(100, (sec / Math.max(0.01, dur)) * 100));
+    if (playheadLineRef.current) {
+      playheadLineRef.current.style.left = `${pct}%`;
+    }
+    if (playedWaveformMaskRef.current) {
+      playedWaveformMaskRef.current.style.clipPath = `inset(0 ${100 - pct}% 0 0)`;
+    }
+  }, []);
+
+  // Playback & Meter loop: 60fps direct playhead + throttled meters ONLY when visible;
+  // lightweight 150ms background check for A-B loop & mini-player when tab is hidden
   useEffect(() => {
-    if (!isPlaying) return;
+    if (rafRef.current) {
+      cancelAnimationFrame(rafRef.current);
+      rafRef.current = null;
+    }
+    if (bgIntervalRef.current !== null) {
+      window.clearInterval(bgIntervalRef.current);
+      bgIntervalRef.current = null;
+    }
 
-    const tick = () => {
-      if (!isPlayingRef.current || !audioBuffer) return;
+    if (!isPlaying || !audioBuffer) {
+      if (!isPlaying) {
+        setStemMeters({ vocals: 0, bass: 0, drums: 0, melody: 0, percussion: 0, backing: 0 });
+      }
+      return;
+    }
 
-      if (!isScrubbingRef.current && sourceNodeRef.current) {
-        const prevSec = currentSecRef.current;
-        let next = getLivePlaybackSec();
+    const advancePlayback = (): { next: number; ended: boolean } => {
+      if (!isPlayingRef.current || isScrubbingRef.current || !sourceNodeRef.current) {
+        return { next: currentSecRef.current, ended: false };
+      }
+      const prevSec = currentSecRef.current;
+      let next = getLivePlaybackSec();
 
-        if (
-          abLoopRef.current &&
-          loopARef.current !== null &&
-          loopBRef.current !== null &&
-          loopBRef.current > loopARef.current + 0.2 &&
-          prevSec < loopBRef.current &&
-          next >= loopBRef.current
-        ) {
-          next = loopARef.current;
-          if (stemGraphRef.current) {
-            launchSourceAtOffset(stemGraphRef.current, next);
-          } else {
-            void startFromOffset(next);
-          }
-        } else if (next >= audioBuffer.duration - 0.03) {
-          playTokenRef.current += 1;
-          isPlayingRef.current = false;
-          setIsPlaying(false);
-          stopSource();
-          anchorOffsetSecRef.current = 0;
-          currentSecRef.current = 0;
-          setCurrentSec(0);
-          globalAudio.clearOwner('stems');
-          return;
+      if (
+        abLoopRef.current &&
+        loopARef.current !== null &&
+        loopBRef.current !== null &&
+        loopBRef.current > loopARef.current + 0.2 &&
+        prevSec < loopBRef.current &&
+        next >= loopBRef.current
+      ) {
+        next = loopARef.current;
+        if (stemGraphRef.current) {
+          launchSourceAtOffset(stemGraphRef.current, next);
+        } else {
+          void startFromOffset(next);
         }
-
-        currentSecRef.current = next;
-        setCurrentSec(next);
-        globalAudio.syncProgress('stems', next, audioBuffer.duration, true);
+      } else if (next >= audioBuffer.duration - 0.03) {
+        playTokenRef.current += 1;
+        isPlayingRef.current = false;
+        setIsPlaying(false);
+        stopSource();
+        anchorOffsetSecRef.current = 0;
+        currentSecRef.current = 0;
+        setCurrentSec(0);
+        syncPlayheadDom(0, audioBuffer.duration);
+        globalAudio.clearOwner('stems');
+        return { next: 0, ended: true };
       }
 
-      // Update 6-stem meters only when visible
+      currentSecRef.current = next;
+      globalAudio.syncProgress('stems', next, audioBuffer.duration, true);
+      return { next, ended: false };
+    };
+
+    if (!isVisible) {
+      bgIntervalRef.current = window.setInterval(() => {
+        advancePlayback();
+      }, 150);
+      return () => {
+        if (bgIntervalRef.current !== null) {
+          window.clearInterval(bgIntervalRef.current);
+          bgIntervalRef.current = null;
+        }
+      };
+    }
+
+    // Sync immediately upon returning to this tab
+    const immediateSec = getLivePlaybackSec();
+    currentSecRef.current = immediateSec;
+    setCurrentSec(immediateSec);
+    syncPlayheadDom(immediateSec, audioBuffer.duration);
+
+    let lastClockUiMs = 0;
+    let lastMeterUiMs = 0;
+
+    const tick = (nowMs: number) => {
+      if (!isPlayingRef.current || !isVisibleRef.current) return;
+      const { next, ended } = advancePlayback();
+      if (ended) return;
+
+      syncPlayheadDom(next, audioBuffer.duration);
+
+      if (nowMs - lastClockUiMs >= 60) {
+        lastClockUiMs = nowMs;
+        setCurrentSec(next);
+      }
+
       const graph = stemGraphRef.current;
-      if (graph && isVisibleRef.current) {
+      if (graph && nowMs - lastMeterUiMs >= 45) {
+        lastMeterUiMs = nowMs;
         const readPeak = (an: AnalyserNode) => {
-          const arr = new Float32Array(an.fftSize);
+          const needed = an.fftSize;
+          if (!meterScratchRef.current || meterScratchRef.current.length !== needed) {
+            meterScratchRef.current = new Float32Array(needed);
+          }
+          const arr = meterScratchRef.current;
           an.getFloatTimeDomainData(arr);
           let pk = 0;
-          for (let i = 0; i < arr.length; i += 2) {
+          for (let i = 0; i < arr.length; i += 4) {
             const v = Math.abs(arr[i]);
             if (v > pk) pk = v;
           }
@@ -523,15 +684,28 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
 
     rafRef.current = requestAnimationFrame(tick);
     return () => {
-      if (rafRef.current) cancelAnimationFrame(rafRef.current);
+      if (rafRef.current) {
+        cancelAnimationFrame(rafRef.current);
+        rafRef.current = null;
+      }
     };
-  }, [isPlaying, audioBuffer, getLivePlaybackSec, launchSourceAtOffset, startFromOffset, stopSource]);
+  }, [
+    isPlaying,
+    isVisible,
+    audioBuffer,
+    getLivePlaybackSec,
+    launchSourceAtOffset,
+    startFromOffset,
+    stopSource,
+    syncPlayheadDom,
+  ]);
 
   useEffect(() => {
     return () => {
       playTokenRef.current += 1;
       isPlayingRef.current = false;
       if (rafRef.current) cancelAnimationFrame(rafRef.current);
+      if (bgIntervalRef.current !== null) window.clearInterval(bgIntervalRef.current);
       stopSource();
       stemGraphRef.current?.dispose();
       stemGraphRef.current = null;
@@ -682,21 +856,34 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
     const firstSec = calcSec(clientX);
     anchorOffsetSecRef.current = firstSec;
     currentSecRef.current = firstSec;
+    syncPlayheadDom(firstSec, dur);
     setCurrentSec(firstSec);
 
+    let scrubRaf = 0;
+    let pendingClientX = clientX;
+
     const onMove = (ev: PointerEvent) => {
-      const nextSec = calcSec(ev.clientX);
-      anchorOffsetSecRef.current = nextSec;
-      currentSecRef.current = nextSec;
-      setCurrentSec(nextSec);
+      pendingClientX = ev.clientX;
+      if (scrubRaf) return;
+      scrubRaf = requestAnimationFrame(() => {
+        scrubRaf = 0;
+        const nextSec = calcSec(pendingClientX);
+        anchorOffsetSecRef.current = nextSec;
+        currentSecRef.current = nextSec;
+        syncPlayheadDom(nextSec, dur);
+        setCurrentSec(nextSec);
+      });
     };
 
     const onUp = (ev: PointerEvent) => {
+      if (scrubRaf) cancelAnimationFrame(scrubRaf);
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
       window.removeEventListener('pointercancel', onUp);
       isScrubbingRef.current = false;
-      void handleSeek(calcSec(ev.clientX));
+      const finalSec = calcSec(ev.clientX);
+      syncPlayheadDom(finalSec, dur);
+      void handleSeek(finalSec);
     };
 
     window.addEventListener('pointermove', onMove);
@@ -723,7 +910,7 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
         const ctx = audioHub.getContext();
         const ab = await file.arrayBuffer();
         decoded = await ctx.decodeAudioData(ab);
-        await saveAudioBlobToDB(blobId, file, file.name);
+        audioBufferMap.current.set(blobId, decoded);
         bpm = detectBpmFromBuffer(decoded);
       }
 
@@ -854,7 +1041,45 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
     return idx;
   }, [parsedLyrics, currentSec, audioBuffer]);
 
+  const handleToggleStemMute = useCallback((id: StemId) => {
+    setStemMute((prev) => ({ ...prev, [id]: !prev[id] }));
+  }, []);
+
+  const handleToggleStemSolo = useCallback((id: StemId, shiftKey: boolean) => {
+    setStemSolo((prev) => {
+      const isCurrentlySolo = prev[id];
+      if (shiftKey) {
+        const nextVal = !isCurrentlySolo;
+        if (nextVal) {
+          setStemMute((m) => (m[id] ? { ...m, [id]: false } : m));
+        }
+        return { ...prev, [id]: nextVal };
+      }
+      const onlyThisAlready =
+        isCurrentlySolo && Object.entries(prev).filter(([, v]) => v).length === 1;
+      const cleared: Record<StemId, boolean> = {
+        vocals: false,
+        bass: false,
+        drums: false,
+        melody: false,
+        percussion: false,
+        backing: false,
+      };
+      if (onlyThisAlready) {
+        return cleared;
+      }
+      setStemMute((m) => (m[id] ? { ...m, [id]: false } : m));
+      return { ...cleared, [id]: true };
+    });
+  }, []);
+
+  const handleChangeStemVol = useCallback((id: StemId, value: number) => {
+    setStemVol((prev) => ({ ...prev, [id]: value }));
+  }, []);
+
+  const anyStemSolo = useMemo(() => Object.values(stemSolo).some(Boolean), [stemSolo]);
   const duration = audioBuffer?.duration || 1;
+  const progressPct = Math.max(0, Math.min(100, (currentSec / duration) * 100));
 
   return (
     <div className="p-3 sm:p-4 lg:p-6 max-w-[1440px] mx-auto w-full max-w-full overflow-x-hidden space-y-4 sm:space-y-5">
@@ -1104,23 +1329,22 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
             />
           )}
 
-          {peaks.map((pk, i) => {
-            const pct = (i / Math.max(1, peaks.length)) * 100;
-            const played = pct <= (currentSec / duration) * 100;
-            return (
-              <div
-                key={i}
-                style={{ height: `${Math.max(10, Math.round(pk * 88))}%` }}
-                className={`flex-1 rounded-xs transition-colors pointer-events-none ${
-                  played ? 'bg-[#00E5FF]' : 'bg-slate-600/50'
-                }`}
-              />
-            );
-          })}
+          {/* Base Unplayed Waveform Bars (memoized) */}
+          <StemStaticBars peaks={peaks} barClassName="bg-slate-600/50" />
+
+          {/* Played Cyan Waveform Overlay (clipped smoothly without per-bar React re-renders) */}
+          <div
+            ref={playedWaveformMaskRef}
+            style={{ clipPath: `inset(0 ${100 - progressPct}% 0 0)` }}
+            className="absolute inset-0 px-2 flex items-center gap-[2px] pointer-events-none"
+          >
+            <StemStaticBars peaks={peaks} barClassName="bg-[#00E5FF]" />
+          </div>
 
           {/* Scrubbable Playhead Line & Handle */}
           <div
-            style={{ left: `${(currentSec / duration) * 100}%` }}
+            ref={playheadLineRef}
+            style={{ left: `${progressPct}%` }}
             className="absolute top-0 bottom-0 w-[2px] bg-[#E12B38] pointer-events-none shadow-[0_0_8px_rgba(225,43,56,0.75)]"
           >
             <div className="w-3 h-3 -ml-[5px] bg-[#E12B38] rotate-45 -mt-0.5 ring-2 ring-[#0B0D11]" />
@@ -1213,122 +1437,22 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               {STEM_META.map((stem) => {
-                const anySolo = Object.values(stemSolo).some(Boolean);
                 const muted = stemMute[stem.id];
                 const solo = stemSolo[stem.id];
-                const silencedBySolo = anySolo && !solo;
-                const vol = stemVol[stem.id];
-                const meter = stemMeters[stem.id];
+                const silencedBySolo = anyStemSolo && !solo;
                 return (
-                  <div
+                  <StemChannelCard
                     key={stem.id}
-                    className={`bg-[#0B0D11] border rounded-md p-3.5 space-y-2.5 min-w-0 transition-opacity ${
-                      solo
-                        ? 'border-[#00E5FF]/50'
-                        : silencedBySolo || muted
-                          ? 'border-white/[0.06] opacity-55'
-                          : 'border-white/[0.08]'
-                    }`}
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="min-w-0">
-                        <div className="text-sm font-semibold text-white flex items-center gap-2">
-                          <span
-                            className="w-2 h-2 rounded-xs shrink-0"
-                            style={{ backgroundColor: stem.color }}
-                          />
-                          <span className="truncate">{stem.label}</span>
-                        </div>
-                        <div className="text-[11px] text-slate-400 truncate">{stem.desc}</div>
-                      </div>
-                      <div className="flex items-center gap-1 shrink-0">
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setStemMute((prev) => ({ ...prev, [stem.id]: !prev[stem.id] }))
-                          }
-                          title={`Mute ${stem.label}`}
-                          className={`w-7 h-7 rounded text-xs font-bold cursor-pointer ${
-                            muted
-                              ? 'bg-amber-500 text-[#0B0D11]'
-                              : 'bg-[#151820] border border-white/10 text-slate-300 hover:text-white'
-                          }`}
-                        >
-                          M
-                        </button>
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            setStemSolo((prev) => {
-                              const isCurrentlySolo = prev[stem.id];
-                              if (e.shiftKey) {
-                                const nextVal = !isCurrentlySolo;
-                                if (nextVal && muted) {
-                                  setStemMute((m) => ({ ...m, [stem.id]: false }));
-                                }
-                                return { ...prev, [stem.id]: nextVal };
-                              }
-                              const onlyThisAlready =
-                                isCurrentlySolo &&
-                                Object.entries(prev).filter(([, v]) => v).length === 1;
-                              const cleared: Record<StemId, boolean> = {
-                                vocals: false,
-                                bass: false,
-                                drums: false,
-                                melody: false,
-                                percussion: false,
-                                backing: false,
-                              };
-                              if (onlyThisAlready) {
-                                return cleared;
-                              }
-                              if (muted) {
-                                setStemMute((m) => ({ ...m, [stem.id]: false }));
-                              }
-                              return { ...cleared, [stem.id]: true };
-                            });
-                          }}
-                          title={`Solo ${stem.label} (mutes all other instruments; Shift+Click to combine)`}
-                          className={`w-7 h-7 rounded text-xs font-bold cursor-pointer ${
-                            solo
-                              ? 'bg-[#00E5FF] text-[#0B0D11]'
-                              : 'bg-[#151820] border border-white/10 text-slate-300 hover:text-white'
-                          }`}
-                        >
-                          S
-                        </button>
-                      </div>
-                    </div>
-
-                    {/* Volume Slider */}
-                    <div className="flex items-center gap-2">
-                      <input
-                        type="range"
-                        min={0}
-                        max={1.5}
-                        step={0.01}
-                        value={vol}
-                        onChange={(e) =>
-                          setStemVol((prev) => ({ ...prev, [stem.id]: Number(e.target.value) }))
-                        }
-                        className="studio-slider flex-1"
-                      />
-                      <span className="font-mono-tabular text-xs text-slate-300 w-10 text-right">
-                        {Math.round(vol * 100)}%
-                      </span>
-                    </div>
-
-                    {/* Real-Time Stem Peak Meter */}
-                    <div className="h-1.5 w-full bg-[#151820] rounded-xs overflow-hidden">
-                      <div
-                        className="h-full transition-all duration-75"
-                        style={{
-                          width: `${Math.min(100, Math.round(meter * 100))}%`,
-                          backgroundColor: stem.color,
-                        }}
-                      />
-                    </div>
-                  </div>
+                    stem={stem}
+                    vol={stemVol[stem.id]}
+                    muted={muted}
+                    solo={solo}
+                    silencedBySolo={silencedBySolo}
+                    meter={stemMeters[stem.id]}
+                    onToggleMute={handleToggleStemMute}
+                    onToggleSolo={handleToggleStemSolo}
+                    onChangeVol={handleChangeStemVol}
+                  />
                 );
               })}
             </div>

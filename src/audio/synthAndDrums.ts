@@ -3,11 +3,11 @@ import { midiToFreq } from './musicTheory';
 
 export const DRUM_ROWS: { id: DrumRowId; label: string; short: string }[] = [
   { id: 'kick', label: 'Kick', short: 'KCK' },
+  { id: '808', label: '808 Sub-Bass', short: '808' },
   { id: 'snare', label: 'Snare', short: 'SNR' },
-  { id: 'hihat', label: 'Hi-Hat', short: 'HAT' },
+  { id: 'logdrum', label: 'Amapiano Log Drum', short: 'LOG' },
+  { id: 'hihat', label: 'Hi-Hats', short: 'HAT' },
   { id: 'clap', label: 'Clap', short: 'CLP' },
-  { id: '808', label: '808 Bass', short: '808' },
-  { id: 'rimshot', label: 'Rimshot', short: 'RIM' },
 ];
 
 export const DRUM_KITS: { id: DrumKitId; label: string; region: string }[] = [
@@ -26,13 +26,38 @@ export const SYNTH_PRESETS: { id: SynthPresetId; label: string }[] = [
   { id: 'lead-synth', label: 'Lead Synth' },
 ];
 
+export function createDefaultDrumRowVolumes(): Record<DrumRowId, number> {
+  return {
+    kick: 1,
+    '808': 0.95,
+    snare: 0.95,
+    logdrum: 1,
+    hihat: 0.85,
+    clap: 0.92,
+    rimshot: 0.85,
+  };
+}
+
+export function createDefaultDrumRowMuted(): Record<DrumRowId, boolean> {
+  return {
+    kick: false,
+    '808': false,
+    snare: false,
+    logdrum: false,
+    hihat: false,
+    clap: false,
+    rimshot: false,
+  };
+}
+
 export function createEmptyDrumPattern(): Record<DrumRowId, boolean[]> {
   return {
     kick: Array(16).fill(false),
+    '808': Array(16).fill(false),
     snare: Array(16).fill(false),
+    logdrum: Array(16).fill(false),
     hihat: Array(16).fill(false),
     clap: Array(16).fill(false),
-    '808': Array(16).fill(false),
     rimshot: Array(16).fill(false),
   };
 }
@@ -43,48 +68,53 @@ export function getGenreGroovePattern(kit: DrumKitId): Record<DrumRowId, boolean
     case 'afrobeats':
       return {
         kick:    b('1001001010001000'),
+        '808':   b('1000001000100000'),
         snare:   b('0000100000001000'),
+        logdrum: b('0010010100100100'),
         hihat:   b('1010101010101010'),
         clap:    b('0000000000001000'),
-        '808':   b('1000001000100000'),
-        rimshot: b('0010010100100100'),
+        rimshot: b('0000000000000000'),
       };
     case 'amapiano':
       return {
         kick:    b('1000100010001000'),
+        '808':   b('1000000010000000'),
         snare:   b('0000000000000000'),
+        logdrum: b('1001001100101010'),
         hihat:   b('1111111111111111'),
         clap:    b('0000100000001001'),
-        '808':   b('1001001100101010'),
-        rimshot: b('0010001000100100'),
+        rimshot: b('0000000000000000'),
       };
     case 'trap':
       return {
         kick:    b('1000000100100000'),
+        '808':   b('1000000100100010'),
         snare:   b('0000100000001000'),
+        logdrum: b('0010000000000010'),
         hihat:   b('1111111011111110'),
         clap:    b('0000100000001000'),
-        '808':   b('1000000100100010'),
-        rimshot: b('0010000000000010'),
+        rimshot: b('0000000000000000'),
       };
     case 'drill':
       return {
         kick:    b('1000000001000000'),
+        '808':   b('1000000001001010'),
         snare:   b('0000001000000100'),
+        logdrum: b('0000100000100000'),
         hihat:   b('1001001010010010'),
         clap:    b('0000001000001000'),
-        '808':   b('1000000001001010'),
-        rimshot: b('0000100000100000'),
+        rimshot: b('0000000000000000'),
       };
     case 'hiphop':
     default:
       return {
         kick:    b('1000000110100000'),
+        '808':   b('1000000010000000'),
         snare:   b('0000100000001000'),
+        logdrum: b('0000000000000010'),
         hihat:   b('1010101010101010'),
         clap:    b('0000100000001000'),
-        '808':   b('1000000010000000'),
-        rimshot: b('0000000000000010'),
+        rimshot: b('0000000000000000'),
       };
   }
 }
@@ -104,6 +134,19 @@ function getNoiseBuffer(ctx: BaseAudioContext): AudioBuffer {
   return buf;
 }
 
+const curveCache = new Map<number, Float32Array<ArrayBuffer>>();
+function getSaturationCurve(drive: number): Float32Array<ArrayBuffer> {
+  const existing = curveCache.get(drive);
+  if (existing) return existing;
+  const curve = new Float32Array(new ArrayBuffer(256 * 4));
+  for (let i = 0; i < 256; i++) {
+    const x = (i * 2) / 256 - 1;
+    curve[i] = ((3 + drive) * x * 20 * (Math.PI / 180)) / (Math.PI + drive * Math.abs(x));
+  }
+  curveCache.set(drive, curve);
+  return curve;
+}
+
 export function triggerDrumHit(
   ctx: BaseAudioContext,
   dest: AudioNode,
@@ -112,85 +155,163 @@ export function triggerDrumHit(
   time: number,
   velocity = 0.9
 ) {
+  if (velocity <= 0.001) return;
   const out = ctx.createGain();
-  out.gain.setValueAtTime(velocity, time);
+  out.gain.setValueAtTime(Math.min(1.35, Math.max(0.01, velocity)), time);
   out.connect(dest);
 
   if (row === 'kick') {
+    // Studio-grade punchy kick: sub body + soft-clipped punch + crisp beater click
     const osc = ctx.createOscillator();
-    const g = ctx.createGain();
-    osc.type = kit === 'hiphop' ? 'triangle' : 'sine';
-    const startFreq = kit === 'trap' || kit === 'drill' ? 140 : kit === 'amapiano' ? 115 : 130;
-    const endFreq = kit === 'hiphop' ? 48 : 42;
-    const decay = kit === 'trap' ? 0.35 : 0.25;
+    const bodyGain = ctx.createGain();
+    const shaper = ctx.createWaveShaper();
+    shaper.curve = getSaturationCurve(kit === 'trap' || kit === 'drill' ? 6 : 3);
+
+    osc.type = 'sine';
+    const startFreq = kit === 'trap' || kit === 'drill' ? 165 : kit === 'amapiano' ? 132 : 150;
+    const endFreq = kit === 'hiphop' ? 46 : 40;
+    const decay = kit === 'trap' ? 0.34 : 0.26;
 
     osc.frequency.setValueAtTime(startFreq, time);
-    osc.frequency.exponentialRampToValueAtTime(endFreq, time + 0.075);
+    osc.frequency.exponentialRampToValueAtTime(endFreq, time + 0.055);
 
-    g.gain.setValueAtTime(1.0, time);
-    g.gain.exponentialRampToValueAtTime(0.001, time + decay);
+    bodyGain.gain.setValueAtTime(1.05, time);
+    bodyGain.gain.exponentialRampToValueAtTime(0.001, time + decay);
 
-    osc.connect(g);
-    g.connect(out);
+    osc.connect(shaper);
+    shaper.connect(bodyGain);
+    bodyGain.connect(out);
     osc.start(time);
     osc.stop(time + decay + 0.02);
+
+    // Beater transient click
+    const click = ctx.createOscillator();
+    const clickGain = ctx.createGain();
+    click.type = 'triangle';
+    click.frequency.setValueAtTime(1850, time);
+    click.frequency.exponentialRampToValueAtTime(220, time + 0.016);
+    clickGain.gain.setValueAtTime(0.32, time);
+    clickGain.gain.exponentialRampToValueAtTime(0.001, time + 0.018);
+    click.connect(clickGain);
+    clickGain.connect(out);
+    click.start(time);
+    click.stop(time + 0.022);
     return;
   }
 
   if (row === '808') {
+    // Deep 808 Sub-Bass with tight attack transient & warm harmonic saturation
     const osc = ctx.createOscillator();
+    const subHarmonic = ctx.createOscillator();
     const shaper = ctx.createWaveShaper();
+    const lp = ctx.createBiquadFilter();
     const g = ctx.createGain();
-    const isLogDrum = kit === 'amapiano' || kit === 'afrobeats';
-    osc.type = isLogDrum ? 'triangle' : 'sine';
-    const baseFreq = kit === 'drill' ? 46 : kit === 'amapiano' ? 58 : 49;
 
-    if (isLogDrum) {
-      // Iconic Amapiano log drum woody attack + deep sub tail
-      osc.frequency.setValueAtTime(baseFreq * 3.5, time);
-      osc.frequency.exponentialRampToValueAtTime(baseFreq, time + 0.045);
-      g.gain.setValueAtTime(0.95, time);
-      g.gain.exponentialRampToValueAtTime(0.001, time + 0.36);
-    } else {
-      osc.frequency.setValueAtTime(baseFreq * 2.2, time);
-      osc.frequency.exponentialRampToValueAtTime(baseFreq, time + 0.055);
-      if (kit === 'drill') {
-        osc.frequency.linearRampToValueAtTime(baseFreq * 1.33, time + 0.25);
-      }
-      g.gain.setValueAtTime(0.95, time);
-      g.gain.exponentialRampToValueAtTime(0.001, time + 0.55);
+    osc.type = 'sine';
+    subHarmonic.type = 'triangle';
+    const baseFreq = kit === 'drill' ? 46.25 : kit === 'amapiano' ? 51.91 : 49.0;
+
+    osc.frequency.setValueAtTime(baseFreq * 2.6, time);
+    osc.frequency.exponentialRampToValueAtTime(baseFreq, time + 0.042);
+    subHarmonic.frequency.setValueAtTime(baseFreq * 2.6, time);
+    subHarmonic.frequency.exponentialRampToValueAtTime(baseFreq, time + 0.042);
+
+    if (kit === 'drill') {
+      osc.frequency.linearRampToValueAtTime(baseFreq * 1.335, time + 0.24);
+      subHarmonic.frequency.linearRampToValueAtTime(baseFreq * 1.335, time + 0.24);
     }
 
-    const curve = new Float32Array(256);
-    const k = kit === 'trap' || kit === 'drill' ? 12 : 5;
-    for (let i = 0; i < 256; i++) {
-      const x = (i * 2) / 256 - 1;
-      curve[i] = ((3 + k) * x * 20 * (Math.PI / 180)) / (Math.PI + k * Math.abs(x));
-    }
-    shaper.curve = curve;
+    const harmGain = ctx.createGain();
+    harmGain.gain.setValueAtTime(0.24, time);
+
+    shaper.curve = getSaturationCurve(kit === 'trap' || kit === 'drill' ? 11 : 6);
+    lp.type = 'lowpass';
+    lp.frequency.setValueAtTime(kit === 'trap' || kit === 'drill' ? 480 : 340, time);
+
+    g.gain.setValueAtTime(0.001, time);
+    g.gain.linearRampToValueAtTime(0.95, time + 0.004);
+    g.gain.exponentialRampToValueAtTime(0.001, time + 0.56);
 
     osc.connect(shaper);
+    subHarmonic.connect(harmGain);
+    harmGain.connect(shaper);
+    shaper.connect(lp);
+    lp.connect(g);
+    g.connect(out);
+
+    osc.start(time);
+    subHarmonic.start(time);
+    osc.stop(time + 0.6);
+    subHarmonic.stop(time + 0.6);
+    return;
+  }
+
+  if (row === 'logdrum') {
+    // Authentic South African Amapiano Log Drum: woody mallet knock + warm resonant mid-sub body
+    const body = ctx.createOscillator();
+    const knock = ctx.createOscillator();
+    const lp = ctx.createBiquadFilter();
+    const shaper = ctx.createWaveShaper();
+    const g = ctx.createGain();
+
+    const baseHz = kit === 'amapiano' ? 69.3 : kit === 'afrobeats' ? 73.4 : 65.4;
+    body.type = 'triangle';
+    body.frequency.setValueAtTime(baseHz * 3.8, time);
+    body.frequency.exponentialRampToValueAtTime(baseHz, time + 0.036);
+
+    knock.type = 'sine';
+    knock.frequency.setValueAtTime(baseHz * 6.0, time);
+    knock.frequency.exponentialRampToValueAtTime(baseHz * 2.0, time + 0.028);
+
+    const knockGain = ctx.createGain();
+    knockGain.gain.setValueAtTime(0.55, time);
+    knockGain.gain.exponentialRampToValueAtTime(0.001, time + 0.06);
+
+    lp.type = 'lowpass';
+    lp.frequency.setValueAtTime(520, time);
+    lp.frequency.exponentialRampToValueAtTime(190, time + 0.16);
+    lp.Q.value = 2.6;
+
+    shaper.curve = getSaturationCurve(4);
+
+    g.gain.setValueAtTime(0.001, time);
+    g.gain.linearRampToValueAtTime(1.0, time + 0.003);
+    g.gain.exponentialRampToValueAtTime(0.001, time + 0.34);
+
+    body.connect(lp);
+    knock.connect(knockGain);
+    knockGain.connect(lp);
+    lp.connect(shaper);
     shaper.connect(g);
     g.connect(out);
-    osc.start(time);
-    osc.stop(time + 0.6);
+
+    body.start(time);
+    knock.start(time);
+    body.stop(time + 0.36);
+    knock.stop(time + 0.08);
     return;
   }
 
   if (row === 'snare') {
+    // Crispy Snare: punchy tonal body + dual-band crisp wire crack
     const noise = ctx.createBufferSource();
     noise.buffer = getNoiseBuffer(ctx);
-    const filter = ctx.createBiquadFilter();
-    filter.type = 'bandpass';
-    filter.frequency.setValueAtTime(kit === 'hiphop' ? 1600 : 2400, time);
-    filter.Q.value = 1.2;
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(kit === 'hiphop' ? 1800 : 2600, time);
+    bp.Q.value = 1.1;
+
+    const hp = ctx.createBiquadFilter();
+    hp.type = 'highpass';
+    hp.frequency.setValueAtTime(900, time);
 
     const ng = ctx.createGain();
-    ng.gain.setValueAtTime(0.75, time);
+    ng.gain.setValueAtTime(0.8, time);
     ng.gain.exponentialRampToValueAtTime(0.001, time + 0.16);
 
-    noise.connect(filter);
-    filter.connect(ng);
+    noise.connect(hp);
+    hp.connect(bp);
+    bp.connect(ng);
     ng.connect(out);
     noise.start(time);
     noise.stop(time + 0.18);
@@ -198,10 +319,10 @@ export function triggerDrumHit(
     const body = ctx.createOscillator();
     const bg = ctx.createGain();
     body.type = 'triangle';
-    body.frequency.setValueAtTime(190, time);
-    body.frequency.exponentialRampToValueAtTime(110, time + 0.08);
-    bg.gain.setValueAtTime(0.5, time);
-    bg.gain.exponentialRampToValueAtTime(0.001, time + 0.11);
+    body.frequency.setValueAtTime(215, time);
+    body.frequency.exponentialRampToValueAtTime(118, time + 0.075);
+    bg.gain.setValueAtTime(0.55, time);
+    bg.gain.exponentialRampToValueAtTime(0.001, time + 0.105);
     body.connect(bg);
     bg.connect(out);
     body.start(time);
@@ -210,15 +331,16 @@ export function triggerDrumHit(
   }
 
   if (row === 'hihat') {
+    // Crisp metallic Hi-Hat: filtered noise + metallic high shimmer
     const noise = ctx.createBufferSource();
     noise.buffer = getNoiseBuffer(ctx);
     const hp = ctx.createBiquadFilter();
     hp.type = 'highpass';
-    hp.frequency.setValueAtTime(kit === 'afrobeats' || kit === 'amapiano' ? 5800 : 7500, time);
+    hp.frequency.setValueAtTime(kit === 'afrobeats' || kit === 'amapiano' ? 6200 : 7800, time);
 
     const g = ctx.createGain();
-    const dur = kit === 'trap' || kit === 'drill' ? 0.055 : 0.08;
-    g.gain.setValueAtTime(0.38, time);
+    const dur = kit === 'trap' || kit === 'drill' ? 0.055 : 0.078;
+    g.gain.setValueAtTime(0.42, time);
     g.gain.exponentialRampToValueAtTime(0.001, time + dur);
 
     noise.connect(hp);
@@ -226,21 +348,37 @@ export function triggerDrumHit(
     g.connect(out);
     noise.start(time);
     noise.stop(time + dur + 0.01);
+
+    const metal = ctx.createOscillator();
+    const metalHp = ctx.createBiquadFilter();
+    const metalGain = ctx.createGain();
+    metal.type = 'square';
+    metal.frequency.setValueAtTime(6420, time);
+    metalHp.type = 'highpass';
+    metalHp.frequency.setValueAtTime(7500, time);
+    metalGain.gain.setValueAtTime(0.08, time);
+    metalGain.gain.exponentialRampToValueAtTime(0.001, time + dur * 0.7);
+    metal.connect(metalHp);
+    metalHp.connect(metalGain);
+    metalGain.connect(out);
+    metal.start(time);
+    metal.stop(time + dur);
     return;
   }
 
   if (row === 'clap') {
-    const offsets = [0, 0.012, 0.025];
+    // Thick layered 4-burst studio Clap
+    const offsets = [0, 0.01, 0.021, 0.032];
     offsets.forEach((off, idx) => {
       const noise = ctx.createBufferSource();
       noise.buffer = getNoiseBuffer(ctx);
       const bp = ctx.createBiquadFilter();
       bp.type = 'bandpass';
-      bp.frequency.setValueAtTime(1450, time + off);
-      bp.Q.value = 1.6;
+      bp.frequency.setValueAtTime(idx === 3 ? 1650 : 1380, time + off);
+      bp.Q.value = 1.45;
       const g = ctx.createGain();
-      const tail = idx === 2 ? 0.14 : 0.03;
-      g.gain.setValueAtTime(0.45, time + off);
+      const tail = idx === 3 ? 0.16 : 0.028;
+      g.gain.setValueAtTime(idx === 3 ? 0.5 : 0.42, time + off);
       g.gain.exponentialRampToValueAtTime(0.001, time + off + tail);
       noise.connect(bp);
       bp.connect(g);

@@ -1,5 +1,10 @@
 import { createDefaultMastering } from '../audio/audioContext';
-import { createEmptyDrumPattern, getGenreGroovePattern } from '../audio/synthAndDrums';
+import {
+  createDefaultDrumRowMuted,
+  createDefaultDrumRowVolumes,
+  createEmptyDrumPattern,
+  getGenreGroovePattern,
+} from '../audio/synthAndDrums';
 import { StudioProject, StudioTrack, TrackType } from '../types/studio';
 
 export const TRACK_COLORS = [
@@ -47,6 +52,8 @@ export function createTrack(type: TrackType, index: number, customName?: string)
     drumKit: 'afrobeats',
     drumPattern: type === 'drums' ? getGenreGroovePattern('afrobeats') : createEmptyDrumPattern(),
     drumSwing: 0.08,
+    drumRowVolumes: createDefaultDrumRowVolumes(),
+    drumRowMuted: createDefaultDrumRowMuted(),
     clips: [],
   };
 }
@@ -72,6 +79,9 @@ export function createStarterProject(name = 'Bongo Session 01'): StudioProject {
       peaks: Array.from({ length: 64 }, (_, i) => (i % 4 === 0 ? 0.92 : i % 2 === 0 ? 0.55 : 0.25)),
       drumPattern: afrobeatsPattern,
       drumKit: 'afrobeats',
+      drumSwing: drumTrack.drumSwing,
+      drumRowVolumes: createDefaultDrumRowVolumes(),
+      drumRowMuted: createDefaultDrumRowMuted(),
     },
   ];
 

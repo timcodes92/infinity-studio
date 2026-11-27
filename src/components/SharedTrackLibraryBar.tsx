@@ -15,6 +15,7 @@ interface SharedTrackLibraryBarProps {
   onSplitStems: (entry: SharedTrackEntry) => Promise<void> | void;
   onLoadToDjDeck: (entry: SharedTrackEntry, deck: 'A' | 'B') => Promise<void> | void;
   onRemoveTrack: (id: string) => void;
+  onClearAll: () => void;
 }
 
 function formatDuration(sec: number): string {
@@ -24,7 +25,7 @@ function formatDuration(sec: number): string {
   return `${m}:${String(rem).padStart(2, '0')}`;
 }
 
-export const SharedTrackLibraryBar: React.FC<SharedTrackLibraryBarProps> = ({
+export const SharedTrackLibraryBar: React.FC<SharedTrackLibraryBarProps> = React.memo(({
   tracks,
   activeMode,
   onUploadFile,
@@ -32,6 +33,7 @@ export const SharedTrackLibraryBar: React.FC<SharedTrackLibraryBarProps> = ({
   onSplitStems,
   onLoadToDjDeck,
   onRemoveTrack,
+  onClearAll,
 }) => {
   const [targetDeck, setTargetDeck] = useState<'A' | 'B'>('A');
   const [collapsed, setCollapsed] = useState(false);
@@ -61,7 +63,7 @@ export const SharedTrackLibraryBar: React.FC<SharedTrackLibraryBarProps> = ({
               {tracks.length} {tracks.length === 1 ? 'track' : 'tracks'}
             </span>
             <span className="hidden lg:inline text-[11px] text-slate-500">
-              Drag any song card into Studio Lanes, Stem Waveform, or DJ Decks A/B
+              Session-only memory · Drag any song card into Studio Lanes, Stem Waveform, or DJ Decks A/B
             </span>
           </div>
 
@@ -114,14 +116,25 @@ export const SharedTrackLibraryBar: React.FC<SharedTrackLibraryBarProps> = ({
             />
 
             {tracks.length > 0 && (
-              <button
-                type="button"
-                onClick={() => setCollapsed((v) => !v)}
-                aria-label={collapsed ? 'Expand shared track library' : 'Collapse shared track library'}
-                className="p-1.5 rounded bg-[#151820] border border-white/10 text-slate-300 hover:text-white cursor-pointer"
-              >
-                {collapsed ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronUp className="w-3.5 h-3.5" />}
-              </button>
+              <>
+                <button
+                  type="button"
+                  onClick={onClearAll}
+                  title="Clear all imported tracks from session memory"
+                  className="px-2.5 py-1.5 rounded bg-[#E12B38]/15 hover:bg-[#E12B38]/30 border border-[#E12B38]/45 text-xs font-semibold text-[#FF7B85] hover:text-white inline-flex items-center gap-1 cursor-pointer transition-colors"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>Clear All</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setCollapsed((v) => !v)}
+                  aria-label={collapsed ? 'Expand shared track library' : 'Collapse shared track library'}
+                  className="p-1.5 rounded bg-[#151820] border border-white/10 text-slate-300 hover:text-white cursor-pointer"
+                >
+                  {collapsed ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronUp className="w-3.5 h-3.5" />}
+                </button>
+              </>
             )}
           </div>
         </div>
@@ -225,4 +238,6 @@ export const SharedTrackLibraryBar: React.FC<SharedTrackLibraryBarProps> = ({
       </div>
     </section>
   );
-};
+});
+
+SharedTrackLibraryBar.displayName = 'SharedTrackLibraryBar';
