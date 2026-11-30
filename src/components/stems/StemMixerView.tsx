@@ -249,6 +249,18 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
   const [loopA, setLoopA] = useState<number | null>(null);
   const [loopB, setLoopB] = useState<number | null>(null);
   const [abLoopEnabled, setAbLoopEnabled] = useState(false);
+  const [activePreset, setActivePreset] = useState<
+    | 'all'
+    | 'karaoke'
+    | 'vocals-only'
+    | 'bass-only'
+    | 'drums-only'
+    | 'piano-only'
+    | 'melody-only'
+    | 'percussion-only'
+    | 'backing-only'
+    | null
+  >('all');
 
   // Lyrics Mode (View synced vs Edit)
   const [editingLyrics, setEditingLyrics] = useState(false);
@@ -966,45 +978,65 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
     }
   };
 
-  const applyPracticeMode = (
-    mode: 'all' | 'karaoke' | 'acapella' | 'drums' | 'bass-only' | 'melody-only'
-  ) => {
-    const clearFlags: Record<StemId, boolean> = {
-      vocals: false,
-      bass: false,
-      drums: false,
-      melody: false,
-      percussion: false,
-      backing: false,
-    };
-    const defaultVol: Record<StemId, number> = {
-      vocals: 1,
-      bass: 1,
-      drums: 1,
-      melody: 1,
-      percussion: 1,
-      backing: 1,
-    };
-    setStemSolo(clearFlags);
-    setStemMute(clearFlags);
-    setStemVol(defaultVol);
+  const applyPracticeMode = useCallback(
+    (
+      mode:
+        | 'all'
+        | 'karaoke'
+        | 'vocals-only'
+        | 'bass-only'
+        | 'drums-only'
+        | 'piano-only'
+        | 'melody-only'
+        | 'percussion-only'
+        | 'backing-only'
+    ) => {
+      const clearFlags: Record<StemId, boolean> = {
+        vocals: false,
+        bass: false,
+        drums: false,
+        melody: false,
+        percussion: false,
+        backing: false,
+      };
+      const defaultVol: Record<StemId, number> = {
+        vocals: 1,
+        bass: 1,
+        drums: 1,
+        melody: 1,
+        percussion: 1,
+        backing: 1,
+      };
 
-    if (mode === 'karaoke') {
-      setStemMute({ ...clearFlags, vocals: true });
-    } else if (mode === 'acapella') {
-      setStemSolo({ ...clearFlags, vocals: true });
-      setStemVol({ ...defaultVol, vocals: 1.15 });
-    } else if (mode === 'drums') {
-      setStemSolo({ ...clearFlags, drums: true, percussion: true });
-      setStemVol({ ...defaultVol, drums: 1.15, percussion: 1.15 });
-    } else if (mode === 'bass-only') {
-      setStemSolo({ ...clearFlags, bass: true });
-      setStemVol({ ...defaultVol, bass: 1.25 });
-    } else if (mode === 'melody-only') {
-      setStemSolo({ ...clearFlags, melody: true, backing: true });
-      setStemVol({ ...defaultVol, melody: 1.15, backing: 1.05 });
-    }
-  };
+      setActivePreset(mode);
+      setStemSolo(clearFlags);
+      setStemMute(clearFlags);
+      setStemVol(defaultVol);
+
+      if (mode === 'karaoke') {
+        setStemMute({ ...clearFlags, vocals: true });
+      } else if (mode === 'vocals-only') {
+        setStemSolo({ ...clearFlags, vocals: true });
+        setStemVol({ ...defaultVol, vocals: 1.15 });
+      } else if (mode === 'bass-only') {
+        setStemSolo({ ...clearFlags, bass: true });
+        setStemVol({ ...defaultVol, bass: 1.25 });
+      } else if (mode === 'drums-only') {
+        setStemSolo({ ...clearFlags, drums: true });
+        setStemVol({ ...defaultVol, drums: 1.15 });
+      } else if (mode === 'piano-only' || mode === 'melody-only') {
+        setStemSolo({ ...clearFlags, melody: true });
+        setStemVol({ ...defaultVol, melody: 1.15 });
+      } else if (mode === 'percussion-only') {
+        setStemSolo({ ...clearFlags, percussion: true });
+        setStemVol({ ...defaultVol, percussion: 1.25 });
+      } else if (mode === 'backing-only') {
+        setStemSolo({ ...clearFlags, backing: true });
+        setStemVol({ ...defaultVol, backing: 1.2 });
+      }
+    },
+    []
+  );
 
   const handleExportCurrentStemMix = () => {
     if (!audioBuffer) return;
@@ -1042,10 +1074,12 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
   }, [parsedLyrics, currentSec, audioBuffer]);
 
   const handleToggleStemMute = useCallback((id: StemId) => {
+    setActivePreset(null);
     setStemMute((prev) => ({ ...prev, [id]: !prev[id] }));
   }, []);
 
   const handleToggleStemSolo = useCallback((id: StemId, shiftKey: boolean) => {
+    setActivePreset(null);
     setStemSolo((prev) => {
       const isCurrentlySolo = prev[id];
       if (shiftKey) {
@@ -1390,48 +1424,37 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
               </div>
 
               <div className="flex items-center gap-1.5 flex-wrap">
-                <button
-                  type="button"
-                  onClick={() => applyPracticeMode('all')}
-                  className="px-2 py-1 rounded bg-[#0B0D11] border border-white/10 hover:border-white/25 text-[11px] text-slate-200 cursor-pointer"
-                >
-                  All Stems
-                </button>
-                <button
-                  type="button"
-                  onClick={() => applyPracticeMode('karaoke')}
-                  className="px-2 py-1 rounded bg-[#0B0D11] border border-[#00E5FF]/35 hover:bg-[#00E5FF]/15 text-[11px] text-[#00E5FF] cursor-pointer"
-                >
-                  Karaoke (No Vocals)
-                </button>
-                <button
-                  type="button"
-                  onClick={() => applyPracticeMode('acapella')}
-                  className="px-2 py-1 rounded bg-[#0B0D11] border border-white/10 hover:border-white/25 text-[11px] text-slate-200 cursor-pointer"
-                >
-                  Vocals Only
-                </button>
-                <button
-                  type="button"
-                  onClick={() => applyPracticeMode('drums')}
-                  className="px-2 py-1 rounded bg-[#0B0D11] border border-white/10 hover:border-white/25 text-[11px] text-slate-200 cursor-pointer"
-                >
-                  Drums &amp; Hats
-                </button>
-                <button
-                  type="button"
-                  onClick={() => applyPracticeMode('bass-only')}
-                  className="px-2 py-1 rounded bg-[#0B0D11] border border-white/10 hover:border-white/25 text-[11px] text-slate-200 cursor-pointer"
-                >
-                  Bass Only
-                </button>
-                <button
-                  type="button"
-                  onClick={() => applyPracticeMode('melody-only')}
-                  className="px-2 py-1 rounded bg-[#0B0D11] border border-white/10 hover:border-white/25 text-[11px] text-slate-200 cursor-pointer"
-                >
-                  Melody / Chords
-                </button>
+                {(
+                  [
+                    { id: 'all', label: 'All Stems', accent: false },
+                    { id: 'karaoke', label: 'Karaoke (No Vocals)', accent: true },
+                    { id: 'vocals-only', label: 'Vocals Only', accent: false },
+                    { id: 'bass-only', label: 'Bass Only', accent: false },
+                    { id: 'drums-only', label: 'Drums Only', accent: false },
+                    { id: 'piano-only', label: 'Piano / Keys Only', accent: false },
+                    { id: 'melody-only', label: 'Guitar / Melody Only', accent: false },
+                    { id: 'percussion-only', label: 'Hi-Hats & Percussion Only', accent: false },
+                    { id: 'backing-only', label: 'Strings / Backing Only', accent: false },
+                  ] as const
+                ).map((preset) => {
+                  const isActive = activePreset === preset.id;
+                  return (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      onClick={() => applyPracticeMode(preset.id)}
+                      className={`px-2 py-1 rounded border text-[11px] font-medium transition-colors cursor-pointer ${
+                        isActive
+                          ? 'bg-[#00E5FF] border-[#00E5FF] text-[#0B0D11] font-semibold'
+                          : preset.accent
+                            ? 'bg-[#0B0D11] border-[#00E5FF]/35 hover:bg-[#00E5FF]/15 text-[#00E5FF]'
+                            : 'bg-[#0B0D11] border-white/10 hover:border-white/25 text-slate-200'
+                      }`}
+                    >
+                      {preset.label}
+                    </button>
+                  );
+                })}
               </div>
             </div>
 
