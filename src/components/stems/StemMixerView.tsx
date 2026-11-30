@@ -253,10 +253,11 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
     | 'all'
     | 'karaoke'
     | 'vocals-only'
-    | 'bass-only'
-    | 'drums-only'
+    | 'backing-vocals-only'
     | 'piano-only'
     | 'melody-only'
+    | 'bass-only'
+    | 'drums-only'
     | 'percussion-only'
     | 'backing-only'
     | null
@@ -984,10 +985,11 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
         | 'all'
         | 'karaoke'
         | 'vocals-only'
-        | 'bass-only'
-        | 'drums-only'
+        | 'backing-vocals-only'
         | 'piano-only'
         | 'melody-only'
+        | 'bass-only'
+        | 'drums-only'
         | 'percussion-only'
         | 'backing-only'
     ) => {
@@ -1018,21 +1020,21 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
       } else if (mode === 'vocals-only') {
         setStemSolo({ ...clearFlags, vocals: true });
         setStemVol({ ...defaultVol, vocals: 1.15 });
+      } else if (mode === 'backing-vocals-only' || mode === 'backing-only') {
+        setStemSolo({ ...clearFlags, backing: true });
+        setStemVol({ ...defaultVol, backing: 1.2 });
+      } else if (mode === 'piano-only' || mode === 'melody-only') {
+        setStemSolo({ ...clearFlags, melody: true });
+        setStemVol({ ...defaultVol, melody: 1.15 });
       } else if (mode === 'bass-only') {
         setStemSolo({ ...clearFlags, bass: true });
         setStemVol({ ...defaultVol, bass: 1.25 });
       } else if (mode === 'drums-only') {
         setStemSolo({ ...clearFlags, drums: true });
         setStemVol({ ...defaultVol, drums: 1.15 });
-      } else if (mode === 'piano-only' || mode === 'melody-only') {
-        setStemSolo({ ...clearFlags, melody: true });
-        setStemVol({ ...defaultVol, melody: 1.15 });
       } else if (mode === 'percussion-only') {
         setStemSolo({ ...clearFlags, percussion: true });
         setStemVol({ ...defaultVol, percussion: 1.25 });
-      } else if (mode === 'backing-only') {
-        setStemSolo({ ...clearFlags, backing: true });
-        setStemVol({ ...defaultVol, backing: 1.2 });
       }
     },
     []
@@ -1428,13 +1430,14 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
                   [
                     { id: 'all', label: 'All Stems', accent: false },
                     { id: 'karaoke', label: 'Karaoke (No Vocals)', accent: true },
-                    { id: 'vocals-only', label: 'Vocals Only', accent: false },
-                    { id: 'bass-only', label: 'Bass Only', accent: false },
-                    { id: 'drums-only', label: 'Drums Only', accent: false },
+                    { id: 'vocals-only', label: 'Lead Vocals Only', accent: false },
+                    { id: 'backing-vocals-only', label: 'Backing Vocals Only', accent: false },
                     { id: 'piano-only', label: 'Piano / Keys Only', accent: false },
                     { id: 'melody-only', label: 'Guitar / Melody Only', accent: false },
+                    { id: 'bass-only', label: 'Bassline Only', accent: false },
+                    { id: 'drums-only', label: 'Drums Only', accent: false },
                     { id: 'percussion-only', label: 'Hi-Hats & Percussion Only', accent: false },
-                    { id: 'backing-only', label: 'Strings / Backing Only', accent: false },
+                    { id: 'backing-only', label: 'Strings / Pads Only', accent: false },
                   ] as const
                 ).map((preset) => {
                   const isActive = activePreset === preset.id;
@@ -1534,10 +1537,10 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
                 </div>
               </div>
 
-              {/* Speed Shifter */}
+              {/* Speed Shifter (Slow Motion & Faster Speed) */}
               <div className="bg-[#0B0D11] border border-white/[0.08] rounded-md p-3.5 space-y-2.5 min-w-0">
                 <div className="flex flex-wrap items-center justify-between gap-1">
-                  <span className="text-xs font-medium text-slate-300">Practice Speed</span>
+                  <span className="text-xs font-medium text-slate-300">Playback Speed (Tempo)</span>
                   <span className="font-mono-tabular text-xs font-bold text-[#E12B38]">
                     {playbackSpeed.toFixed(2)}x · {effectiveBpm} BPM
                   </span>
@@ -1548,19 +1551,36 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
                   max={1.5}
                   step={0.05}
                   value={playbackSpeed}
+                  aria-label="Playback Speed (Tempo)"
                   onChange={(e) => setPlaybackSpeed(Number(e.target.value))}
                   className="studio-slider studio-slider-crimson w-full"
                 />
-                <div className="flex justify-between font-mono-tabular text-[10px] text-slate-500">
-                  <span>0.50x</span>
-                  <button
-                    type="button"
-                    onClick={() => setPlaybackSpeed(1.0)}
-                    className="hover:text-white cursor-pointer"
-                  >
-                    1.00x Normal
-                  </button>
-                  <span>1.50x</span>
+                <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                  {(
+                    [
+                      { value: 0.5, label: '0.5x Slow' },
+                      { value: 0.75, label: '0.75x' },
+                      { value: 1.0, label: '1.0x Normal' },
+                      { value: 1.25, label: '1.25x' },
+                      { value: 1.5, label: '1.5x Fast' },
+                    ] as const
+                  ).map((preset) => {
+                    const isActive = Math.abs(playbackSpeed - preset.value) < 0.01;
+                    return (
+                      <button
+                        key={preset.value}
+                        type="button"
+                        onClick={() => setPlaybackSpeed(preset.value)}
+                        className={`px-2 py-1 rounded border font-mono-tabular text-[10px] font-semibold transition-colors cursor-pointer ${
+                          isActive
+                            ? 'bg-[#E12B38] border-[#E12B38] text-white'
+                            : 'bg-[#151820] border-white/10 text-slate-300 hover:border-white/25 hover:text-white'
+                        }`}
+                      >
+                        {preset.label}
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
             </div>

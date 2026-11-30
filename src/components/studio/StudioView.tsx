@@ -117,6 +117,7 @@ export const StudioView: React.FC<StudioViewProps> = ({
   const [snapToGrid, setSnapToGrid] = useState(true);
   const [splitPopoverOpen, setSplitPopoverOpen] = useState(false);
   const [splitInputSec, setSplitInputSec] = useState<string>('0');
+  const [emptyTimelineNotice, setEmptyTimelineNotice] = useState(false);
   const [clipPositionTooltip, setClipPositionTooltip] = useState<{
     trackId: string;
     clipId: string;
@@ -190,12 +191,25 @@ export const StudioView: React.FC<StudioViewProps> = ({
     });
   }, []);
 
-  // Keep selectedTrackId valid
+  // Keep selectedTrackId valid & clear empty-timeline notice once clips exist
+  const hasAnyClips = project.tracks.some((t) => t.clips.length > 0);
   useEffect(() => {
     if (!project.tracks.some((t) => t.id === selectedTrackId)) {
       setSelectedTrackId(project.tracks[0]?.id || '');
     }
   }, [project.tracks, selectedTrackId]);
+
+  useEffect(() => {
+    if (hasAnyClips && emptyTimelineNotice) {
+      setEmptyTimelineNotice(false);
+    }
+  }, [hasAnyClips, emptyTimelineNotice]);
+
+  useEffect(() => {
+    if (!emptyTimelineNotice) return;
+    const t = window.setTimeout(() => setEmptyTimelineNotice(false), 5000);
+    return () => window.clearTimeout(t);
+  }, [emptyTimelineNotice]);
 
   const selectedTrack = project.tracks.find((t) => t.id === selectedTrackId) || project.tracks[0];
 
@@ -445,16 +459,57 @@ export const StudioView: React.FC<StudioViewProps> = ({
     [audioBufferMap, stopScheduledAudio]
   );
 
+  const getLastClipEndSec = useCallback(() => {
+    const proj = projectRef.current;
+    let maxEnd = 0;
+    for (const tr of proj.tracks) {
+      for (const c of tr.clips) {
+        let clipDur = c.durationSec;
+        if (c.audioBlobId) {
+          const buf = audioBufferMap.current.get(c.audioBlobId);
+          if (buf && (!clipDur || clipDur <= 0)) {
+            clipDur = buf.duration;
+          }
+        }
+        const end = Math.max(0, c.startSec) + Math.max(0, clipDur);
+        if (end > maxEnd) maxEnd = end;
+      }
+    }
+    return maxEnd;
+  }, [audioBufferMap]);
+
   const getTimelineMaxSec = useCallback(() => {
     const proj = projectRef.current;
     const bSec = (60 / proj.bpm) * 4;
-    const maxClip = proj.tracks.reduce(
-      (max, tr) => Math.max(max, ...tr.clips.map((c) => c.startSec + c.durationSec)),
-      16
-    );
+    const maxClip = Math.max(16, getLastClipEndSec());
     const bars = Math.max(16, Math.ceil((maxClip + 8) / bSec));
     return bars * bSec;
+  }, [getLastClipEndSec]);
+
+  const stopPlaybackTimers = useCallback(() => {
+    if (rafRef.current) {
+      cancelAnimationFrame(rafRef.current);
+      rafRef.current = null;
+    }
+    if (schedulerIntervalRef.current !== null) {
+      window.clearInterval(schedulerIntervalRef.current);
+      schedulerIntervalRef.current = null;
+    }
   }, []);
+
+  const stopAtEndAndReset = useCallback(() => {
+    isPlayingRef.current = false;
+    setIsPlaying(false);
+    stopPlaybackTimers();
+    stopScheduledAudio();
+    playheadRef.current = 0;
+    applyPlayheadTransforms(0);
+    setPlayheadSec(0);
+    lastUiStepRef.current = 0;
+    setActiveStep(0);
+    scheduledSynthNotesRef.current.clear();
+    globalAudio.clearOwner('studio');
+  }, [applyPlayheadTransforms, stopPlaybackTimers, stopScheduledAudio]);
 
   // Zero-drift Web Audio lookahead scheduler + throttled 60fps GPU playhead
   const runAudioLookahead = useCallback(() => {
@@ -465,30 +520,52 @@ export const StudioView: React.FC<StudioViewProps> = ({
     const hasSolo = proj.tracks.some((t) => t.solo);
     const barSec = (60 / proj.bpm) * 4;
     const stepSec = 60 / proj.bpm / 4;
-    const loopStartSec = (proj.loopStartBar - 1) * barSec;
-    const loopEndSec = (proj.loopEndBar - 1) * barSec;
+    const loopStartSec = Math.max(0, (proj.loopStartBar - 1) * barSec);
+    const loopEndSec = Math.max(loopStartSec + barSec, (proj.loopEndBar - 1) * barSec);
     const loopSpan = loopEndSec - loopStartSec;
     const canLoop = proj.loopEnabled && !isRecordingRef.current && loopSpan > 0.2;
+    const lastClipEndSec = getLastClipEndSec();
+
+    // Prevent running into empty space when there are no clips on the timeline
+    if (!isRecordingRef.current && lastClipEndSec <= 0) {
+      stopAtEndAndReset();
+      setEmptyTimelineNotice(true);
+      return;
+    }
 
     let currentTimelineSec = Math.max(0, ctx.currentTime - audioAnchorCtxTimeRef.current);
 
-    if (canLoop && currentTimelineSec >= loopEndSec) {
-      const wraps = Math.floor((currentTimelineSec - loopStartSec) / loopSpan);
-      if (wraps >= 1) {
-        audioAnchorCtxTimeRef.current += wraps * loopSpan;
-        currentTimelineSec = Math.max(loopStartSec, ctx.currentTime - audioAnchorCtxTimeRef.current);
-        nextStepToScheduleRef.current = Math.floor((currentTimelineSec + 0.0005) / stepSec);
-        scheduledSynthNotesRef.current.clear();
-        scheduleAudioClipsFrom(currentTimelineSec);
+    if (canLoop) {
+      if (currentTimelineSec >= loopEndSec) {
+        const overshot = currentTimelineSec - loopStartSec;
+        const wraps = Math.floor(overshot / loopSpan);
+        if (wraps >= 1) {
+          const newTimelineSec =
+            currentTimelineSec - loopEndSec > 0.35
+              ? loopStartSec
+              : loopStartSec + (overshot % loopSpan);
+          audioAnchorCtxTimeRef.current = ctx.currentTime - newTimelineSec;
+          currentTimelineSec = newTimelineSec;
+          nextStepToScheduleRef.current = Math.ceil((currentTimelineSec + 0.015) / stepSec);
+          scheduledSynthNotesRef.current.clear();
+          scheduleAudioClipsFrom(currentTimelineSec);
+        }
       }
+    } else if (!isRecordingRef.current && lastClipEndSec > 0 && currentTimelineSec >= lastClipEndSec) {
+      stopAtEndAndReset();
+      return;
     }
 
-    const horizonSec = currentTimelineSec + LOOKAHEAD_SEC;
+    const rawHorizonSec = currentTimelineSec + LOOKAHEAD_SEC;
+    const horizonSec =
+      !canLoop && !isRecordingRef.current && lastClipEndSec > 0
+        ? Math.min(rawHorizonSec, lastClipEndSec - 0.001)
+        : rawHorizonSec;
 
     while (nextStepToScheduleRef.current * stepSec <= horizonSec) {
       const globalStep = nextStepToScheduleRef.current;
-      let stepTimelineSec = globalStep * stepSec;
-      let stepAnchorCtx = audioAnchorCtxTimeRef.current;
+      const stepTimelineSec = globalStep * stepSec;
+      const stepAnchorCtx = audioAnchorCtxTimeRef.current;
 
       if (canLoop && stepTimelineSec >= loopEndSec) {
         // Schedule wrapped step inside the next loop cycle at exact hardware time
@@ -586,6 +663,7 @@ export const StudioView: React.FC<StudioViewProps> = ({
     }
 
     // Lookahead Synth MIDI clip scheduling locked to hardware audio clock
+    const synthHorizonSec = canLoop ? Math.min(horizonSec, loopEndSec - 0.001) : horizonSec;
     proj.tracks.forEach((track) => {
       if (track.type !== 'synth') return;
       const audible = hasSolo ? track.solo : !track.muted;
@@ -594,7 +672,7 @@ export const StudioView: React.FC<StudioViewProps> = ({
 
       track.clips.forEach((clip) => {
         if (!clip.synthNotes) return;
-        if (horizonSec < clip.startSec || currentTimelineSec > clip.startSec + clip.durationSec) return;
+        if (synthHorizonSec < clip.startSec || currentTimelineSec > clip.startSec + clip.durationSec) return;
         const preset = clip.synthPreset || track.synthPreset;
         clip.synthNotes.forEach((n) => {
           const absTime = clip.startSec + (n.startSec - clip.offsetSec);
@@ -602,7 +680,7 @@ export const StudioView: React.FC<StudioViewProps> = ({
           if (
             n.startSec >= clip.offsetSec &&
             n.startSec < clip.offsetSec + clip.durationSec &&
-            absTime <= horizonSec &&
+            absTime <= synthHorizonSec &&
             absTime >= Math.max(0, currentTimelineSec - 0.04) &&
             !scheduledSynthNotesRef.current.has(key)
           ) {
@@ -622,20 +700,10 @@ export const StudioView: React.FC<StudioViewProps> = ({
     const nowMs = performance.now();
     if (nowMs - lastMiniSyncMsRef.current >= 140) {
       lastMiniSyncMsRef.current = nowMs;
-      globalAudio.syncProgress('studio', currentTimelineSec, getTimelineMaxSec(), true);
+      const activeDur = canLoop ? Math.max(lastClipEndSec, loopEndSec) : lastClipEndSec || getTimelineMaxSec();
+      globalAudio.syncProgress('studio', currentTimelineSec, activeDur, true);
     }
-  }, [getTimelineMaxSec, scheduleAudioClipsFrom]);
-
-  const stopPlaybackTimers = useCallback(() => {
-    if (rafRef.current) {
-      cancelAnimationFrame(rafRef.current);
-      rafRef.current = null;
-    }
-    if (schedulerIntervalRef.current !== null) {
-      window.clearInterval(schedulerIntervalRef.current);
-      schedulerIntervalRef.current = null;
-    }
-  }, []);
+  }, [getLastClipEndSec, getTimelineMaxSec, scheduleAudioClipsFrom, stopAtEndAndReset]);
 
   const startPlaybackLoop = useCallback(() => {
     stopPlaybackTimers();
@@ -658,6 +726,10 @@ export const StudioView: React.FC<StudioViewProps> = ({
           return;
         }
         runAudioLookahead();
+        if (!isPlayingRef.current) {
+          rafRef.current = null;
+          return;
+        }
         if (!isScrubbingRef.current) {
           const sec = playheadRef.current;
           applyPlayheadTransforms(sec);
@@ -705,6 +777,10 @@ export const StudioView: React.FC<StudioViewProps> = ({
           return;
         }
         runAudioLookahead();
+        if (!isPlayingRef.current) {
+          rafRef.current = null;
+          return;
+        }
         if (!isScrubbingRef.current) {
           const cur = playheadRef.current;
           applyPlayheadTransforms(cur);
@@ -743,9 +819,10 @@ export const StudioView: React.FC<StudioViewProps> = ({
       if (isPlayingRef.current) {
         scheduleAudioClipsFrom(clamped);
       }
-      globalAudio.syncProgress('studio', clamped, maxSec, isPlayingRef.current);
+      const lastClipEndSec = getLastClipEndSec();
+      globalAudio.syncProgress('studio', clamped, lastClipEndSec || maxSec, isPlayingRef.current);
     },
-    [applyPlayheadTransforms, getTimelineMaxSec, scheduleAudioClipsFrom]
+    [applyPlayheadTransforms, getLastClipEndSec, getTimelineMaxSec, scheduleAudioClipsFrom]
   );
 
   const handlePause = useCallback(() => {
@@ -758,17 +835,41 @@ export const StudioView: React.FC<StudioViewProps> = ({
   }, [stopPlaybackTimers, stopScheduledAudio]);
 
   const handlePlay = useCallback(async () => {
+    const lastClipEndSec = getLastClipEndSec();
+    if (!isRecordingRef.current && lastClipEndSec <= 0) {
+      stopAtEndAndReset();
+      setEmptyTimelineNotice(true);
+      return;
+    }
+
+    setEmptyTimelineNotice(false);
     const ctx = audioHub.getContext();
     if (ctx.state !== 'running') {
       await audioHub.resumeContext();
     }
-    const maxSec = getTimelineMaxSec();
+
+    const proj = projectRef.current;
+    const barSec = (60 / proj.bpm) * 4;
+    const loopStartSec = Math.max(0, (proj.loopStartBar - 1) * barSec);
+    const loopEndSec = Math.max(loopStartSec + barSec, (proj.loopEndBar - 1) * barSec);
+
+    if (proj.loopEnabled && !isRecordingRef.current && playheadRef.current >= loopEndSec) {
+      playheadRef.current = loopStartSec;
+      applyPlayheadTransforms(loopStartSec);
+      setPlayheadSec(loopStartSec);
+    } else if (!proj.loopEnabled && !isRecordingRef.current && playheadRef.current >= lastClipEndSec - 0.02) {
+      playheadRef.current = 0;
+      applyPlayheadTransforms(0);
+      setPlayheadSec(0);
+    }
+
+    const activeDur = proj.loopEnabled ? Math.max(lastClipEndSec, loopEndSec) : lastClipEndSec;
     globalAudio.claim('studio', handlePause, {
-      title: projectRef.current.name,
+      title: proj.name,
       subtitle: 'Multi-Track Studio',
       returnLabel: 'Return to Studio',
       currentSec: playheadRef.current,
-      durationSec: maxSec,
+      durationSec: activeDur || getTimelineMaxSec(),
       isPlaying: true,
       onTogglePlay: () => {
         if (isPlayingRef.current) handlePause();
@@ -780,7 +881,16 @@ export const StudioView: React.FC<StudioViewProps> = ({
     setIsPlaying(true);
     scheduleAudioClipsFrom(playheadRef.current);
     startPlaybackLoop();
-  }, [getTimelineMaxSec, handlePause, scheduleAudioClipsFrom, seekToSec, startPlaybackLoop]);
+  }, [
+    applyPlayheadTransforms,
+    getLastClipEndSec,
+    getTimelineMaxSec,
+    handlePause,
+    scheduleAudioClipsFrom,
+    seekToSec,
+    startPlaybackLoop,
+    stopAtEndAndReset,
+  ]);
 
   const beginScrub = useCallback(
     (clientX: number, timelineEl: HTMLElement | null) => {
@@ -1861,6 +1971,21 @@ export const StudioView: React.FC<StudioViewProps> = ({
 
       {/* Multi-Track Timeline */}
       <div className="flex-1 flex flex-col overflow-hidden border-b border-white/[0.08] bg-[#0B0D11] w-full max-w-full min-w-0">
+        {emptyTimelineNotice && !hasAnyClips && (
+          <div className="px-3 sm:px-4 lg:px-6 py-2 bg-[#E12B38]/15 border-b border-[#E12B38]/40 flex items-center justify-between gap-2 text-xs text-white">
+            <span className="font-medium text-[#FCA5A5]">
+              Import or drag a track into the Studio Lanes first.
+            </span>
+            <button
+              type="button"
+              onClick={() => setEmptyTimelineNotice(false)}
+              aria-label="Dismiss empty timeline notice"
+              className="p-0.5 rounded text-slate-300 hover:text-white hover:bg-white/10 cursor-pointer"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        )}
         {/* Mobile Stacked Track Lanes (< 768px) */}
         <div className="md:hidden w-full max-w-full divide-y divide-white/[0.08]">
           {/* Mobile Bar Ruler */}
