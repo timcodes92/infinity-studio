@@ -18,6 +18,7 @@ import {
 import { StudioMode } from '../types/studio';
 import { usePWAInstall } from '../hooks/usePWAInstall';
 import { StudioNotificationPermission } from '../utils/studioNotifications';
+import { InfinityLogo } from './InfinityLogo';
 
 interface HeaderProps {
   activeMode: StudioMode;
@@ -85,15 +86,9 @@ export const Header: React.FC<HeaderProps> = ({
             e.preventDefault();
             navigateAndClose(() => onChangeMode('studio'));
           }}
-          className="font-display text-base sm:text-lg font-bold tracking-tight text-white whitespace-nowrap shrink-0 flex items-center gap-2"
+          className="font-display text-base sm:text-lg font-bold tracking-tight text-white whitespace-nowrap shrink-0 flex items-center gap-2.5"
         >
-          <span className="inline-flex h-6 w-6 items-center justify-center rounded bg-[#151820] border border-white/10">
-            <span className="flex items-end gap-[2px] h-3.5">
-              <span className="w-[2.5px] h-2 bg-[#00E5FF] rounded-xs" />
-              <span className="w-[2.5px] h-3.5 bg-[#E12B38] rounded-xs" />
-              <span className="w-[2.5px] h-2.5 bg-[#00E5FF] rounded-xs" />
-            </span>
-          </span>
+          <InfinityLogo className="w-7 h-7 shrink-0 drop-shadow-sm" />
           <span>InfinityStudio</span>
         </a>
 
@@ -260,7 +255,8 @@ export const Header: React.FC<HeaderProps> = ({
         >
           {/* Drawer Header */}
           <div className="h-14 px-4 border-b border-white/[0.08] flex items-center justify-between shrink-0">
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2.5">
+              <InfinityLogo className="w-7 h-7 shrink-0" />
               <span className="font-display text-base font-bold text-white">InfinityStudio</span>
               <span className="px-1.5 py-0.5 rounded-xs bg-[#00E5FF]/15 border border-[#00E5FF]/35 text-[9px] font-mono-tabular font-bold text-[#00E5FF]">
                 PRO
