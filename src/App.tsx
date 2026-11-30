@@ -8,21 +8,30 @@ import { encodeAudioBufferToWav, renderProjectMixdown, triggerBlobDownload } fro
 import { GlobalMiniPlayer } from './components/GlobalMiniPlayer';
 import { Header } from './components/Header';
 import { MasteringDjView } from './components/masterdj/MasteringDjView';
-import { ProjectsModal } from './components/ProjectsModal';
+import { ProjectsView } from './components/ProjectsView';
+import { SaveProjectModal } from './components/SaveProjectModal';
 import { SharedTrackLibraryBar } from './components/SharedTrackLibraryBar';
 import { StemMixerView } from './components/stems/StemMixerView';
 import { StudioView } from './components/studio/StudioView';
 import { useOnlineStatus } from './hooks/usePWAInstall';
 import { purgeLegacyIndexedDB } from './storage/projectDB';
+import {
+  deleteVaultProject,
+  loadVaultProjects,
+  renameVaultProject,
+  saveProjectToVault,
+} from './storage/projectVault';
 import { SharedTrackEntry, StudioMode, StudioProject } from './types/studio';
+import { sendStudioNotification, useStudioNotifications } from './utils/studioNotifications';
 
 export default function App() {
   const [activeMode, setActiveMode] = useState<StudioMode>('studio');
   const [initialStarter] = useState<StudioProject>(() => createStarterProject());
-  const [projects, setProjects] = useState<StudioProject[]>(() => [initialStarter]);
+  const [vaultProjects, setVaultProjects] = useState<StudioProject[]>(() => loadVaultProjects());
   const [sharedTracks, setSharedTracks] = useState<SharedTrackEntry[]>([]);
   const [activeProject, setActiveProject] = useState<StudioProject>(() => initialStarter);
-  const [projectsModalOpen, setProjectsModalOpen] = useState(false);
+  const [saveModalOpen, setSaveModalOpen] = useState(false);
+  const [vaultToast, setVaultToast] = useState<string | null>(null);
   const [pendingDeckTrack, setPendingDeckTrack] = useState<{
     buffer: AudioBuffer;
     name: string;
@@ -36,6 +45,20 @@ export default function App() {
   const [isExportingDrawer, setIsExportingDrawer] = useState(false);
   const isOnline = useOnlineStatus();
   const miniSnapshot = useSyncExternalStore(globalAudio.subscribe, globalAudio.getSnapshot);
+  const {
+    permission: notificationPermission,
+    enabled: notificationsEnabled,
+    feedback: notificationFeedback,
+    toggleNotifications,
+    triggerTestNotification,
+  } = useStudioNotifications();
+
+  const showVaultToast = useCallback((msg: string) => {
+    setVaultToast(msg);
+    window.setTimeout(() => {
+      setVaultToast((curr) => (curr === msg ? null : curr));
+    }, 3500);
+  }, []);
 
   // Clean up any legacy IndexedDB storage lazily & wipe session buffers on page refresh/close
   useEffect(() => {
@@ -64,53 +87,89 @@ export default function App() {
 
   // Fast In-Memory Project State Update
   const handleUpdateProject = useCallback((updater: (prev: StudioProject) => StudioProject) => {
-    setActiveProject((prev) => {
-      const updated = { ...updater(prev), updatedAt: Date.now() };
-      setProjects((list) => {
-        const exists = list.some((p) => p.id === updated.id);
-        return exists ? list.map((p) => (p.id === updated.id ? updated : p)) : [updated, ...list];
-      });
-      return updated;
-    });
+    setActiveProject((prev) => ({ ...updater(prev), updatedAt: Date.now() }));
   }, []);
 
   const handleChangeMode = useCallback((mode: StudioMode) => {
     setActiveMode(mode);
   }, []);
 
-  const handleCreateProject = () => {
+  const handleConfirmSaveProject = useCallback(
+    (projectName: string, saveAsNewCopy: boolean) => {
+      const { saved, projects } = saveProjectToVault(activeProject, projectName, {
+        saveAsNewCopy,
+      });
+      setVaultProjects(projects);
+      setActiveProject((prev) => ({
+        ...prev,
+        id: saved.id,
+        name: saved.name,
+        updatedAt: saved.updatedAt,
+      }));
+      setSaveModalOpen(false);
+      showVaultToast(`Project Saved: "${saved.name}" stored in Vault.`);
+      void sendStudioNotification(
+        'Project Saved',
+        `Project Saved: ${saved.name} is safely stored in your vault.`,
+        `project-saved-${saved.id}`
+      );
+    },
+    [activeProject, showVaultToast]
+  );
+
+  const handleNewBlankSession = useCallback(() => {
     globalAudio.stopAll();
-    const num = projects.length + 1;
+    audioHub.stopActivePlayback();
+    const num = vaultProjects.length + 1;
     const fresh = createStarterProject(`Studio Session ${String(num).padStart(2, '0')}`);
-    setProjects((prev) => [fresh, ...prev]);
     setActiveProject(fresh);
-    setProjectsModalOpen(false);
-  };
+    setActiveMode('studio');
+  }, [vaultProjects.length]);
 
-  const handleDuplicateProject = (source: StudioProject) => {
-    globalAudio.stopAll();
-    const copy: StudioProject = {
-      ...JSON.parse(JSON.stringify(source)),
-      id: makeId('proj'),
-      name: `${source.name} (Copy)`,
-      updatedAt: Date.now(),
-    };
-    setProjects((prev) => [copy, ...prev]);
-    setActiveProject(copy);
-  };
-
-  const handleDeleteProject = (id: string) => {
-    if (activeProject.id === id) {
+  const handleLoadVaultProject = useCallback(
+    (proj: StudioProject) => {
       globalAudio.stopAll();
-    }
-    setProjects((prev) => {
-      const remaining = prev.filter((p) => p.id !== id);
-      if (activeProject.id === id && remaining.length > 0) {
-        setActiveProject(remaining[0]);
-      }
-      return remaining;
-    });
-  };
+      audioHub.stopActivePlayback();
+      const restored = JSON.parse(JSON.stringify(proj)) as StudioProject;
+      setActiveProject(restored);
+      setActiveMode('studio');
+      showVaultToast(`Loaded "${restored.name}" in Multi-Track Studio.`);
+    },
+    [showVaultToast]
+  );
+
+  const handleRenameVaultProject = useCallback(
+    (id: string, newName: string) => {
+      const next = renameVaultProject(id, newName);
+      setVaultProjects(next);
+      setActiveProject((prev) =>
+        prev.id === id ? { ...prev, name: newName.trim() || prev.name, updatedAt: Date.now() } : prev
+      );
+      showVaultToast(`Renamed project to "${newName.trim()}".`);
+    },
+    [showVaultToast]
+  );
+
+  const handleDeleteVaultProject = useCallback(
+    (id: string) => {
+      const next = deleteVaultProject(id);
+      setVaultProjects(next);
+      showVaultToast('Project deleted from Vault.');
+    },
+    [showVaultToast]
+  );
+
+  const handleExportVaultProjectWav = useCallback(async (proj: StudioProject) => {
+    const rendered = await renderProjectMixdown(proj, audioBufferMap.current);
+    const wavBlob = encodeAudioBufferToWav(rendered);
+    const safeName = (proj.name || 'infinitystudio-mix').replace(/[^a-z0-9-_]+/gi, '_');
+    triggerBlobDownload(wavBlob, `${safeName}_mastered.wav`);
+    void sendStudioNotification(
+      'Export Complete',
+      'Export Complete: Your studio master is ready!',
+      'wav-export'
+    );
+  }, []);
 
   const resolveSharedBuffer = useCallback(async (entry: SharedTrackEntry): Promise<AudioBuffer | null> => {
     return audioBufferMap.current.get(entry.id) || null;
@@ -283,25 +342,44 @@ export default function App() {
       const wavBlob = encodeAudioBufferToWav(rendered);
       const safeName = (activeProject.name || 'infinitystudio-mix').replace(/[^a-z0-9-_]+/gi, '_');
       triggerBlobDownload(wavBlob, `${safeName}_mastered.wav`);
+      void sendStudioNotification(
+        'Export Complete',
+        'Export Complete: Your studio master is ready!',
+        'wav-export'
+      );
     } finally {
       setIsExportingDrawer(false);
     }
   };
 
-  const currentTabOwner: PlaybackOwner =
-    activeMode === 'studio' ? 'studio' : activeMode === 'stems' ? 'stems' : 'dj';
+  const currentTabOwner: PlaybackOwner | null =
+    activeMode === 'studio'
+      ? 'studio'
+      : activeMode === 'stems'
+      ? 'stems'
+      : activeMode === 'master-dj'
+      ? 'dj'
+      : null;
   const showMiniPlayer =
     Boolean(miniSnapshot.owner) &&
     miniSnapshot.owner !== currentTabOwner &&
     !miniSnapshot.dismissed;
 
+  const isActiveInVault = vaultProjects.some((p) => p.id === activeProject.id);
+
   return (
     <div className="min-h-screen w-full max-w-full overflow-x-hidden bg-[#0B0D11] text-[#F1F5F9] flex flex-col">
       <Header
         activeMode={activeMode}
+        vaultCount={vaultProjects.length}
         isExporting={isExportingDrawer}
+        notificationsEnabled={notificationsEnabled}
+        notificationPermission={notificationPermission}
+        notificationFeedback={notificationFeedback}
         onChangeMode={handleChangeMode}
-        onOpenProjects={() => setProjectsModalOpen(true)}
+        onSaveProjectClick={() => setSaveModalOpen(true)}
+        onToggleNotifications={toggleNotifications}
+        onTestNotification={triggerTestNotification}
         onImportAudioClick={() => quickImportInputRef.current?.click()}
         onExportMixdown={() => void handleQuickExportMixdown()}
       />
@@ -377,23 +455,45 @@ export default function App() {
             onRegisterAudioFile={registerAudioFileToLibrary}
           />
         </div>
+
+        <div className={activeMode === 'projects' ? 'flex-1 flex flex-col min-w-0' : 'hidden'}>
+          <ProjectsView
+            vaultProjects={vaultProjects}
+            activeProject={activeProject}
+            notificationsEnabled={notificationsEnabled}
+            notificationPermission={notificationPermission}
+            notificationFeedback={notificationFeedback}
+            onOpenSaveModal={() => setSaveModalOpen(true)}
+            onNewBlankSession={handleNewBlankSession}
+            onLoadProjectInStudio={handleLoadVaultProject}
+            onRenameProject={handleRenameVaultProject}
+            onExportProjectWav={handleExportVaultProjectWav}
+            onDeleteProject={handleDeleteVaultProject}
+            onToggleNotifications={toggleNotifications}
+            onTestNotification={triggerTestNotification}
+          />
+        </div>
       </main>
 
       <GlobalMiniPlayer activeMode={activeMode} onReturnToMode={handleChangeMode} />
 
-      <ProjectsModal
-        isOpen={projectsModalOpen}
-        projects={projects}
-        activeProjectId={activeProject.id}
-        onClose={() => setProjectsModalOpen(false)}
-        onSelectProject={(proj) => {
-          audioHub.stopActivePlayback();
-          setActiveProject(proj);
-        }}
-        onCreateProject={handleCreateProject}
-        onDuplicateProject={handleDuplicateProject}
-        onDeleteProject={handleDeleteProject}
+      <SaveProjectModal
+        isOpen={saveModalOpen}
+        project={activeProject}
+        isAlreadyInVault={isActiveInVault}
+        onClose={() => setSaveModalOpen(false)}
+        onConfirmSave={handleConfirmSaveProject}
       />
+
+      {vaultToast && (
+        <div
+          className={`fixed ${
+            showMiniPlayer ? 'bottom-24 sm:bottom-20' : 'bottom-4'
+          } right-4 z-50 rounded-lg bg-[#151820] border border-[#00E5FF]/50 px-3.5 py-2 text-xs font-semibold text-white shadow-xl`}
+        >
+          {vaultToast}
+        </div>
+      )}
 
       {!isOnline && (
         <div

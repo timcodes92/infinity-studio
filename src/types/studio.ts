@@ -1,4 +1,4 @@
-export type StudioMode = 'studio' | 'stems' | 'master-dj';
+export type StudioMode = 'studio' | 'stems' | 'master-dj' | 'projects';
 
 export type MusicalKey = 'C' | 'C#' | 'D' | 'D#' | 'E' | 'F' | 'F#' | 'G' | 'G#' | 'A' | 'A#' | 'B';
 export type MusicalScale = 'Major' | 'Minor' | 'Dorian' | 'Mixolydian' | 'Pentatonic';

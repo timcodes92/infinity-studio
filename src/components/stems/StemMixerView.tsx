@@ -32,6 +32,7 @@ import {
   SixStemId,
 } from '../../audio/stemAnalyzer';
 import { encodeAudioBufferToWav, triggerBlobDownload } from '../../audio/wavExporter';
+import { sendStudioNotification } from '../../utils/studioNotifications';
 import { SharedTrackEntry, StudioProject } from '../../types/studio';
 import { ProUnlockedBadge } from '../ProUnlockedBadge';
 
@@ -1045,6 +1046,11 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
     const wav = encodeAudioBufferToWav(audioBuffer);
     const safe = project.stemData.trackName.replace(/[^a-z0-9-_]+/gi, '_');
     triggerBlobDownload(wav, `${safe}.wav`);
+    void sendStudioNotification(
+      'Export Complete',
+      'Export Complete: Your studio master is ready!',
+      'wav-export'
+    );
   };
 
   const shiftedKey = transposeKey(project.stemData.detectedKey, pitchSemitones);

@@ -27,6 +27,7 @@ import {
   detectBpmFromBuffer,
 } from '../../audio/stemAnalyzer';
 import { encodeAudioBufferToWav, renderProjectMixdown, triggerBlobDownload } from '../../audio/wavExporter';
+import { sendStudioNotification } from '../../utils/studioNotifications';
 import {
   extractDroppedTrackEntry,
   isSharedTrackDragEvent,
@@ -922,6 +923,11 @@ export const MasteringDjView: React.FC<MasteringDjViewProps> = ({
       const wav = encodeAudioBufferToWav(rendered);
       const safeName = (project.name || 'infinitystudio-master').replace(/[^a-z0-9-_]+/gi, '_');
       triggerBlobDownload(wav, `${safeName}_master_suite.wav`);
+      void sendStudioNotification(
+        'Export Complete',
+        'Export Complete: Your studio master is ready!',
+        'wav-export'
+      );
     } finally {
       setIsExporting(false);
     }

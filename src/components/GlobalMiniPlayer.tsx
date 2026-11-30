@@ -28,8 +28,14 @@ export const GlobalMiniPlayer: React.FC<GlobalMiniPlayerProps> = ({
   const snapshot = useSyncExternalStore(globalAudio.subscribe, globalAudio.getSnapshot);
   const trackBarRef = useRef<HTMLDivElement | null>(null);
 
-  const currentTabOwner: PlaybackOwner =
-    activeMode === 'studio' ? 'studio' : activeMode === 'stems' ? 'stems' : 'dj';
+  const currentTabOwner: PlaybackOwner | null =
+    activeMode === 'studio'
+      ? 'studio'
+      : activeMode === 'stems'
+      ? 'stems'
+      : activeMode === 'master-dj'
+      ? 'dj'
+      : null;
 
   if (!snapshot.owner || snapshot.owner === currentTabOwner || snapshot.dismissed) {
     return null;

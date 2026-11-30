@@ -27,6 +27,7 @@ import { computeWaveformPeaks, freqToMidi, midiToNoteName } from '../../audio/mu
 import { DRUM_ROWS, triggerDrumHit, triggerSynthNote } from '../../audio/synthAndDrums';
 import { buildVocalFxChain, ensureAutoPitchWorklet, VocalChainController } from '../../audio/vocalFx';
 import { encodeAudioBufferToWav, renderProjectMixdown, triggerBlobDownload } from '../../audio/wavExporter';
+import { sendStudioNotification } from '../../utils/studioNotifications';
 import {
   AudioClip,
   SharedTrackEntry,
@@ -1635,6 +1636,11 @@ export const StudioView: React.FC<StudioViewProps> = ({
       const wavBlob = encodeAudioBufferToWav(rendered);
       const safeName = (project.name || 'infinitystudio-mix').replace(/[^a-z0-9-_]+/gi, '_');
       triggerBlobDownload(wavBlob, `${safeName}_mastered.wav`);
+      void sendStudioNotification(
+        'Export Complete',
+        'Export Complete: Your studio master is ready!',
+        'wav-export'
+      );
     } finally {
       setIsExporting(false);
     }

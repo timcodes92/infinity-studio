@@ -1,11 +1,15 @@
 import React, { useEffect, useState } from 'react';
 import {
   AudioLines,
+  Bell,
+  BellRing,
+  BookmarkPlus,
   Disc3,
   Download,
   FolderOpen,
   Layers,
   Menu,
+  Send,
   Sliders,
   Smartphone,
   Upload,
@@ -13,21 +17,34 @@ import {
 } from 'lucide-react';
 import { StudioMode } from '../types/studio';
 import { usePWAInstall } from '../hooks/usePWAInstall';
+import { StudioNotificationPermission } from '../utils/studioNotifications';
 
 interface HeaderProps {
   activeMode: StudioMode;
+  vaultCount: number;
   isExporting?: boolean;
+  notificationsEnabled: boolean;
+  notificationPermission: StudioNotificationPermission;
+  notificationFeedback: string | null;
   onChangeMode: (mode: StudioMode) => void;
-  onOpenProjects: () => void;
+  onSaveProjectClick: () => void;
+  onToggleNotifications: () => Promise<void>;
+  onTestNotification: () => Promise<void>;
   onImportAudioClick: () => void;
   onExportMixdown: () => void;
 }
 
 export const Header: React.FC<HeaderProps> = ({
   activeMode,
+  vaultCount,
   isExporting = false,
+  notificationsEnabled,
+  notificationPermission,
+  notificationFeedback,
   onChangeMode,
-  onOpenProjects,
+  onSaveProjectClick,
+  onToggleNotifications,
+  onTestNotification,
   onImportAudioClick,
   onExportMixdown,
 }) => {
@@ -60,7 +77,7 @@ export const Header: React.FC<HeaderProps> = ({
 
   return (
     <>
-      <header className="h-14 border-b border-white/[0.08] bg-[#0B0D11]/95 backdrop-blur-md px-3 sm:px-4 lg:px-6 flex items-center justify-between gap-3 sm:gap-5 lg:gap-8 sticky top-0 z-40 w-full max-w-full">
+      <header className="h-14 border-b border-white/[0.08] bg-[#0B0D11]/95 backdrop-blur-md px-3 sm:px-4 lg:px-6 flex items-center justify-between gap-2 sm:gap-4 lg:gap-6 sticky top-0 z-40 w-full max-w-full">
         {/* Zone 1: Single-line Brand wordmark */}
         <a
           href="#studio"
@@ -80,8 +97,8 @@ export const Header: React.FC<HeaderProps> = ({
           <span>InfinityStudio</span>
         </a>
 
-        {/* Zone 2: Desktop Mode Links (>= 768px unchanged) */}
-        <nav className="hidden md:flex flex-1 min-w-0 items-center gap-5 lg:gap-6 overflow-x-auto no-scrollbar">
+        {/* Zone 2: Desktop Mode Links (>= 768px) */}
+        <nav className="hidden md:flex flex-1 min-w-0 items-center gap-4 lg:gap-6 overflow-x-auto no-scrollbar">
           <button
             type="button"
             onClick={() => onChangeMode('studio')}
@@ -117,47 +134,109 @@ export const Header: React.FC<HeaderProps> = ({
           </button>
           <button
             type="button"
-            onClick={onOpenProjects}
-            className="text-sm font-medium text-slate-400 hover:text-white whitespace-nowrap shrink-0 py-1.5 border-b-2 border-transparent transition-colors inline-flex items-center gap-1 cursor-pointer"
+            onClick={() => onChangeMode('projects')}
+            className={`text-sm font-medium whitespace-nowrap shrink-0 py-1.5 border-b-2 transition-colors inline-flex items-center gap-1.5 cursor-pointer ${
+              activeMode === 'projects'
+                ? 'text-white border-[#00E5FF]'
+                : 'text-slate-400 border-transparent hover:text-white'
+            }`}
           >
             <FolderOpen className="w-3.5 h-3.5" />
             <span>Projects</span>
+            {vaultCount > 0 && (
+              <span className="px-1.5 py-0.2 rounded-full bg-white/10 text-[10px] font-mono-tabular text-slate-200">
+                {vaultCount}
+              </span>
+            )}
           </button>
         </nav>
 
-        {/* Zone 3: Desktop Install CTA (>= 768px) */}
-        <div className="hidden md:flex items-center shrink-0">
+        {/* Zone 3: Desktop Save Project, Notifications Toggle & Install CTA */}
+        <div className="hidden md:flex items-center gap-2 shrink-0 relative">
+          <button
+            type="button"
+            onClick={onSaveProjectClick}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded bg-[#E12B38] hover:bg-[#f03846] text-white text-xs font-bold whitespace-nowrap shrink-0 transition-colors cursor-pointer"
+          >
+            <BookmarkPlus className="w-3.5 h-3.5" />
+            <span>Save Project</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => void onToggleNotifications()}
+            title={
+              notificationPermission === 'denied'
+                ? 'Browser blocked notifications — enable in site settings'
+                : notificationsEnabled
+                ? 'Smart Studio Notifications Enabled (Click to pause)'
+                : 'Enable Web Push Notifications'
+            }
+            className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded border text-xs font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+              notificationsEnabled
+                ? 'bg-emerald-500/15 border-emerald-400/45 text-emerald-300 hover:bg-emerald-500/25'
+                : 'bg-[#151820] border-white/12 text-slate-200 hover:border-[#00E5FF]/50 hover:text-white'
+            }`}
+          >
+            {notificationsEnabled ? (
+              <BellRing className="w-3.5 h-3.5 text-emerald-300" />
+            ) : (
+              <Bell className="w-3.5 h-3.5 text-amber-400" />
+            )}
+            <span className="hidden xl:inline">
+              {notificationsEnabled ? 'Alerts On' : 'Enable Notifications'}
+            </span>
+          </button>
+
           {!isInstalled ? (
             <button
               type="button"
               onClick={handleInstallClick}
-              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded bg-[#00E5FF]/10 border border-[#00E5FF]/40 text-[#00E5FF] hover:bg-[#00E5FF]/20 text-xs font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded bg-[#00E5FF]/10 border border-[#00E5FF]/40 text-[#00E5FF] hover:bg-[#00E5FF]/20 text-xs font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer"
             >
               <Download className="w-3.5 h-3.5" />
-              <span>Install Studio App</span>
+              <span className="hidden lg:inline">Install Studio App</span>
+              <span className="lg:hidden">Install</span>
             </button>
           ) : (
             <button
               type="button"
-              onClick={onOpenProjects}
-              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded bg-[#151820] border border-white/15 text-slate-200 hover:bg-white/10 text-xs font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer"
+              onClick={() => onChangeMode('projects')}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded bg-[#151820] border border-white/15 text-slate-200 hover:bg-white/10 text-xs font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer"
             >
               <FolderOpen className="w-3.5 h-3.5" />
-              <span>Studio Library</span>
+              <span className="hidden lg:inline">Projects Vault</span>
             </button>
+          )}
+
+          {notificationFeedback && (
+            <div className="absolute right-0 top-12 z-50 px-3 py-1.5 rounded-md bg-[#151820] border border-[#00E5FF]/45 text-[11px] font-medium text-white shadow-xl whitespace-nowrap">
+              {notificationFeedback}
+            </div>
           )}
         </div>
 
-        {/* Mobile Hamburger Menu Button (< 768px) */}
-        <button
-          type="button"
-          onClick={() => setDrawerOpen(true)}
-          aria-label="Open navigation menu"
-          aria-expanded={drawerOpen}
-          className="md:hidden h-10 w-10 rounded-md bg-[#151820] border border-white/12 text-white hover:border-[#00E5FF]/50 flex items-center justify-center shrink-0 cursor-pointer transition-colors"
-        >
-          <Menu className="w-5 h-5" />
-        </button>
+        {/* Mobile Quick Save + Hamburger Menu Button (< 768px) */}
+        <div className="md:hidden flex items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={onSaveProjectClick}
+            className="h-9 px-2.5 rounded-md bg-[#E12B38] hover:bg-[#f03846] text-white text-xs font-bold inline-flex items-center gap-1 cursor-pointer"
+          >
+            <BookmarkPlus className="w-3.5 h-3.5" />
+            <span>Save</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setDrawerOpen(true)}
+            aria-label="Open navigation menu"
+            aria-expanded={drawerOpen}
+            className="h-10 w-10 rounded-md bg-[#151820] border border-white/12 text-white hover:border-[#00E5FF]/50 flex items-center justify-center shrink-0 cursor-pointer transition-colors"
+          >
+            <Menu className="w-5 h-5" />
+          </button>
+        </div>
       </header>
 
       {/* Mobile Slide-Out Navigation Drawer (< 768px) */}
@@ -242,21 +321,73 @@ export const Header: React.FC<HeaderProps> = ({
                 <Disc3 className="w-5 h-5 text-[#E12B38] shrink-0" />
                 <span>Mastering &amp; DJ Console</span>
               </button>
+
+              <button
+                type="button"
+                onClick={() => navigateAndClose(() => onChangeMode('projects'))}
+                className={`w-full min-h-[48px] px-3.5 py-3 rounded-lg border flex items-center justify-between gap-3 text-left text-sm font-semibold transition-colors cursor-pointer ${
+                  activeMode === 'projects'
+                    ? 'bg-[#00E5FF]/15 border-[#00E5FF]/60 text-white'
+                    : 'bg-[#151820] border-white/[0.08] text-slate-200 hover:border-white/20'
+                }`}
+              >
+                <span className="flex items-center gap-3">
+                  <FolderOpen className="w-5 h-5 text-amber-400 shrink-0" />
+                  <span>Saved Projects Vault</span>
+                </span>
+                <span className="px-2 py-0.5 rounded-full bg-white/10 text-[11px] font-mono-tabular text-slate-200">
+                  {vaultCount}
+                </span>
+              </button>
             </div>
 
             <div className="space-y-2 pt-2 border-t border-white/[0.08]">
               <div className="px-1 text-[10px] font-mono-tabular uppercase tracking-wider text-slate-500">
-                Session &amp; Audio Tools
+                Vault, Alerts &amp; Audio Tools
               </div>
 
               <button
                 type="button"
-                onClick={() => navigateAndClose(onOpenProjects)}
-                className="w-full min-h-[48px] px-3.5 py-3 rounded-lg bg-[#151820] border border-white/[0.08] hover:border-white/20 text-slate-200 flex items-center gap-3 text-left text-sm font-semibold transition-colors cursor-pointer"
+                onClick={() => navigateAndClose(onSaveProjectClick)}
+                className="w-full min-h-[48px] px-3.5 py-3 rounded-lg bg-[#E12B38]/15 border border-[#E12B38]/45 hover:bg-[#E12B38]/25 text-white flex items-center gap-3 text-left text-sm font-semibold transition-colors cursor-pointer"
               >
-                <FolderOpen className="w-5 h-5 text-amber-400 shrink-0" />
-                <span>Saved Projects</span>
+                <BookmarkPlus className="w-5 h-5 text-[#E12B38] shrink-0" />
+                <span>Save Current Project</span>
               </button>
+
+              <button
+                type="button"
+                onClick={() => void onToggleNotifications()}
+                className={`w-full min-h-[48px] px-3.5 py-3 rounded-lg border flex items-center gap-3 text-left text-sm font-semibold transition-colors cursor-pointer ${
+                  notificationsEnabled
+                    ? 'bg-emerald-500/15 border-emerald-400/45 text-emerald-300'
+                    : 'bg-[#151820] border-white/[0.08] hover:border-[#00E5FF]/40 text-slate-200'
+                }`}
+              >
+                {notificationsEnabled ? (
+                  <BellRing className="w-5 h-5 text-emerald-300 shrink-0" />
+                ) : (
+                  <Bell className="w-5 h-5 text-amber-400 shrink-0" />
+                )}
+                <span>
+                  {notificationsEnabled ? 'Notifications Enabled' : 'Enable Notifications'}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => void onTestNotification()}
+                className="w-full min-h-[44px] px-3.5 py-2.5 rounded-lg bg-[#151820] border border-white/[0.08] hover:border-[#00E5FF]/40 text-slate-300 flex items-center gap-3 text-left text-xs font-semibold transition-colors cursor-pointer"
+              >
+                <Send className="w-4 h-4 text-[#00E5FF] shrink-0" />
+                <span>Test Push Notification</span>
+              </button>
+
+              {notificationFeedback && (
+                <div className="px-3 py-2 rounded-lg bg-[#0B0D11] border border-[#00E5FF]/30 text-[11px] text-[#00E5FF]">
+                  {notificationFeedback}
+                </div>
+              )}
 
               <button
                 type="button"
@@ -274,9 +405,9 @@ export const Header: React.FC<HeaderProps> = ({
                 type="button"
                 disabled={isExporting}
                 onClick={() => navigateAndClose(onExportMixdown)}
-                className="w-full min-h-[48px] px-3.5 py-3 rounded-lg bg-[#E12B38]/15 border border-[#E12B38]/40 hover:bg-[#E12B38]/25 text-white flex items-center gap-3 text-left text-sm font-semibold transition-colors disabled:opacity-50 cursor-pointer"
+                className="w-full min-h-[48px] px-3.5 py-3 rounded-lg bg-[#151820] border border-white/[0.08] hover:border-[#E12B38]/40 text-white flex items-center gap-3 text-left text-sm font-semibold transition-colors disabled:opacity-50 cursor-pointer"
               >
-                <Download className="w-5 h-5 text-[#E12B38] shrink-0" />
+                <Download className="w-5 h-5 text-emerald-400 shrink-0" />
                 <span>{isExporting ? 'Rendering Mixdown...' : 'Export Mixdown (.WAV)'}</span>
               </button>
 
@@ -349,4 +480,3 @@ export const Header: React.FC<HeaderProps> = ({
     </>
   );
 };
-
