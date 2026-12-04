@@ -196,6 +196,22 @@ export const StudioView: React.FC<StudioViewProps> = ({
     });
   }, []);
 
+  // Reset playhead and clip selection cleanly when switching or loading a saved project
+  const loadedStudioProjectIdRef = useRef(project.id);
+  useEffect(() => {
+    if (loadedStudioProjectIdRef.current !== project.id) {
+      loadedStudioProjectIdRef.current = project.id;
+      isPlayingRef.current = false;
+      setIsPlaying(false);
+      playheadRef.current = 0;
+      applyPlayheadTransforms(0);
+      setPlayheadSec(0);
+      setActiveStep(0);
+      setSelectedClipRef(null);
+      setSplitPopoverOpen(false);
+    }
+  }, [applyPlayheadTransforms, project.id]);
+
   // Keep selectedTrackId valid & clear empty-timeline notice once clips exist
   const hasAnyClips = project.tracks.some((t) => t.clips.length > 0);
   useEffect(() => {

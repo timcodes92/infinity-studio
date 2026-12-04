@@ -32,6 +32,9 @@ export default function App() {
   const [activeProject, setActiveProject] = useState<StudioProject>(() => initialStarter);
   const [saveModalOpen, setSaveModalOpen] = useState(false);
   const [justSaved, setJustSaved] = useState(false);
+  const [isAppHidden, setIsAppHidden] = useState(
+    () => typeof document !== 'undefined' && document.hidden
+  );
   const justSavedTimerRef = useRef<number | null>(null);
   const [vaultToast, setVaultToast] = useState<string | null>(null);
   const [pendingDeckTrack, setPendingDeckTrack] = useState<{
@@ -81,6 +84,7 @@ export default function App() {
     }, 300);
 
     const pauseAndSuspendAudioForBackground = () => {
+      setIsAppHidden(true);
       globalAudio.pauseAllForBackground();
       void audioHub.suspendContext();
     };
@@ -88,11 +92,17 @@ export default function App() {
     const handleVisibilityChange = () => {
       if (document.hidden || document.visibilityState === 'hidden') {
         pauseAndSuspendAudioForBackground();
+      } else {
+        setIsAppHidden(false);
       }
     };
 
     const handlePageHide = () => {
       pauseAndSuspendAudioForBackground();
+    };
+
+    const handlePageShow = () => {
+      setIsAppHidden(typeof document !== 'undefined' && document.hidden);
     };
 
     const handleSessionUnload = () => {
@@ -103,6 +113,7 @@ export default function App() {
 
     document.addEventListener('visibilitychange', handleVisibilityChange);
     window.addEventListener('pagehide', handlePageHide);
+    window.addEventListener('pageshow', handlePageShow);
     window.addEventListener('beforeunload', handleSessionUnload);
     return () => {
       window.clearTimeout(idleId);
@@ -111,6 +122,7 @@ export default function App() {
       }
       document.removeEventListener('visibilitychange', handleVisibilityChange);
       window.removeEventListener('pagehide', handlePageHide);
+      window.removeEventListener('pageshow', handlePageShow);
       window.removeEventListener('beforeunload', handleSessionUnload);
     };
   }, []);
@@ -490,7 +502,7 @@ export default function App() {
             justSaved={justSaved}
             audioBufferMap={audioBufferMap}
             sharedTracks={sharedTracks}
-            isVisible={activeMode === 'studio'}
+            isVisible={activeMode === 'studio' && !isAppHidden}
             onSaveChanges={handleQuickSaveProject}
             onResolveSharedBuffer={resolveSharedBuffer}
             onUpdateProject={handleUpdateProject}
@@ -504,7 +516,7 @@ export default function App() {
             audioBufferMap={audioBufferMap}
             sharedTracks={sharedTracks}
             onResolveSharedBuffer={resolveSharedBuffer}
-            isVisible={activeMode === 'stems'}
+            isVisible={activeMode === 'stems' && !isAppHidden}
             onUpdateProject={handleUpdateProject}
             onRegisterAudioFile={registerAudioFileToLibrary}
             onSendBufferToDj={(buffer, name, bpm, blobId) => {
@@ -521,7 +533,7 @@ export default function App() {
             sharedTracks={sharedTracks}
             onResolveSharedBuffer={resolveSharedBuffer}
             pendingDeckTrack={pendingDeckTrack}
-            isVisible={activeMode === 'master-dj'}
+            isVisible={activeMode === 'master-dj' && !isAppHidden}
             onClearPendingDeckTrack={() => setPendingDeckTrack(null)}
             onUpdateProject={handleUpdateProject}
             onRegisterAudioFile={registerAudioFileToLibrary}
