@@ -465,6 +465,14 @@ export const MasteringDjView: React.FC<MasteringDjViewProps> = ({
   const stopAllDecks = useCallback(() => {
     deckPlayTokenRef.current.A += 1;
     deckPlayTokenRef.current.B += 1;
+    if (vinylBrakeTimerRef.current.A !== null) {
+      window.clearTimeout(vinylBrakeTimerRef.current.A);
+      vinylBrakeTimerRef.current.A = null;
+    }
+    if (vinylBrakeTimerRef.current.B !== null) {
+      window.clearTimeout(vinylBrakeTimerRef.current.B);
+      vinylBrakeTimerRef.current.B = null;
+    }
     const posA = getLiveDeckPosition('A');
     const posB = getLiveDeckPosition('B');
     stopDeckSource('A');
@@ -700,7 +708,11 @@ export const MasteringDjView: React.FC<MasteringDjViewProps> = ({
     if (ctx.state !== 'running') {
       await audioHub.resumeContext();
     }
-    if (token !== deckPlayTokenRef.current[deck] || deckScrubbingRef.current[deck]) {
+    if (
+      (typeof document !== 'undefined' && document.hidden) ||
+      token !== deckPlayTokenRef.current[deck] ||
+      deckScrubbingRef.current[deck]
+    ) {
       return;
     }
     claimDjOwner(deck);

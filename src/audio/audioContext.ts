@@ -284,7 +284,8 @@ class AudioEngineHub {
       this.ctx = new Ctor({ latencyHint: 'interactive' });
       this.setupMasterBus(this.ctx);
     }
-    if (this.ctx.state === 'suspended') {
+    const isHidden = typeof document !== 'undefined' && document.hidden;
+    if (this.ctx.state === 'suspended' && !isHidden) {
       void this.ctx.resume();
     }
     return this.ctx;
@@ -292,6 +293,9 @@ class AudioEngineHub {
 
   public async resumeContext(): Promise<AudioContext> {
     const ctx = this.getContext();
+    if (typeof document !== 'undefined' && document.hidden) {
+      return ctx;
+    }
     if (ctx.state !== 'running') {
       try {
         await ctx.resume();
@@ -300,6 +304,16 @@ class AudioEngineHub {
       }
     }
     return ctx;
+  }
+
+  public async suspendContext(): Promise<void> {
+    if (this.ctx && this.ctx.state === 'running') {
+      try {
+        await this.ctx.suspend();
+      } catch {
+        // ignore
+      }
+    }
   }
 
   private setupMasterBus(ctx: AudioContext) {

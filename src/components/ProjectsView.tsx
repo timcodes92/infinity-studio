@@ -22,9 +22,11 @@ import { StudioNotificationPermission } from '../utils/studioNotifications';
 interface ProjectsViewProps {
   vaultProjects: StudioProject[];
   activeProject: StudioProject;
+  justSaved?: boolean;
   notificationsEnabled: boolean;
   notificationPermission: StudioNotificationPermission;
   notificationFeedback: string | null;
+  onSaveNow: () => void;
   onOpenSaveModal: () => void;
   onNewBlankSession: () => void;
   onLoadProjectInStudio: (project: StudioProject) => void;
@@ -52,9 +54,11 @@ function formatSavedDate(ts: number): string {
 export const ProjectsView: React.FC<ProjectsViewProps> = ({
   vaultProjects,
   activeProject,
+  justSaved = false,
   notificationsEnabled,
   notificationPermission,
   notificationFeedback,
+  onSaveNow,
   onOpenSaveModal,
   onNewBlankSession,
   onLoadProjectInStudio,
@@ -117,11 +121,33 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
           <div className="flex flex-wrap items-center gap-2.5 shrink-0">
             <button
               type="button"
-              onClick={onOpenSaveModal}
-              className="px-4 py-2 rounded-lg bg-[#00E5FF] hover:bg-[#33EBFF] text-[#0B0D11] text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+              onClick={onSaveNow}
+              className={`px-4 py-2 rounded-lg text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
+                justSaved
+                  ? 'bg-emerald-400 text-[#0B0D11]'
+                  : 'bg-[#00E5FF] hover:bg-[#33EBFF] text-[#0B0D11]'
+              }`}
             >
-              <BookmarkPlus className="w-4 h-4" />
-              <span>Save Current Project</span>
+              {justSaved ? (
+                <>
+                  <Check className="w-4 h-4" />
+                  <span>✓ Saved!</span>
+                </>
+              ) : (
+                <>
+                  <BookmarkPlus className="w-4 h-4" />
+                  <span>Save Current Project</span>
+                </>
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={onOpenSaveModal}
+              className="px-3.5 py-2 rounded-lg bg-[#151820] border border-white/12 hover:border-[#00E5FF]/45 text-slate-200 hover:text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+            >
+              <Edit3 className="w-3.5 h-3.5 text-[#00E5FF]" />
+              <span>Save Copy As...</span>
             </button>
 
             <button
@@ -197,11 +223,24 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
 
           <button
             type="button"
-            onClick={onOpenSaveModal}
-            className="px-3 py-1.5 rounded-md bg-[#E12B38]/15 border border-[#E12B38]/45 hover:bg-[#E12B38]/25 text-white text-xs font-semibold inline-flex items-center gap-1.5 shrink-0 cursor-pointer transition-colors"
+            onClick={onSaveNow}
+            className={`px-3 py-1.5 rounded-md border text-xs font-semibold inline-flex items-center gap-1.5 shrink-0 cursor-pointer transition-colors ${
+              justSaved
+                ? 'bg-emerald-500/20 border-emerald-400/50 text-emerald-300'
+                : 'bg-[#E12B38]/15 border-[#E12B38]/45 hover:bg-[#E12B38]/25 text-white'
+            }`}
           >
-            <BookmarkPlus className="w-3.5 h-3.5 text-[#E12B38]" />
-            <span>{isCurrentActiveInVault ? 'Update Saved Project' : 'Save Session Now'}</span>
+            {justSaved ? (
+              <>
+                <Check className="w-3.5 h-3.5 text-emerald-300" />
+                <span>✓ Saved!</span>
+              </>
+            ) : (
+              <>
+                <BookmarkPlus className="w-3.5 h-3.5 text-[#E12B38]" />
+                <span>{isCurrentActiveInVault ? 'Save Changes' : 'Save Session Now'}</span>
+              </>
+            )}
           </button>
         </div>
 
@@ -222,7 +261,7 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
             <div>
               <button
                 type="button"
-                onClick={onOpenSaveModal}
+                onClick={onSaveNow}
                 className="px-4 py-2 rounded-lg bg-[#00E5FF] hover:bg-[#33EBFF] text-[#0B0D11] text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition-colors"
               >
                 <BookmarkPlus className="w-4 h-4" />

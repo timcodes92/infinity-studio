@@ -44,9 +44,11 @@ import { VocalFxRack } from './VocalFxRack';
 interface StudioViewProps {
   project: StudioProject;
   saveStatus: 'saved' | 'saving';
+  justSaved?: boolean;
   audioBufferMap: React.MutableRefObject<Map<string, AudioBuffer>>;
   sharedTracks: SharedTrackEntry[];
   isVisible?: boolean;
+  onSaveChanges?: () => void;
   onResolveSharedBuffer: (entry: SharedTrackEntry) => Promise<AudioBuffer | null>;
   onUpdateProject: (updater: (prev: StudioProject) => StudioProject) => void;
   onRegisterAudioFile?: (file: File) => Promise<{ entry: SharedTrackEntry; buffer: AudioBuffer }>;
@@ -94,9 +96,11 @@ function formatMmSsTenths(sec: number): string {
 export const StudioView: React.FC<StudioViewProps> = ({
   project,
   saveStatus,
+  justSaved = false,
   audioBufferMap,
   sharedTracks,
   isVisible = true,
+  onSaveChanges,
   onResolveSharedBuffer,
   onUpdateProject,
   onRegisterAudioFile,
@@ -847,6 +851,9 @@ export const StudioView: React.FC<StudioViewProps> = ({
     const ctx = audioHub.getContext();
     if (ctx.state !== 'running') {
       await audioHub.resumeContext();
+    }
+    if (typeof document !== 'undefined' && document.hidden) {
+      return;
     }
 
     const proj = projectRef.current;
@@ -1663,6 +1670,8 @@ export const StudioView: React.FC<StudioViewProps> = ({
         playheadSec={playheadSec}
         isExporting={isExporting}
         saveStatus={saveStatus}
+        justSaved={justSaved}
+        onSaveChanges={onSaveChanges}
         onPlay={handlePlay}
         onPause={handlePause}
         onStop={handleStop}

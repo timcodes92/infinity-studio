@@ -4,6 +4,7 @@ import {
   Bell,
   BellRing,
   BookmarkPlus,
+  Check,
   Disc3,
   Download,
   FolderOpen,
@@ -24,6 +25,7 @@ interface HeaderProps {
   activeMode: StudioMode;
   vaultCount: number;
   isExporting?: boolean;
+  justSaved?: boolean;
   notificationsEnabled: boolean;
   notificationPermission: StudioNotificationPermission;
   notificationFeedback: string | null;
@@ -39,6 +41,7 @@ export const Header: React.FC<HeaderProps> = ({
   activeMode,
   vaultCount,
   isExporting = false,
+  justSaved = false,
   notificationsEnabled,
   notificationPermission,
   notificationFeedback,
@@ -151,10 +154,23 @@ export const Header: React.FC<HeaderProps> = ({
           <button
             type="button"
             onClick={onSaveProjectClick}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded bg-[#E12B38] hover:bg-[#f03846] text-white text-xs font-bold whitespace-nowrap shrink-0 transition-colors cursor-pointer"
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded text-xs font-bold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+              justSaved
+                ? 'bg-emerald-500 text-[#0B0D11]'
+                : 'bg-[#E12B38] hover:bg-[#f03846] text-white'
+            }`}
           >
-            <BookmarkPlus className="w-3.5 h-3.5" />
-            <span>Save Project</span>
+            {justSaved ? (
+              <>
+                <Check className="w-3.5 h-3.5" />
+                <span>Saved!</span>
+              </>
+            ) : (
+              <>
+                <BookmarkPlus className="w-3.5 h-3.5" />
+                <span>Save Project</span>
+              </>
+            )}
           </button>
 
           <button
@@ -216,10 +232,23 @@ export const Header: React.FC<HeaderProps> = ({
           <button
             type="button"
             onClick={onSaveProjectClick}
-            className="h-9 px-2.5 rounded-md bg-[#E12B38] hover:bg-[#f03846] text-white text-xs font-bold inline-flex items-center gap-1 cursor-pointer"
+            className={`h-9 px-2.5 rounded-md text-xs font-bold inline-flex items-center gap-1 cursor-pointer transition-colors ${
+              justSaved
+                ? 'bg-emerald-500 text-[#0B0D11]'
+                : 'bg-[#E12B38] hover:bg-[#f03846] text-white'
+            }`}
           >
-            <BookmarkPlus className="w-3.5 h-3.5" />
-            <span>Save</span>
+            {justSaved ? (
+              <>
+                <Check className="w-3.5 h-3.5" />
+                <span>Saved!</span>
+              </>
+            ) : (
+              <>
+                <BookmarkPlus className="w-3.5 h-3.5" />
+                <span>Save</span>
+              </>
+            )}
           </button>
 
           <button
@@ -345,10 +374,18 @@ export const Header: React.FC<HeaderProps> = ({
               <button
                 type="button"
                 onClick={() => navigateAndClose(onSaveProjectClick)}
-                className="w-full min-h-[48px] px-3.5 py-3 rounded-lg bg-[#E12B38]/15 border border-[#E12B38]/45 hover:bg-[#E12B38]/25 text-white flex items-center gap-3 text-left text-sm font-semibold transition-colors cursor-pointer"
+                className={`w-full min-h-[48px] px-3.5 py-3 rounded-lg border flex items-center gap-3 text-left text-sm font-semibold transition-colors cursor-pointer ${
+                  justSaved
+                    ? 'bg-emerald-500/20 border-emerald-400/50 text-emerald-300'
+                    : 'bg-[#E12B38]/15 border-[#E12B38]/45 hover:bg-[#E12B38]/25 text-white'
+                }`}
               >
-                <BookmarkPlus className="w-5 h-5 text-[#E12B38] shrink-0" />
-                <span>Save Current Project</span>
+                {justSaved ? (
+                  <Check className="w-5 h-5 text-emerald-300 shrink-0" />
+                ) : (
+                  <BookmarkPlus className="w-5 h-5 text-[#E12B38] shrink-0" />
+                )}
+                <span>{justSaved ? '✓ Saved!' : 'Save Current Project'}</span>
               </button>
 
               <button

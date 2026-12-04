@@ -1,5 +1,6 @@
 import React from 'react';
 import {
+  Check,
   Circle,
   Download,
   FastForward,
@@ -7,6 +8,7 @@ import {
   Play,
   Repeat,
   Rewind,
+  Save,
   SkipBack,
   Square,
 } from 'lucide-react';
@@ -20,6 +22,8 @@ interface TransportBarProps {
   playheadSec: number;
   isExporting: boolean;
   saveStatus: 'saved' | 'saving';
+  justSaved?: boolean;
+  onSaveChanges?: () => void;
   onPlay: () => void;
   onPause: () => void;
   onStop: () => void;
@@ -38,6 +42,8 @@ export const TransportBar: React.FC<TransportBarProps> = React.memo(({
   playheadSec,
   isExporting,
   saveStatus,
+  justSaved = false,
+  onSaveChanges,
   onPlay,
   onPause,
   onStop,
@@ -52,8 +58,8 @@ export const TransportBar: React.FC<TransportBarProps> = React.memo(({
 
   return (
     <div className="border-b border-white/[0.08] bg-[#151820]/90 backdrop-blur-md px-3 sm:px-4 lg:px-6 py-2.5 flex flex-wrap items-center justify-between gap-2.5 sm:gap-3 w-full max-w-full">
-      {/* Left: Project Name + Save State */}
-      <div className="flex items-center justify-between sm:justify-start gap-2.5 min-w-0 w-full sm:w-auto">
+      {/* Left: Project Name + Save Changes CTA + Saved Badge */}
+      <div className="flex items-center justify-between sm:justify-start gap-2 min-w-0 w-full sm:w-auto">
         <input
           type="text"
           value={project.name}
@@ -61,8 +67,35 @@ export const TransportBar: React.FC<TransportBarProps> = React.memo(({
           aria-label="Project title"
           className="bg-transparent border border-transparent hover:border-white/15 focus:border-[#00E5FF]/50 focus:outline-none rounded px-2 py-1 text-sm font-display font-semibold text-white flex-1 sm:flex-none sm:w-44 truncate min-w-0"
         />
-        <span className="text-[11px] text-slate-400 font-mono-tabular whitespace-nowrap shrink-0">
-          {saveStatus === 'saving' ? 'Syncing...' : 'Session memory'}
+        {onSaveChanges && (
+          <button
+            type="button"
+            onClick={onSaveChanges}
+            className={`h-7 px-2.5 rounded border text-[11px] font-bold inline-flex items-center gap-1 whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+              justSaved
+                ? 'bg-emerald-500/20 border-emerald-400/50 text-emerald-300'
+                : 'bg-[#00E5FF]/15 border-[#00E5FF]/40 text-[#00E5FF] hover:bg-[#00E5FF]/25'
+            }`}
+          >
+            {justSaved ? (
+              <>
+                <Check className="w-3 h-3" />
+                <span>Saved!</span>
+              </>
+            ) : (
+              <>
+                <Save className="w-3 h-3" />
+                <span>Save Changes</span>
+              </>
+            )}
+          </button>
+        )}
+        <span
+          className={`text-[11px] font-mono-tabular whitespace-nowrap shrink-0 ${
+            justSaved ? 'text-emerald-300 font-semibold' : 'text-slate-400'
+          }`}
+        >
+          {justSaved ? '✓ Saved!' : saveStatus === 'saving' ? 'Syncing...' : 'Vault ready'}
         </span>
       </div>
 

@@ -208,6 +208,22 @@ class GlobalAudioManager {
     this.emit();
   }
 
+  public pauseAllForBackground(): void {
+    if (this.activeOwner) {
+      this.stopOwner(this.activeOwner);
+    }
+    this.stopSourcesForOwner('studio');
+    this.stopSourcesForOwner('stems');
+    this.stopSourcesForOwner('dj');
+    if (this.snapshot.isPlaying) {
+      this.snapshot = {
+        ...this.snapshot,
+        isPlaying: false,
+      };
+      this.emit();
+    }
+  }
+
   public getActiveOwner(): PlaybackOwner | null {
     return this.activeOwner;
   }

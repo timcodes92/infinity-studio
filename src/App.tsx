@@ -31,6 +31,8 @@ export default function App() {
   const [sharedTracks, setSharedTracks] = useState<SharedTrackEntry[]>([]);
   const [activeProject, setActiveProject] = useState<StudioProject>(() => initialStarter);
   const [saveModalOpen, setSaveModalOpen] = useState(false);
+  const [justSaved, setJustSaved] = useState(false);
+  const justSavedTimerRef = useRef<number | null>(null);
   const [vaultToast, setVaultToast] = useState<string | null>(null);
   const [pendingDeckTrack, setPendingDeckTrack] = useState<{
     buffer: AudioBuffer;
@@ -60,22 +62,55 @@ export default function App() {
     }, 3500);
   }, []);
 
-  // Clean up any legacy IndexedDB storage lazily & wipe session buffers on page refresh/close
+  const triggerJustSavedBadge = useCallback(() => {
+    setJustSaved(true);
+    if (justSavedTimerRef.current !== null) {
+      window.clearTimeout(justSavedTimerRef.current);
+    }
+    justSavedTimerRef.current = window.setTimeout(() => {
+      justSavedTimerRef.current = null;
+      setJustSaved(false);
+    }, 2600);
+  }, []);
+
+  // Clean up legacy IndexedDB, suspend/pause audio cleanly on minimize/screen-lock/tab-switch,
+  // and clear session-only buffers on browser close/refresh
   useEffect(() => {
     const idleId = window.setTimeout(() => {
       purgeLegacyIndexedDB();
     }, 300);
 
+    const pauseAndSuspendAudioForBackground = () => {
+      globalAudio.pauseAllForBackground();
+      void audioHub.suspendContext();
+    };
+
+    const handleVisibilityChange = () => {
+      if (document.hidden || document.visibilityState === 'hidden') {
+        pauseAndSuspendAudioForBackground();
+      }
+    };
+
+    const handlePageHide = () => {
+      pauseAndSuspendAudioForBackground();
+    };
+
     const handleSessionUnload = () => {
       globalAudio.stopAll();
+      void audioHub.suspendContext();
       audioBufferMap.current.clear();
     };
 
-    window.addEventListener('pagehide', handleSessionUnload);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    window.addEventListener('pagehide', handlePageHide);
     window.addEventListener('beforeunload', handleSessionUnload);
     return () => {
       window.clearTimeout(idleId);
-      window.removeEventListener('pagehide', handleSessionUnload);
+      if (justSavedTimerRef.current !== null) {
+        window.clearTimeout(justSavedTimerRef.current);
+      }
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      window.removeEventListener('pagehide', handlePageHide);
       window.removeEventListener('beforeunload', handleSessionUnload);
     };
   }, []);
@@ -94,11 +129,13 @@ export default function App() {
     setActiveMode(mode);
   }, []);
 
-  const handleConfirmSaveProject = useCallback(
-    (projectName: string, saveAsNewCopy: boolean) => {
-      const { saved, projects } = saveProjectToVault(activeProject, projectName, {
-        saveAsNewCopy,
-      });
+  const persistProjectToVault = useCallback(
+    (projectName?: string, saveAsNewCopy = false) => {
+      const { saved, projects, ok, trimmedOld } = saveProjectToVault(
+        activeProject,
+        projectName ?? activeProject.name,
+        { saveAsNewCopy }
+      );
       setVaultProjects(projects);
       setActiveProject((prev) => ({
         ...prev,
@@ -106,15 +143,35 @@ export default function App() {
         name: saved.name,
         updatedAt: saved.updatedAt,
       }));
-      setSaveModalOpen(false);
-      showVaultToast(`Project Saved: "${saved.name}" stored in Vault.`);
-      void sendStudioNotification(
-        'Project Saved',
-        `Project Saved: ${saved.name} is safely stored in your vault.`,
-        `project-saved-${saved.id}`
-      );
+      if (ok) {
+        triggerJustSavedBadge();
+        showVaultToast(
+          trimmedOld
+            ? `✓ Saved "${saved.name}" (trimmed older storage items for space).`
+            : `✓ Saved! "${saved.name}" is in Projects Vault.`
+        );
+        void sendStudioNotification(
+          'Project Saved',
+          `Project Saved: ${saved.name} is safely stored in your vault.`,
+          `project-saved-${saved.id}`
+        );
+      } else {
+        showVaultToast('Could not write to browser storage — clear older projects to free space.');
+      }
     },
-    [activeProject, showVaultToast]
+    [activeProject, showVaultToast, triggerJustSavedBadge]
+  );
+
+  const handleQuickSaveProject = useCallback(() => {
+    persistProjectToVault(activeProject.name, false);
+  }, [activeProject.name, persistProjectToVault]);
+
+  const handleConfirmSaveProject = useCallback(
+    (projectName: string, saveAsNewCopy: boolean) => {
+      persistProjectToVault(projectName, saveAsNewCopy);
+      setSaveModalOpen(false);
+    },
+    [persistProjectToVault]
   );
 
   const handleNewBlankSession = useCallback(() => {
@@ -131,6 +188,18 @@ export default function App() {
       globalAudio.stopAll();
       audioHub.stopActivePlayback();
       const restored = JSON.parse(JSON.stringify(proj)) as StudioProject;
+      restored.tracks = restored.tracks.map((tr) => ({
+        ...tr,
+        clips: tr.clips.map((clip) => {
+          if (clip.peaks.length === 0 && clip.audioBlobId) {
+            const buf = audioBufferMap.current.get(clip.audioBlobId);
+            if (buf) {
+              return { ...clip, peaks: computeWaveformPeaks(buf, 80) };
+            }
+          }
+          return clip;
+        }),
+      }));
       setActiveProject(restored);
       setActiveMode('studio');
       showVaultToast(`Loaded "${restored.name}" in Multi-Track Studio.`);
@@ -373,11 +442,12 @@ export default function App() {
         activeMode={activeMode}
         vaultCount={vaultProjects.length}
         isExporting={isExportingDrawer}
+        justSaved={justSaved}
         notificationsEnabled={notificationsEnabled}
         notificationPermission={notificationPermission}
         notificationFeedback={notificationFeedback}
         onChangeMode={handleChangeMode}
-        onSaveProjectClick={() => setSaveModalOpen(true)}
+        onSaveProjectClick={handleQuickSaveProject}
         onToggleNotifications={toggleNotifications}
         onTestNotification={triggerTestNotification}
         onImportAudioClick={() => quickImportInputRef.current?.click()}
@@ -417,9 +487,11 @@ export default function App() {
           <StudioView
             project={activeProject}
             saveStatus="saved"
+            justSaved={justSaved}
             audioBufferMap={audioBufferMap}
             sharedTracks={sharedTracks}
             isVisible={activeMode === 'studio'}
+            onSaveChanges={handleQuickSaveProject}
             onResolveSharedBuffer={resolveSharedBuffer}
             onUpdateProject={handleUpdateProject}
             onRegisterAudioFile={registerAudioFileToLibrary}
@@ -460,9 +532,11 @@ export default function App() {
           <ProjectsView
             vaultProjects={vaultProjects}
             activeProject={activeProject}
+            justSaved={justSaved}
             notificationsEnabled={notificationsEnabled}
             notificationPermission={notificationPermission}
             notificationFeedback={notificationFeedback}
+            onSaveNow={handleQuickSaveProject}
             onOpenSaveModal={() => setSaveModalOpen(true)}
             onNewBlankSession={handleNewBlankSession}
             onLoadProjectInStudio={handleLoadVaultProject}
