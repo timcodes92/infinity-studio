@@ -215,3 +215,36 @@ export function deleteVaultProject(id: string): StudioProject[] {
   const res = writeVault(next);
   return res.projects;
 }
+
+const ACTIVE_SESSION_KEY = 'infinitystudio_active_session_v1';
+
+export function loadActiveSessionSnapshot(): StudioProject | null {
+  try {
+    const raw = localStorage.getItem(ACTIVE_SESSION_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as StudioProject;
+    if (!parsed || typeof parsed.id !== 'string' || !Array.isArray(parsed.tracks)) {
+      return null;
+    }
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+export function saveActiveSessionSnapshot(project: StudioProject): void {
+  const compact = compactProjectForVault(project);
+  try {
+    localStorage.setItem(ACTIVE_SESSION_KEY, JSON.stringify(compact));
+  } catch (err) {
+    if (isQuotaError(err)) {
+      try {
+        const stripped = compactProjectForVault(project, { stripPeaks: true });
+        localStorage.setItem(ACTIVE_SESSION_KEY, JSON.stringify(stripped));
+      } catch {
+        // ignore quota errors on non-critical autosave
+      }
+    }
+  }
+}
+

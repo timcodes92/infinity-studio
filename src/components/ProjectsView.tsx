@@ -98,13 +98,13 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
   const isCurrentActiveInVault = vaultProjects.some((p) => p.id === activeProject.id);
 
   return (
-    <section className="flex-1 bg-[#0B0D11] px-3 sm:px-4 lg:px-6 py-5 sm:py-7 w-full max-w-full overflow-x-hidden">
+    <section className="relative z-10 flex-1 px-3 sm:px-4 lg:px-6 py-5 sm:py-7 w-full max-w-full overflow-x-hidden">
       <div className="max-w-[1440px] mx-auto space-y-6">
         {/* Vault Header */}
-        <div className="rounded-xl bg-[#11141B] border border-white/[0.08] p-4 sm:p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+        <div className="rounded-2xl bg-white/[0.03] backdrop-blur-xl border border-white/10 shadow-[0_12px_36px_rgba(0,0,0,0.45)] p-4 sm:p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
           <div className="space-y-1.5 min-w-0">
-            <div className="flex items-center gap-2.5 flex-wrap">
-              <div className="h-9 w-9 rounded-lg bg-[#00E5FF]/15 border border-[#00E5FF]/40 flex items-center justify-center text-[#00E5FF] shrink-0">
+            <div className="flex items-center gap-3 flex-wrap">
+              <div className="h-10 w-10 rounded-xl bg-[#00E5FF]/15 border border-[#00E5FF]/40 flex items-center justify-center text-[#00E5FF] shrink-0 shadow-[0_0_16px_rgba(0,229,255,0.2)]">
                 <FolderHeart className="w-5 h-5" />
               </div>
               <div>
@@ -122,10 +122,10 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
             <button
               type="button"
               onClick={onSaveNow}
-              className={`px-4 py-2 rounded-lg text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
+              className={`px-4 py-2 rounded-full text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition-all duration-200 active:scale-95 ${
                 justSaved
-                  ? 'bg-emerald-400 text-[#0B0D11]'
-                  : 'bg-[#00E5FF] hover:bg-[#33EBFF] text-[#0B0D11]'
+                  ? 'bg-gradient-to-r from-emerald-400 to-teal-300 text-[#07090E] shadow-[0_0_18px_rgba(52,211,153,0.4)]'
+                  : 'bg-gradient-to-r from-[#00E5FF] to-[#38BDF8] hover:brightness-110 text-[#07090E] shadow-[0_0_18px_rgba(0,229,255,0.3)]'
               }`}
             >
               {justSaved ? (
@@ -144,7 +144,7 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
             <button
               type="button"
               onClick={onOpenSaveModal}
-              className="px-3.5 py-2 rounded-lg bg-[#151820] border border-white/12 hover:border-[#00E5FF]/45 text-slate-200 hover:text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+              className="px-4 py-2 rounded-full bg-white/[0.04] border border-white/10 hover:border-[#00E5FF]/45 text-slate-200 hover:text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-all duration-200 active:scale-95"
             >
               <Edit3 className="w-3.5 h-3.5 text-[#00E5FF]" />
               <span>Save Copy As...</span>
@@ -153,19 +153,19 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
             <button
               type="button"
               onClick={onNewBlankSession}
-              className="px-3.5 py-2 rounded-lg bg-[#151820] border border-white/12 hover:border-white/25 text-slate-200 hover:text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+              className="px-4 py-2 rounded-full bg-white/[0.04] border border-white/10 hover:border-white/25 text-slate-200 hover:text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-all duration-200 active:scale-95"
             >
-              <Plus className="w-4 h-4 text-[#E12B38]" />
+              <Plus className="w-4 h-4 text-[#FF2A5F]" />
               <span>New Blank Session</span>
             </button>
 
             <button
               type="button"
               onClick={() => void onToggleNotifications()}
-              className={`px-3.5 py-2 rounded-lg border text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
+              className={`px-4 py-2 rounded-full border text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-all duration-200 active:scale-95 ${
                 notificationsEnabled
-                  ? 'bg-emerald-500/15 border-emerald-400/45 text-emerald-300 hover:bg-emerald-500/25'
-                  : 'bg-[#151820] border-white/12 text-slate-200 hover:border-[#00E5FF]/50'
+                  ? 'bg-emerald-500/15 border-emerald-400/45 text-emerald-300 hover:bg-emerald-500/25 shadow-[0_0_14px_rgba(52,211,153,0.18)]'
+                  : 'bg-white/[0.04] border-white/10 text-slate-200 hover:border-[#00E5FF]/50'
               }`}
             >
               {notificationsEnabled ? (
@@ -179,7 +179,7 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
             <button
               type="button"
               onClick={() => void onTestNotification()}
-              className="px-3 py-2 rounded-lg bg-[#151820] border border-white/12 hover:border-[#00E5FF]/45 text-slate-300 hover:text-[#00E5FF] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+              className="px-3.5 py-2 rounded-full bg-white/[0.04] border border-white/10 hover:border-[#00E5FF]/45 text-slate-300 hover:text-[#00E5FF] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-all duration-200 active:scale-95"
             >
               <Send className="w-3.5 h-3.5" />
               <span>Test Notification</span>
@@ -189,7 +189,7 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
 
         {/* Notification Status / Feedback Banner */}
         {(notificationFeedback || notificationPermission === 'denied') && (
-          <div className="rounded-lg bg-[#151820] border border-[#00E5FF]/30 px-4 py-2.5 flex items-center justify-between gap-3 text-xs text-slate-200">
+          <div className="rounded-2xl bg-white/[0.03] backdrop-blur-xl border border-[#00E5FF]/35 px-4 py-3 flex items-center justify-between gap-3 text-xs text-slate-200">
             <div className="flex items-center gap-2">
               <BellRing className="w-4 h-4 text-[#00E5FF] shrink-0" />
               <span>
@@ -201,9 +201,9 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
         )}
 
         {/* Active Unsaved Session Banner */}
-        <div className="rounded-xl bg-[#151820]/80 border border-white/[0.08] px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="rounded-2xl bg-white/[0.03] backdrop-blur-xl border border-white/10 px-4 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="flex items-center gap-3 min-w-0">
-            <span className="h-2.5 w-2.5 rounded-full bg-[#00E5FF] shrink-0" />
+            <span className="h-2.5 w-2.5 rounded-full bg-[#00E5FF] shrink-0 shadow-[0_0_10px_#00E5FF]" />
             <div className="min-w-0">
               <div className="text-xs font-semibold text-white truncate">
                 Active Studio Session: <span className="text-[#00E5FF]">{activeProject.name}</span>
@@ -224,10 +224,10 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
           <button
             type="button"
             onClick={onSaveNow}
-            className={`px-3 py-1.5 rounded-md border text-xs font-semibold inline-flex items-center gap-1.5 shrink-0 cursor-pointer transition-colors ${
+            className={`px-3.5 py-1.5 rounded-full border text-xs font-semibold inline-flex items-center gap-1.5 shrink-0 cursor-pointer transition-all duration-200 active:scale-95 ${
               justSaved
                 ? 'bg-emerald-500/20 border-emerald-400/50 text-emerald-300'
-                : 'bg-[#E12B38]/15 border-[#E12B38]/45 hover:bg-[#E12B38]/25 text-white'
+                : 'bg-[#FF2A5F]/15 border-[#FF2A5F]/45 hover:bg-[#FF2A5F]/25 text-white'
             }`}
           >
             {justSaved ? (
@@ -237,7 +237,7 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
               </>
             ) : (
               <>
-                <BookmarkPlus className="w-3.5 h-3.5 text-[#E12B38]" />
+                <BookmarkPlus className="w-3.5 h-3.5 text-[#FF2A5F]" />
                 <span>{isCurrentActiveInVault ? 'Save Changes' : 'Save Session Now'}</span>
               </>
             )}
@@ -246,8 +246,8 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
 
         {/* Vault Project Cards Grid */}
         {vaultProjects.length === 0 ? (
-          <div className="rounded-xl border border-dashed border-white/15 bg-[#11141B]/60 p-8 sm:p-12 text-center space-y-4">
-            <div className="mx-auto h-12 w-12 rounded-xl bg-[#151820] border border-white/10 flex items-center justify-center text-[#00E5FF]">
+          <div className="rounded-2xl border border-dashed border-white/15 bg-white/[0.02] backdrop-blur-xl p-8 sm:p-12 text-center space-y-4">
+            <div className="mx-auto h-12 w-12 rounded-2xl bg-white/[0.04] border border-white/10 flex items-center justify-center text-[#00E5FF]">
               <FolderHeart className="w-6 h-6" />
             </div>
             <div className="max-w-md mx-auto space-y-1.5">
@@ -262,7 +262,7 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
               <button
                 type="button"
                 onClick={onSaveNow}
-                className="px-4 py-2 rounded-lg bg-[#00E5FF] hover:bg-[#33EBFF] text-[#0B0D11] text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+                className="px-5 py-2 rounded-full bg-gradient-to-r from-[#00E5FF] to-[#38BDF8] hover:brightness-110 text-[#07090E] text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition-all duration-200 active:scale-95 shadow-[0_0_18px_rgba(0,229,255,0.3)]"
               >
                 <BookmarkPlus className="w-4 h-4" />
                 <span>Save &ldquo;{activeProject.name}&rdquo;</span>
@@ -280,10 +280,10 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
               return (
                 <article
                   key={proj.id}
-                  className={`rounded-xl bg-[#151820] border p-4 sm:p-5 flex flex-col justify-between gap-4 transition-colors ${
+                  className={`rounded-2xl bg-white/[0.03] backdrop-blur-xl border p-4 sm:p-5 flex flex-col justify-between gap-4 transition-all duration-200 ${
                     isActive
-                      ? 'border-[#00E5FF]/60 shadow-[0_0_24px_rgba(0,229,255,0.08)]'
-                      : 'border-white/[0.08] hover:border-white/20'
+                      ? 'border-[#00E5FF]/55 shadow-[0_12px_36px_rgba(0,0,0,0.45),0_0_24px_rgba(0,229,255,0.14)]'
+                      : 'border-white/10 hover:border-white/25 hover:bg-white/[0.04] shadow-[0_10px_28px_rgba(0,0,0,0.4)]'
                   }`}
                 >
                   {/* Card Top: Title + Rename */}
@@ -308,12 +308,12 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
                                 setRenameDraft('');
                               }
                             }}
-                            className="flex-1 min-w-0 px-2.5 py-1.5 rounded bg-[#0B0D11] border border-[#00E5FF] text-sm font-semibold text-white outline-none"
+                            className="flex-1 min-w-0 px-3 py-1.5 rounded-xl bg-[#07090E]/80 border border-[#00E5FF] text-sm font-semibold text-white outline-none"
                           />
                           <button
                             type="submit"
                             aria-label="Save project name"
-                            className="h-8 w-8 rounded bg-[#00E5FF] text-[#0B0D11] flex items-center justify-center shrink-0 cursor-pointer"
+                            className="h-8 w-8 rounded-full bg-[#00E5FF] text-[#07090E] flex items-center justify-center shrink-0 cursor-pointer"
                           >
                             <Check className="w-4 h-4" />
                           </button>
@@ -321,7 +321,7 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
                             type="button"
                             onClick={() => setRenamingId(null)}
                             aria-label="Cancel rename"
-                            className="h-8 w-8 rounded bg-[#0B0D11] border border-white/10 text-slate-400 hover:text-white flex items-center justify-center shrink-0 cursor-pointer"
+                            className="h-8 w-8 rounded-full bg-[#07090E]/80 border border-white/10 text-slate-400 hover:text-white flex items-center justify-center shrink-0 cursor-pointer"
                           >
                             <X className="w-4 h-4" />
                           </button>
@@ -334,7 +334,7 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
                                 {proj.name}
                               </h3>
                               {isActive && (
-                                <span className="px-1.5 py-0.5 rounded bg-[#00E5FF]/15 border border-[#00E5FF]/40 text-[10px] font-mono-tabular font-bold text-[#00E5FF]">
+                                <span className="px-2 py-0.5 rounded-full bg-[#00E5FF]/15 border border-[#00E5FF]/40 text-[10px] font-mono-tabular font-bold text-[#00E5FF]">
                                   ACTIVE
                                 </span>
                               )}
@@ -349,7 +349,7 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
                     </div>
 
                     {/* Metadata Grid: BPM, Key, Track Count */}
-                    <div className="grid grid-cols-3 gap-2 rounded-lg bg-[#0B0D11] border border-white/[0.06] p-2.5">
+                    <div className="grid grid-cols-3 gap-2 rounded-xl bg-[#07090E]/75 border border-white/10 p-3">
                       <div>
                         <div className="text-[10px] font-mono-tabular uppercase text-slate-500">
                           BPM
@@ -387,11 +387,11 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
                   </div>
 
                   {/* Card Actions: Open / Load, Rename, Export .WAV, Delete */}
-                  <div className="pt-3 border-t border-white/[0.08] grid grid-cols-2 gap-2">
+                  <div className="pt-3 border-t border-white/10 grid grid-cols-2 gap-2">
                     <button
                       type="button"
                       onClick={() => onLoadProjectInStudio(proj)}
-                      className="col-span-2 px-3 py-2 rounded-lg bg-[#E12B38] hover:bg-[#f03846] text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
+                      className="col-span-2 px-4 py-2 rounded-full bg-gradient-to-r from-[#FF2A5F] to-[#E11D48] hover:brightness-110 text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-all duration-200 active:scale-[0.98] shadow-[0_0_16px_rgba(255,42,95,0.28)]"
                     >
                       <AudioLines className="w-3.5 h-3.5" />
                       <span>Open / Load in Studio</span>
@@ -400,7 +400,7 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
                     <button
                       type="button"
                       onClick={() => startRename(proj)}
-                      className="px-2.5 py-2 rounded-lg bg-[#0B0D11] border border-white/10 hover:border-white/25 text-slate-200 hover:text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
+                      className="px-3 py-2 rounded-full bg-[#07090E]/75 border border-white/10 hover:border-white/25 text-slate-200 hover:text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-all duration-200 active:scale-95"
                     >
                       <Edit3 className="w-3.5 h-3.5 text-[#00E5FF]" />
                       <span>Rename</span>
@@ -410,7 +410,7 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
                       type="button"
                       disabled={isExporting}
                       onClick={() => void handleExportCard(proj)}
-                      className="px-2.5 py-2 rounded-lg bg-[#0B0D11] border border-white/10 hover:border-[#00E5FF]/45 text-slate-200 hover:text-[#00E5FF] text-xs font-semibold inline-flex items-center justify-center gap-1.5 disabled:opacity-50 cursor-pointer transition-colors"
+                      className="px-3 py-2 rounded-full bg-[#07090E]/75 border border-white/10 hover:border-[#00E5FF]/45 text-slate-200 hover:text-[#00E5FF] text-xs font-semibold inline-flex items-center justify-center gap-1.5 disabled:opacity-50 cursor-pointer transition-all duration-200 active:scale-95"
                     >
                       <Download className="w-3.5 h-3.5 text-emerald-400" />
                       <span>{isExporting ? 'Exporting...' : 'Export .WAV'}</span>
@@ -419,7 +419,7 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
                     <button
                       type="button"
                       onClick={() => onDeleteProject(proj.id)}
-                      className="col-span-2 px-2.5 py-1.5 rounded-lg bg-[#0B0D11]/80 border border-white/[0.06] hover:border-rose-500/50 hover:bg-rose-500/10 text-slate-400 hover:text-rose-300 text-xs font-medium inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
+                      className="col-span-2 px-3 py-1.5 rounded-full bg-[#07090E]/60 border border-white/[0.08] hover:border-rose-500/50 hover:bg-rose-500/10 text-slate-400 hover:text-rose-300 text-xs font-medium inline-flex items-center justify-center gap-1.5 cursor-pointer transition-all duration-200"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
                       <span>Delete Project</span>

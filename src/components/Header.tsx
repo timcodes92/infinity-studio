@@ -81,7 +81,7 @@ export const Header: React.FC<HeaderProps> = ({
 
   return (
     <>
-      <header className="h-14 border-b border-white/[0.08] bg-[#0B0D11]/95 backdrop-blur-md px-3 sm:px-4 lg:px-6 flex items-center justify-between gap-2 sm:gap-4 lg:gap-6 sticky top-0 z-40 w-full max-w-full">
+      <header className="h-14 border-b border-white/10 bg-[#07090E]/80 backdrop-blur-xl px-3 sm:px-4 lg:px-6 flex items-center justify-between gap-2 sm:gap-4 lg:gap-6 sticky top-0 z-40 w-full max-w-full shadow-[0_4px_24px_rgba(0,0,0,0.45)]">
         {/* Zone 1: Single-line Brand wordmark */}
         <a
           href="#studio"
@@ -89,21 +89,21 @@ export const Header: React.FC<HeaderProps> = ({
             e.preventDefault();
             navigateAndClose(() => onChangeMode('studio'));
           }}
-          className="font-display text-base sm:text-lg font-bold tracking-tight text-white whitespace-nowrap shrink-0 flex items-center gap-2.5"
+          className="font-display text-base sm:text-lg font-bold tracking-tight text-white whitespace-nowrap shrink-0 flex items-center gap-2.5 group"
         >
-          <InfinityLogo className="w-7 h-7 shrink-0 drop-shadow-sm" />
+          <InfinityLogo className="w-7 h-7 shrink-0 drop-shadow-[0_0_10px_rgba(0,229,255,0.22)] transition-transform duration-200 group-hover:scale-105" />
           <span>InfinityStudio</span>
         </a>
 
         {/* Zone 2: Desktop Mode Links (>= 768px) */}
-        <nav className="hidden md:flex flex-1 min-w-0 items-center gap-4 lg:gap-6 overflow-x-auto no-scrollbar">
+        <nav className="hidden md:flex flex-1 min-w-0 items-center gap-1.5 lg:gap-2 overflow-x-auto no-scrollbar">
           <button
             type="button"
             onClick={() => onChangeMode('studio')}
-            className={`text-sm font-medium whitespace-nowrap shrink-0 py-1.5 border-b-2 transition-colors cursor-pointer ${
+            className={`px-3.5 py-1.5 rounded-full text-xs lg:text-sm font-medium whitespace-nowrap shrink-0 border transition-all duration-200 active:scale-95 cursor-pointer ${
               activeMode === 'studio'
-                ? 'text-white border-[#E12B38]'
-                : 'text-slate-400 border-transparent hover:text-white'
+                ? 'bg-[#FF2A5F]/15 border-[#FF2A5F]/50 text-white shadow-[0_0_18px_rgba(255,42,95,0.25)]'
+                : 'border-transparent text-slate-400 hover:text-white hover:bg-white/[0.04]'
             }`}
           >
             Multi-Track Studio
@@ -111,10 +111,10 @@ export const Header: React.FC<HeaderProps> = ({
           <button
             type="button"
             onClick={() => onChangeMode('stems')}
-            className={`text-sm font-medium whitespace-nowrap shrink-0 py-1.5 border-b-2 transition-colors cursor-pointer ${
+            className={`px-3.5 py-1.5 rounded-full text-xs lg:text-sm font-medium whitespace-nowrap shrink-0 border transition-all duration-200 active:scale-95 cursor-pointer ${
               activeMode === 'stems'
-                ? 'text-white border-[#00E5FF]'
-                : 'text-slate-400 border-transparent hover:text-white'
+                ? 'bg-[#00E5FF]/15 border-[#00E5FF]/50 text-white shadow-[0_0_18px_rgba(0,229,255,0.25)]'
+                : 'border-transparent text-slate-400 hover:text-white hover:bg-white/[0.04]'
             }`}
           >
             AI Stem Mixer
@@ -122,10 +122,10 @@ export const Header: React.FC<HeaderProps> = ({
           <button
             type="button"
             onClick={() => onChangeMode('master-dj')}
-            className={`text-sm font-medium whitespace-nowrap shrink-0 py-1.5 border-b-2 transition-colors cursor-pointer ${
+            className={`px-3.5 py-1.5 rounded-full text-xs lg:text-sm font-medium whitespace-nowrap shrink-0 border transition-all duration-200 active:scale-95 cursor-pointer ${
               activeMode === 'master-dj'
-                ? 'text-white border-[#E12B38]'
-                : 'text-slate-400 border-transparent hover:text-white'
+                ? 'bg-[#FF2A5F]/15 border-[#FF2A5F]/50 text-white shadow-[0_0_18px_rgba(255,42,95,0.25)]'
+                : 'border-transparent text-slate-400 hover:text-white hover:bg-white/[0.04]'
             }`}
           >
             Mastering &amp; DJ
@@ -133,10 +133,10 @@ export const Header: React.FC<HeaderProps> = ({
           <button
             type="button"
             onClick={() => onChangeMode('projects')}
-            className={`text-sm font-medium whitespace-nowrap shrink-0 py-1.5 border-b-2 transition-colors inline-flex items-center gap-1.5 cursor-pointer ${
+            className={`px-3.5 py-1.5 rounded-full text-xs lg:text-sm font-medium whitespace-nowrap shrink-0 border transition-all duration-200 active:scale-95 inline-flex items-center gap-1.5 cursor-pointer ${
               activeMode === 'projects'
-                ? 'text-white border-[#00E5FF]'
-                : 'text-slate-400 border-transparent hover:text-white'
+                ? 'bg-[#00E5FF]/15 border-[#00E5FF]/50 text-white shadow-[0_0_18px_rgba(0,229,255,0.25)]'
+                : 'border-transparent text-slate-400 hover:text-white hover:bg-white/[0.04]'
             }`}
           >
             <FolderOpen className="w-3.5 h-3.5" />
@@ -154,10 +154,10 @@ export const Header: React.FC<HeaderProps> = ({
           <button
             type="button"
             onClick={onSaveProjectClick}
-            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded text-xs font-bold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+            className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-bold whitespace-nowrap shrink-0 transition-all duration-200 active:scale-95 cursor-pointer ${
               justSaved
-                ? 'bg-emerald-500 text-[#0B0D11]'
-                : 'bg-[#E12B38] hover:bg-[#f03846] text-white'
+                ? 'bg-gradient-to-r from-emerald-400 to-teal-300 text-[#07090E] shadow-[0_0_18px_rgba(52,211,153,0.4)]'
+                : 'bg-gradient-to-r from-[#FF2A5F] to-[#E11D48] hover:brightness-110 text-white shadow-[0_0_18px_rgba(255,42,95,0.35)]'
             }`}
           >
             {justSaved ? (
@@ -183,10 +183,10 @@ export const Header: React.FC<HeaderProps> = ({
                 ? 'Smart Studio Notifications Enabled (Click to pause)'
                 : 'Enable Web Push Notifications'
             }
-            className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded border text-xs font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border text-xs font-semibold whitespace-nowrap shrink-0 transition-all duration-200 active:scale-95 cursor-pointer backdrop-blur-md ${
               notificationsEnabled
-                ? 'bg-emerald-500/15 border-emerald-400/45 text-emerald-300 hover:bg-emerald-500/25'
-                : 'bg-[#151820] border-white/12 text-slate-200 hover:border-[#00E5FF]/50 hover:text-white'
+                ? 'bg-emerald-500/15 border-emerald-400/45 text-emerald-300 hover:bg-emerald-500/25 shadow-[0_0_14px_rgba(52,211,153,0.18)]'
+                : 'bg-white/[0.04] border-white/10 text-slate-200 hover:border-[#00E5FF]/50 hover:text-white'
             }`}
           >
             {notificationsEnabled ? (
@@ -203,7 +203,7 @@ export const Header: React.FC<HeaderProps> = ({
             <button
               type="button"
               onClick={handleInstallClick}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded bg-[#00E5FF]/10 border border-[#00E5FF]/40 text-[#00E5FF] hover:bg-[#00E5FF]/20 text-xs font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-[#00E5FF]/10 border border-[#00E5FF]/40 text-[#00E5FF] hover:bg-[#00E5FF]/20 text-xs font-semibold whitespace-nowrap shrink-0 transition-all duration-200 active:scale-95 cursor-pointer shadow-[0_0_16px_rgba(0,229,255,0.18)]"
             >
               <Download className="w-3.5 h-3.5" />
               <span className="hidden lg:inline">Install Studio App</span>
@@ -213,7 +213,7 @@ export const Header: React.FC<HeaderProps> = ({
             <button
               type="button"
               onClick={() => onChangeMode('projects')}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded bg-[#151820] border border-white/15 text-slate-200 hover:bg-white/10 text-xs font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-white/[0.04] border border-white/10 text-slate-200 hover:bg-white/10 text-xs font-semibold whitespace-nowrap shrink-0 transition-all duration-200 active:scale-95 cursor-pointer"
             >
               <FolderOpen className="w-3.5 h-3.5" />
               <span className="hidden lg:inline">Projects Vault</span>
@@ -221,7 +221,7 @@ export const Header: React.FC<HeaderProps> = ({
           )}
 
           {notificationFeedback && (
-            <div className="absolute right-0 top-12 z-50 px-3 py-1.5 rounded-md bg-[#151820] border border-[#00E5FF]/45 text-[11px] font-medium text-white shadow-xl whitespace-nowrap">
+            <div className="absolute right-0 top-12 z-50 px-3.5 py-2 rounded-2xl bg-[#0D111A]/95 backdrop-blur-xl border border-[#00E5FF]/45 text-[11px] font-medium text-white shadow-[0_12px_28px_rgba(0,0,0,0.65)] whitespace-nowrap">
               {notificationFeedback}
             </div>
           )}
@@ -232,10 +232,10 @@ export const Header: React.FC<HeaderProps> = ({
           <button
             type="button"
             onClick={onSaveProjectClick}
-            className={`h-9 px-2.5 rounded-md text-xs font-bold inline-flex items-center gap-1 cursor-pointer transition-colors ${
+            className={`h-9 px-3 rounded-full text-xs font-bold inline-flex items-center gap-1 cursor-pointer transition-all duration-200 active:scale-95 ${
               justSaved
-                ? 'bg-emerald-500 text-[#0B0D11]'
-                : 'bg-[#E12B38] hover:bg-[#f03846] text-white'
+                ? 'bg-gradient-to-r from-emerald-400 to-teal-300 text-[#07090E] shadow-[0_0_14px_rgba(52,211,153,0.4)]'
+                : 'bg-gradient-to-r from-[#FF2A5F] to-[#E11D48] hover:brightness-110 text-white shadow-[0_0_16px_rgba(255,42,95,0.35)]'
             }`}
           >
             {justSaved ? (
@@ -256,7 +256,7 @@ export const Header: React.FC<HeaderProps> = ({
             onClick={() => setDrawerOpen(true)}
             aria-label="Open navigation menu"
             aria-expanded={drawerOpen}
-            className="h-10 w-10 rounded-md bg-[#151820] border border-white/12 text-white hover:border-[#00E5FF]/50 flex items-center justify-center shrink-0 cursor-pointer transition-colors"
+            className="h-10 w-10 rounded-full bg-white/[0.04] backdrop-blur-md border border-white/10 text-white hover:border-[#00E5FF]/50 flex items-center justify-center shrink-0 cursor-pointer transition-all duration-200 active:scale-95"
           >
             <Menu className="w-5 h-5" />
           </button>
@@ -273,21 +273,21 @@ export const Header: React.FC<HeaderProps> = ({
         {/* Backdrop */}
         <div
           onClick={() => setDrawerOpen(false)}
-          className="absolute inset-0 bg-black/75 backdrop-blur-xs"
+          className="absolute inset-0 bg-[#05070B]/75 backdrop-blur-md"
         />
 
         {/* Slide-out Panel */}
         <aside
-          className={`absolute top-0 right-0 bottom-0 w-[85vw] max-w-[320px] bg-[#11141B] border-l border-white/12 shadow-2xl flex flex-col transition-transform duration-200 ease-out ${
+          className={`absolute top-0 right-0 bottom-0 w-[85vw] max-w-[320px] rounded-l-3xl bg-[#0D111A]/95 backdrop-blur-2xl border-l border-white/10 shadow-[0_0_48px_rgba(0,0,0,0.75)] flex flex-col transition-transform duration-200 ease-out ${
             drawerOpen ? 'translate-x-0' : 'translate-x-full'
           }`}
         >
           {/* Drawer Header */}
-          <div className="h-14 px-4 border-b border-white/[0.08] flex items-center justify-between shrink-0">
+          <div className="h-14 px-4 border-b border-white/10 flex items-center justify-between shrink-0">
             <div className="flex items-center gap-2.5">
               <InfinityLogo className="w-7 h-7 shrink-0" />
               <span className="font-display text-base font-bold text-white">InfinityStudio</span>
-              <span className="px-1.5 py-0.5 rounded-xs bg-[#00E5FF]/15 border border-[#00E5FF]/35 text-[9px] font-mono-tabular font-bold text-[#00E5FF]">
+              <span className="px-2 py-0.5 rounded-full bg-[#00E5FF]/15 border border-[#00E5FF]/35 text-[9px] font-mono-tabular font-bold text-[#00E5FF]">
                 PRO
               </span>
             </div>
@@ -295,7 +295,7 @@ export const Header: React.FC<HeaderProps> = ({
               type="button"
               onClick={() => setDrawerOpen(false)}
               aria-label="Close navigation menu"
-              className="h-9 w-9 rounded-md bg-[#151820] border border-white/10 text-slate-300 hover:text-white flex items-center justify-center cursor-pointer"
+              className="h-9 w-9 rounded-full bg-white/[0.05] border border-white/10 text-slate-300 hover:text-white flex items-center justify-center cursor-pointer transition-all duration-200 active:scale-95"
             >
               <X className="w-4 h-4" />
             </button>
@@ -311,23 +311,23 @@ export const Header: React.FC<HeaderProps> = ({
               <button
                 type="button"
                 onClick={() => navigateAndClose(() => onChangeMode('studio'))}
-                className={`w-full min-h-[48px] px-3.5 py-3 rounded-lg border flex items-center gap-3 text-left text-sm font-semibold transition-colors cursor-pointer ${
+                className={`w-full min-h-[48px] px-4 py-3 rounded-2xl border flex items-center gap-3 text-left text-sm font-semibold transition-all duration-200 active:scale-[0.99] cursor-pointer ${
                   activeMode === 'studio'
-                    ? 'bg-[#E12B38]/15 border-[#E12B38]/60 text-white'
-                    : 'bg-[#151820] border-white/[0.08] text-slate-200 hover:border-white/20'
+                    ? 'bg-[#FF2A5F]/15 border-[#FF2A5F]/60 text-white shadow-[0_0_18px_rgba(255,42,95,0.2)]'
+                    : 'bg-white/[0.03] border-white/10 text-slate-200 hover:border-white/20'
                 }`}
               >
-                <AudioLines className="w-5 h-5 text-[#E12B38] shrink-0" />
+                <AudioLines className="w-5 h-5 text-[#FF2A5F] shrink-0" />
                 <span>Multi-Track Studio</span>
               </button>
 
               <button
                 type="button"
                 onClick={() => navigateAndClose(() => onChangeMode('stems'))}
-                className={`w-full min-h-[48px] px-3.5 py-3 rounded-lg border flex items-center gap-3 text-left text-sm font-semibold transition-colors cursor-pointer ${
+                className={`w-full min-h-[48px] px-4 py-3 rounded-2xl border flex items-center gap-3 text-left text-sm font-semibold transition-all duration-200 active:scale-[0.99] cursor-pointer ${
                   activeMode === 'stems'
-                    ? 'bg-[#00E5FF]/15 border-[#00E5FF]/60 text-white'
-                    : 'bg-[#151820] border-white/[0.08] text-slate-200 hover:border-white/20'
+                    ? 'bg-[#00E5FF]/15 border-[#00E5FF]/60 text-white shadow-[0_0_18px_rgba(0,229,255,0.2)]'
+                    : 'bg-white/[0.03] border-white/10 text-slate-200 hover:border-white/20'
                 }`}
               >
                 <Layers className="w-5 h-5 text-[#00E5FF] shrink-0" />
@@ -337,23 +337,23 @@ export const Header: React.FC<HeaderProps> = ({
               <button
                 type="button"
                 onClick={() => navigateAndClose(() => onChangeMode('master-dj'))}
-                className={`w-full min-h-[48px] px-3.5 py-3 rounded-lg border flex items-center gap-3 text-left text-sm font-semibold transition-colors cursor-pointer ${
+                className={`w-full min-h-[48px] px-4 py-3 rounded-2xl border flex items-center gap-3 text-left text-sm font-semibold transition-all duration-200 active:scale-[0.99] cursor-pointer ${
                   activeMode === 'master-dj'
-                    ? 'bg-[#E12B38]/15 border-[#E12B38]/60 text-white'
-                    : 'bg-[#151820] border-white/[0.08] text-slate-200 hover:border-white/20'
+                    ? 'bg-[#FF2A5F]/15 border-[#FF2A5F]/60 text-white shadow-[0_0_18px_rgba(255,42,95,0.2)]'
+                    : 'bg-white/[0.03] border-white/10 text-slate-200 hover:border-white/20'
                 }`}
               >
-                <Disc3 className="w-5 h-5 text-[#E12B38] shrink-0" />
+                <Disc3 className="w-5 h-5 text-[#FF2A5F] shrink-0" />
                 <span>Mastering &amp; DJ Console</span>
               </button>
 
               <button
                 type="button"
                 onClick={() => navigateAndClose(() => onChangeMode('projects'))}
-                className={`w-full min-h-[48px] px-3.5 py-3 rounded-lg border flex items-center justify-between gap-3 text-left text-sm font-semibold transition-colors cursor-pointer ${
+                className={`w-full min-h-[48px] px-4 py-3 rounded-2xl border flex items-center justify-between gap-3 text-left text-sm font-semibold transition-all duration-200 active:scale-[0.99] cursor-pointer ${
                   activeMode === 'projects'
-                    ? 'bg-[#00E5FF]/15 border-[#00E5FF]/60 text-white'
-                    : 'bg-[#151820] border-white/[0.08] text-slate-200 hover:border-white/20'
+                    ? 'bg-[#00E5FF]/15 border-[#00E5FF]/60 text-white shadow-[0_0_18px_rgba(0,229,255,0.2)]'
+                    : 'bg-white/[0.03] border-white/10 text-slate-200 hover:border-white/20'
                 }`}
               >
                 <span className="flex items-center gap-3">
@@ -366,7 +366,7 @@ export const Header: React.FC<HeaderProps> = ({
               </button>
             </div>
 
-            <div className="space-y-2 pt-2 border-t border-white/[0.08]">
+            <div className="space-y-2 pt-3 border-t border-white/10">
               <div className="px-1 text-[10px] font-mono-tabular uppercase tracking-wider text-slate-500">
                 Vault, Alerts &amp; Audio Tools
               </div>
@@ -374,16 +374,16 @@ export const Header: React.FC<HeaderProps> = ({
               <button
                 type="button"
                 onClick={() => navigateAndClose(onSaveProjectClick)}
-                className={`w-full min-h-[48px] px-3.5 py-3 rounded-lg border flex items-center gap-3 text-left text-sm font-semibold transition-colors cursor-pointer ${
+                className={`w-full min-h-[48px] px-4 py-3 rounded-2xl border flex items-center gap-3 text-left text-sm font-semibold transition-all duration-200 active:scale-[0.99] cursor-pointer ${
                   justSaved
                     ? 'bg-emerald-500/20 border-emerald-400/50 text-emerald-300'
-                    : 'bg-[#E12B38]/15 border-[#E12B38]/45 hover:bg-[#E12B38]/25 text-white'
+                    : 'bg-[#FF2A5F]/15 border-[#FF2A5F]/45 hover:bg-[#FF2A5F]/25 text-white'
                 }`}
               >
                 {justSaved ? (
                   <Check className="w-5 h-5 text-emerald-300 shrink-0" />
                 ) : (
-                  <BookmarkPlus className="w-5 h-5 text-[#E12B38] shrink-0" />
+                  <BookmarkPlus className="w-5 h-5 text-[#FF2A5F] shrink-0" />
                 )}
                 <span>{justSaved ? '✓ Saved!' : 'Save Current Project'}</span>
               </button>
@@ -391,10 +391,10 @@ export const Header: React.FC<HeaderProps> = ({
               <button
                 type="button"
                 onClick={() => void onToggleNotifications()}
-                className={`w-full min-h-[48px] px-3.5 py-3 rounded-lg border flex items-center gap-3 text-left text-sm font-semibold transition-colors cursor-pointer ${
+                className={`w-full min-h-[48px] px-4 py-3 rounded-2xl border flex items-center gap-3 text-left text-sm font-semibold transition-all duration-200 active:scale-[0.99] cursor-pointer ${
                   notificationsEnabled
                     ? 'bg-emerald-500/15 border-emerald-400/45 text-emerald-300'
-                    : 'bg-[#151820] border-white/[0.08] hover:border-[#00E5FF]/40 text-slate-200'
+                    : 'bg-white/[0.03] border-white/10 hover:border-[#00E5FF]/40 text-slate-200'
                 }`}
               >
                 {notificationsEnabled ? (
@@ -410,14 +410,14 @@ export const Header: React.FC<HeaderProps> = ({
               <button
                 type="button"
                 onClick={() => void onTestNotification()}
-                className="w-full min-h-[44px] px-3.5 py-2.5 rounded-lg bg-[#151820] border border-white/[0.08] hover:border-[#00E5FF]/40 text-slate-300 flex items-center gap-3 text-left text-xs font-semibold transition-colors cursor-pointer"
+                className="w-full min-h-[44px] px-4 py-2.5 rounded-2xl bg-white/[0.03] border border-white/10 hover:border-[#00E5FF]/40 text-slate-300 flex items-center gap-3 text-left text-xs font-semibold transition-all duration-200 active:scale-[0.99] cursor-pointer"
               >
                 <Send className="w-4 h-4 text-[#00E5FF] shrink-0" />
                 <span>Test Push Notification</span>
               </button>
 
               {notificationFeedback && (
-                <div className="px-3 py-2 rounded-lg bg-[#0B0D11] border border-[#00E5FF]/30 text-[11px] text-[#00E5FF]">
+                <div className="px-3.5 py-2.5 rounded-2xl bg-[#07090E]/80 border border-[#00E5FF]/30 text-[11px] text-[#00E5FF]">
                   {notificationFeedback}
                 </div>
               )}
@@ -428,7 +428,7 @@ export const Header: React.FC<HeaderProps> = ({
                   setDrawerOpen(false);
                   onImportAudioClick();
                 }}
-                className="w-full min-h-[48px] px-3.5 py-3 rounded-lg bg-[#151820] border border-white/[0.08] hover:border-[#00E5FF]/40 text-slate-200 flex items-center gap-3 text-left text-sm font-semibold transition-colors cursor-pointer"
+                className="w-full min-h-[48px] px-4 py-3 rounded-2xl bg-white/[0.03] border border-white/10 hover:border-[#00E5FF]/40 text-slate-200 flex items-center gap-3 text-left text-sm font-semibold transition-all duration-200 active:scale-[0.99] cursor-pointer"
               >
                 <Upload className="w-5 h-5 text-[#00E5FF] shrink-0" />
                 <span>Import Song / Beat (.mp3/.wav)</span>
@@ -438,7 +438,7 @@ export const Header: React.FC<HeaderProps> = ({
                 type="button"
                 disabled={isExporting}
                 onClick={() => navigateAndClose(onExportMixdown)}
-                className="w-full min-h-[48px] px-3.5 py-3 rounded-lg bg-[#151820] border border-white/[0.08] hover:border-[#E12B38]/40 text-white flex items-center gap-3 text-left text-sm font-semibold transition-colors disabled:opacity-50 cursor-pointer"
+                className="w-full min-h-[48px] px-4 py-3 rounded-2xl bg-white/[0.03] border border-white/10 hover:border-[#FF2A5F]/40 text-white flex items-center gap-3 text-left text-sm font-semibold transition-all duration-200 active:scale-[0.99] disabled:opacity-50 cursor-pointer"
               >
                 <Download className="w-5 h-5 text-emerald-400 shrink-0" />
                 <span>{isExporting ? 'Rendering Mixdown...' : 'Export Mixdown (.WAV)'}</span>
@@ -447,7 +447,7 @@ export const Header: React.FC<HeaderProps> = ({
               <button
                 type="button"
                 onClick={() => void handleInstallClick()}
-                className="w-full min-h-[48px] px-3.5 py-3 rounded-lg bg-[#00E5FF]/10 border border-[#00E5FF]/40 hover:bg-[#00E5FF]/20 text-[#00E5FF] flex items-center gap-3 text-left text-sm font-semibold transition-colors cursor-pointer"
+                className="w-full min-h-[48px] px-4 py-3 rounded-2xl bg-[#00E5FF]/10 border border-[#00E5FF]/40 hover:bg-[#00E5FF]/20 text-[#00E5FF] flex items-center gap-3 text-left text-sm font-semibold transition-all duration-200 active:scale-[0.99] cursor-pointer shadow-[0_0_16px_rgba(0,229,255,0.15)]"
               >
                 <Smartphone className="w-5 h-5 shrink-0" />
                 <span>{isInstalled ? 'App Installed (Offline Ready)' : 'Install App'}</span>
@@ -456,7 +456,7 @@ export const Header: React.FC<HeaderProps> = ({
           </div>
 
           {/* Drawer Footer */}
-          <div className="p-4 border-t border-white/[0.08] flex items-center justify-between text-[11px] text-slate-400">
+          <div className="p-4 border-t border-white/10 flex items-center justify-between text-[11px] text-slate-400">
             <span className="inline-flex items-center gap-1.5">
               <Sliders className="w-3.5 h-3.5 text-[#00E5FF]" />
               <span>All Pro Features Unlocked</span>
@@ -466,14 +466,14 @@ export const Header: React.FC<HeaderProps> = ({
       </div>
 
       {showInstallModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-xs p-4">
-          <div className="w-full max-w-md rounded-lg bg-[#151820] border border-white/12 p-6 shadow-2xl">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#05070B]/75 backdrop-blur-md p-4">
+          <div className="w-full max-w-md rounded-2xl bg-[#0D111A]/95 backdrop-blur-2xl border border-white/10 p-6 shadow-[0_24px_64px_rgba(0,0,0,0.75)]">
             <div className="flex items-center justify-between mb-4">
               <h3 className="font-display text-lg font-bold text-white">Install InfinityStudio PWA</h3>
               <button
                 type="button"
                 onClick={() => setShowInstallModal(false)}
-                className="p-1 text-slate-400 hover:text-white cursor-pointer"
+                className="h-8 w-8 rounded-full bg-white/[0.04] border border-white/10 text-slate-400 hover:text-white flex items-center justify-center cursor-pointer transition-colors"
                 aria-label="Close install dialog"
               >
                 <X className="w-4 h-4" />
@@ -502,7 +502,7 @@ export const Header: React.FC<HeaderProps> = ({
               <button
                 type="button"
                 onClick={() => setShowInstallModal(false)}
-                className="px-4 py-2 rounded bg-[#00E5FF] text-[#0B0D11] text-xs font-bold hover:bg-[#33EBFF] transition-colors cursor-pointer"
+                className="px-5 py-2 rounded-full bg-gradient-to-r from-[#00E5FF] to-[#38BDF8] text-[#07090E] text-xs font-bold hover:brightness-110 transition-all duration-200 active:scale-95 cursor-pointer shadow-[0_0_16px_rgba(0,229,255,0.3)]"
               >
                 Got it
               </button>

@@ -55,12 +55,12 @@ const DrumStepRow: React.FC<DrumStepRowProps> = React.memo(
         }`}
       >
         {/* Voice Trigger + Per-Row Mute & Volume */}
-        <div className="bg-[#0B0D11] border border-white/10 rounded px-1.5 py-1 flex items-center gap-1.5 min-w-0">
+        <div className="bg-[#07090E]/75 border border-white/10 rounded-xl px-2 py-1 flex items-center gap-1.5 min-w-0">
           <button
             type="button"
             onClick={() => onAudition(row.id, volume)}
             title={`Audition ${row.label}`}
-            className="text-left flex-1 min-w-0 hover:text-[#00E5FF] text-[11px] font-medium text-slate-200 flex items-center justify-between gap-1 cursor-pointer truncate"
+            className="text-left flex-1 min-w-0 hover:text-[#00E5FF] text-[11px] font-medium text-slate-200 flex items-center justify-between gap-1 cursor-pointer truncate transition-colors"
           >
             <span className="truncate">{row.label}</span>
             <span className="font-mono-tabular text-[9px] text-slate-500 shrink-0">{row.short}</span>
@@ -71,10 +71,10 @@ const DrumStepRow: React.FC<DrumStepRowProps> = React.memo(
             onClick={() => onToggleMute(row.id)}
             title={muted ? `Unmute ${row.label}` : `Mute ${row.label}`}
             aria-label={`${muted ? 'Unmute' : 'Mute'} ${row.label}`}
-            className={`w-5 h-5 rounded-xs text-[10px] font-bold shrink-0 cursor-pointer transition-colors ${
+            className={`w-5 h-5 rounded-full text-[10px] font-bold shrink-0 cursor-pointer transition-all duration-200 active:scale-90 ${
               muted
-                ? 'bg-amber-500 text-[#0B0D11]'
-                : 'bg-[#151820] border border-white/10 text-slate-400 hover:text-white'
+                ? 'bg-amber-400 text-[#07090E] shadow-[0_0_10px_rgba(251,191,36,0.4)]'
+                : 'bg-white/[0.05] border border-white/10 text-slate-400 hover:text-white'
             }`}
           >
             M
@@ -103,15 +103,15 @@ const DrumStepRow: React.FC<DrumStepRowProps> = React.memo(
               type="button"
               onClick={() => onToggleCell(row.id, idx, volume)}
               aria-label={`${row.label} step ${idx + 1}`}
-              className={`h-8 rounded-sm border transition-colors cursor-pointer ${
+              className={`h-8 rounded-lg border transition-all duration-200 active:scale-95 cursor-pointer ${
                 active
                   ? isLowVoice
-                    ? 'bg-[#E12B38] border-[#FF5A65] shadow-[0_0_8px_rgba(225,43,56,0.35)]'
-                    : 'bg-[#00E5FF] border-[#7AF2FF] shadow-[0_0_8px_rgba(0,229,255,0.3)]'
+                    ? 'bg-gradient-to-b from-[#FF4D79] to-[#E11D48] border-[#FF7A9C] shadow-[0_0_14px_rgba(255,42,95,0.45)]'
+                    : 'bg-gradient-to-b from-[#33ECFF] to-[#00C4E0] border-[#8CF5FF] shadow-[0_0_14px_rgba(0,229,255,0.4)]'
                   : beatGroup
-                    ? 'bg-[#1D2230] border-white/[0.06] hover:border-white/20'
-                    : 'bg-[#12151D] border-white/[0.05] hover:border-white/20'
-              } ${isCurrent ? 'ring-2 ring-white/85' : ''}`}
+                    ? 'bg-white/[0.06] border-white/10 hover:border-white/25 hover:bg-white/[0.09]'
+                    : 'bg-white/[0.02] border-white/[0.07] hover:border-white/25 hover:bg-white/[0.05]'
+              } ${isCurrent ? 'ring-2 ring-white shadow-[0_0_14px_rgba(255,255,255,0.65)]' : ''}`}
             />
           );
         })}
@@ -240,16 +240,16 @@ export const DrumMachineRack: React.FC<DrumMachineRackProps> = React.memo(
               value={track.drumKit}
               onChange={(e) => handleKitChange(e.target.value as DrumKitId)}
               aria-label="Drum Kit Genre"
-              className="bg-[#0B0D11] border border-white/15 rounded px-2.5 py-1 text-xs font-medium text-white focus:outline-none focus:border-[#00E5FF] cursor-pointer max-w-full"
+              className="bg-[#07090E]/80 border border-white/15 rounded-full px-3.5 py-1 text-xs font-medium text-white focus:outline-none focus:border-[#00E5FF] cursor-pointer max-w-full"
             >
               {DRUM_KITS.map((kit) => (
-                <option key={kit.id} value={kit.id} className="bg-[#151820]">
+                <option key={kit.id} value={kit.id} className="bg-[#0D111A]">
                   {kit.label} · {kit.region}
                 </option>
               ))}
             </select>
 
-            <div className="flex items-center gap-2 bg-[#0B0D11] border border-white/10 rounded px-2.5 py-1">
+            <div className="flex items-center gap-2 bg-[#07090E]/80 border border-white/10 rounded-full px-3 py-1">
               <span className="text-[11px] text-slate-400">Swing</span>
               <input
                 type="range"
@@ -271,7 +271,7 @@ export const DrumMachineRack: React.FC<DrumMachineRackProps> = React.memo(
             <button
               type="button"
               onClick={handleLoadGroove}
-              className="px-2.5 py-1.5 rounded bg-white/5 hover:bg-white/10 border border-white/10 text-xs font-medium text-slate-200 inline-flex items-center gap-1.5 cursor-pointer"
+              className="px-3 py-1.5 rounded-full bg-white/[0.04] hover:bg-white/[0.09] border border-white/10 text-xs font-medium text-slate-200 inline-flex items-center gap-1.5 transition-all duration-200 active:scale-95 cursor-pointer"
             >
               <Sparkles className="w-3.5 h-3.5 text-[#00E5FF]" />
               <span>Load Genre Groove</span>
@@ -279,7 +279,7 @@ export const DrumMachineRack: React.FC<DrumMachineRackProps> = React.memo(
             <button
               type="button"
               onClick={handleClear}
-              className="px-2.5 py-1.5 rounded bg-white/5 hover:bg-white/10 border border-white/10 text-xs font-medium text-slate-300 inline-flex items-center gap-1.5 cursor-pointer"
+              className="px-3 py-1.5 rounded-full bg-white/[0.04] hover:bg-white/[0.09] border border-white/10 text-xs font-medium text-slate-300 inline-flex items-center gap-1.5 transition-all duration-200 active:scale-95 cursor-pointer"
             >
               <RotateCcw className="w-3.5 h-3.5" />
               <span>Clear</span>
@@ -287,10 +287,10 @@ export const DrumMachineRack: React.FC<DrumMachineRackProps> = React.memo(
             <button
               type="button"
               onClick={handleSendToTimeline}
-              className={`px-3 py-1.5 rounded text-xs font-bold inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
+              className={`px-4 py-1.5 rounded-full text-xs font-bold inline-flex items-center gap-1.5 transition-all duration-200 active:scale-95 cursor-pointer ${
                 sentFeedback
-                  ? 'bg-emerald-400 text-[#0B0D11]'
-                  : 'bg-[#00E5FF] hover:bg-[#33EBFF] text-[#0B0D11]'
+                  ? 'bg-gradient-to-r from-emerald-400 to-teal-300 text-[#07090E] shadow-[0_0_16px_rgba(52,211,153,0.4)]'
+                  : 'bg-gradient-to-r from-[#00E5FF] to-[#38BDF8] hover:brightness-110 text-[#07090E] shadow-[0_0_18px_rgba(0,229,255,0.3)]'
               }`}
             >
               {sentFeedback ? <Check className="w-3.5 h-3.5" /> : <Layers className="w-3.5 h-3.5" />}
@@ -303,7 +303,7 @@ export const DrumMachineRack: React.FC<DrumMachineRackProps> = React.memo(
           <div className="min-w-[760px] space-y-1.5">
             {/* Step Numbers Header */}
             <div className="grid grid-cols-[205px_repeat(16,minmax(0,1fr))] gap-1 items-center">
-              <div className="flex items-center justify-between text-[10px] font-mono-tabular text-slate-500 uppercase px-1.5">
+              <div className="flex items-center justify-between text-[10px] font-mono-tabular text-slate-500 uppercase px-2">
                 <span>Voice</span>
                 <span>Mute / Vol</span>
               </div>
@@ -313,9 +313,9 @@ export const DrumMachineRack: React.FC<DrumMachineRackProps> = React.memo(
                 return (
                   <div
                     key={s}
-                    className={`text-center font-mono-tabular text-[10px] py-0.5 rounded-xs ${
+                    className={`text-center font-mono-tabular text-[10px] py-0.5 rounded-full transition-colors ${
                       isCurrent
-                        ? 'bg-[#00E5FF] text-[#0B0D11] font-bold'
+                        ? 'bg-[#00E5FF] text-[#07090E] font-bold shadow-[0_0_10px_rgba(0,229,255,0.5)]'
                         : isQuarter
                           ? 'text-slate-300 font-semibold'
                           : 'text-slate-500'

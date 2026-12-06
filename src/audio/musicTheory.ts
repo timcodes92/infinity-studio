@@ -84,7 +84,7 @@ export function formatBarsBeatsTime(seconds: number, bpm: number): {
   };
 }
 
-export function computeWaveformPeaks(buffer: AudioBuffer, targetBuckets = 160): number[] {
+export function computeWaveformPeaks(buffer: AudioBuffer, targetBuckets = 320): number[] {
   const ch0 = buffer.getChannelData(0);
   const ch1 = buffer.numberOfChannels > 1 ? buffer.getChannelData(1) : ch0;
   const len = ch0.length;
@@ -95,12 +95,18 @@ export function computeWaveformPeaks(buffer: AudioBuffer, targetBuckets = 160): 
     const start = i * step;
     const end = Math.min(len, start + step);
     let max = 0;
-    const stride = Math.max(1, Math.floor((end - start) / 64));
+    let sumSq = 0;
+    let samples = 0;
+    const stride = Math.max(1, Math.floor((end - start) / 96));
     for (let j = start; j < end; j += stride) {
       const val = Math.max(Math.abs(ch0[j]), Math.abs(ch1[j]));
       if (val > max) max = val;
+      sumSq += val * val;
+      samples += 1;
     }
-    peaks.push(Math.min(1, max));
+    const rms = samples > 0 ? Math.sqrt(sumSq / samples) : 0;
+    const dynamic = max * 0.68 + Math.min(1, rms * 1.75) * 0.32;
+    peaks.push(Math.min(1, dynamic));
   }
   return peaks;
 }

@@ -194,20 +194,20 @@ export const VirtualSynthRack: React.FC<VirtualSynthRackProps> = ({
               }
             }}
             aria-label="Synth Preset"
-            className="bg-[#0B0D11] border border-white/15 rounded px-2.5 py-1 text-xs font-medium text-white focus:outline-none focus:border-[#00E5FF] cursor-pointer"
+            className="bg-[#07090E]/80 border border-white/15 rounded-full px-3.5 py-1 text-xs font-medium text-white focus:outline-none focus:border-[#00E5FF] cursor-pointer"
           >
             {SYNTH_PRESETS.map((p) => (
-              <option key={p.id} value={p.id} className="bg-[#151820]">
+              <option key={p.id} value={p.id} className="bg-[#0D111A]">
                 {p.label}
               </option>
             ))}
           </select>
 
-          <div className="flex items-center gap-1 bg-[#0B0D11] border border-white/10 rounded p-0.5">
+          <div className="flex items-center gap-1 bg-[#07090E]/80 border border-white/10 rounded-full p-0.5">
             <button
               type="button"
               onClick={() => setOctave((o) => Math.max(1, o - 1))}
-              className="p-1 text-slate-400 hover:text-white cursor-pointer"
+              className="h-6 w-6 rounded-full text-slate-400 hover:text-white hover:bg-white/10 flex items-center justify-center cursor-pointer transition-colors"
               title="Octave Down"
             >
               <ChevronDown className="w-3.5 h-3.5" />
@@ -218,7 +218,7 @@ export const VirtualSynthRack: React.FC<VirtualSynthRackProps> = ({
             <button
               type="button"
               onClick={() => setOctave((o) => Math.min(6, o + 1))}
-              className="p-1 text-slate-400 hover:text-white cursor-pointer"
+              className="h-6 w-6 rounded-full text-slate-400 hover:text-white hover:bg-white/10 flex items-center justify-center cursor-pointer transition-colors"
               title="Octave Up"
             >
               <ChevronUp className="w-3.5 h-3.5" />
@@ -238,8 +238,8 @@ export const VirtualSynthRack: React.FC<VirtualSynthRackProps> = ({
       </div>
 
       {/* 2-Octave Keyboard (scrollable on narrow phones for comfortable touch width) */}
-      <div className="w-full max-w-full overflow-x-auto rounded bg-[#0B0D11] border border-white/10 p-1.5">
-        <div className="relative h-36 select-none touch-none min-w-[540px] md:min-w-0 w-full flex gap-0.5">
+      <div className="w-full max-w-full overflow-x-auto rounded-2xl bg-[#07090E]/85 border border-white/10 p-2">
+        <div className="relative h-36 select-none touch-none min-w-[540px] md:min-w-0 w-full flex gap-1">
           {whiteKeys.map((k) => {
             const isActive = activeNotes.has(k.midi);
             return (
@@ -253,10 +253,10 @@ export const VirtualSynthRack: React.FC<VirtualSynthRackProps> = ({
                 onPointerUp={() => noteOff(k.midi)}
                 onPointerCancel={() => noteOff(k.midi)}
                 onPointerLeave={() => noteOff(k.midi)}
-                className={`flex-1 h-full rounded-b flex items-end justify-center pb-2 text-[10px] font-mono-tabular font-semibold transition-colors cursor-pointer touch-none ${
+                className={`flex-1 h-full rounded-b-xl flex items-end justify-center pb-2 text-[10px] font-mono-tabular font-semibold transition-all duration-150 cursor-pointer touch-none ${
                   isActive
-                    ? 'bg-[#00E5FF] text-[#0B0D11]'
-                    : 'bg-[#E2E8F0] hover:bg-white text-slate-700'
+                    ? 'bg-gradient-to-b from-[#7AF2FF] to-[#00E5FF] text-[#07090E] shadow-[0_0_20px_rgba(0,229,255,0.55)]'
+                    : 'bg-gradient-to-b from-slate-100 to-slate-300 hover:from-white hover:to-slate-200 text-slate-700'
                 }`}
               >
                 {k.label}
@@ -289,10 +289,10 @@ export const VirtualSynthRack: React.FC<VirtualSynthRackProps> = ({
                   left: `calc(${leftPct}% - ${widthPct / 2}%)`,
                   width: `${widthPct}%`,
                 }}
-                className={`absolute top-0 h-[58%] z-10 rounded-b border border-black/60 transition-colors cursor-pointer touch-none ${
+                className={`absolute top-0 h-[58%] z-10 rounded-b-xl border border-black/70 transition-all duration-150 cursor-pointer touch-none ${
                   isActive
-                    ? 'bg-[#E12B38] text-white'
-                    : 'bg-[#12151D] hover:bg-[#1E2433] text-slate-400'
+                    ? 'bg-gradient-to-b from-[#FF4D79] to-[#FF2A5F] text-white shadow-[0_0_18px_rgba(255,42,95,0.65)]'
+                    : 'bg-gradient-to-b from-[#1A2030] to-[#0A0D14] hover:from-[#262F45] text-slate-400'
                 }`}
                 aria-label={k.label}
               />

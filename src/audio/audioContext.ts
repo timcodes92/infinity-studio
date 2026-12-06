@@ -3,68 +3,68 @@ import { globalAudio, PlaybackOwner } from './globalAudioManager';
 
 export const MASTERING_PRESETS: Record<MasteringPresetId, Omit<MasteringSettings, 'preset' | 'bypass'>> = {
   universal: {
-    eqLowGainDb: 1.8,
+    eqLowGainDb: 0.8,
     eqLowFreq: 85,
-    eqMidGainDb: 0.6,
+    eqMidGainDb: 0.3,
     eqMidFreq: 1200,
     eqMidQ: 1.0,
-    eqHighGainDb: 2.2,
-    eqHighFreq: 9500,
-    compThresholdDb: -14,
-    compRatio: 3.0,
-    compAttackMs: 12,
-    compReleaseMs: 140,
-    stereoWidth: 115,
+    eqHighGainDb: 1.0,
+    eqHighFreq: 10000,
+    compThresholdDb: -12,
+    compRatio: 2.0,
+    compAttackMs: 22,
+    compReleaseMs: 160,
+    stereoWidth: 108,
     limiterCeilingDb: -0.3,
-    limiterDriveDb: 2.5,
+    limiterDriveDb: 0.6,
   },
   fire: {
-    eqLowGainDb: 4.2,
-    eqLowFreq: 70,
-    eqMidGainDb: -1.0,
+    eqLowGainDb: 3.4,
+    eqLowFreq: 75,
+    eqMidGainDb: -0.6,
     eqMidFreq: 650,
     eqMidQ: 1.2,
-    eqHighGainDb: 3.5,
+    eqHighGainDb: 2.6,
     eqHighFreq: 10500,
-    compThresholdDb: -18,
-    compRatio: 4.5,
-    compAttackMs: 8,
-    compReleaseMs: 110,
-    stereoWidth: 130,
+    compThresholdDb: -16,
+    compRatio: 3.8,
+    compAttackMs: 12,
+    compReleaseMs: 120,
+    stereoWidth: 124,
     limiterCeilingDb: -0.2,
-    limiterDriveDb: 4.5,
+    limiterDriveDb: 2.8,
   },
   clarity: {
-    eqLowGainDb: -0.5,
+    eqLowGainDb: -0.3,
     eqLowFreq: 100,
-    eqMidGainDb: 2.2,
+    eqMidGainDb: 1.6,
     eqMidFreq: 2800,
     eqMidQ: 1.4,
-    eqHighGainDb: 4.0,
+    eqHighGainDb: 3.0,
     eqHighFreq: 11000,
-    compThresholdDb: -12,
-    compRatio: 2.5,
-    compAttackMs: 18,
+    compThresholdDb: -11,
+    compRatio: 2.2,
+    compAttackMs: 20,
     compReleaseMs: 180,
-    stereoWidth: 125,
-    limiterCeilingDb: -0.5,
-    limiterDriveDb: 1.8,
+    stereoWidth: 118,
+    limiterCeilingDb: -0.4,
+    limiterDriveDb: 1.0,
   },
   tape: {
-    eqLowGainDb: 2.5,
+    eqLowGainDb: 2.0,
     eqLowFreq: 110,
-    eqMidGainDb: 1.2,
+    eqMidGainDb: 0.9,
     eqMidFreq: 850,
     eqMidQ: 0.8,
-    eqHighGainDb: -1.8,
+    eqHighGainDb: -1.4,
     eqHighFreq: 8500,
-    compThresholdDb: -16,
-    compRatio: 3.5,
-    compAttackMs: 25,
+    compThresholdDb: -15,
+    compRatio: 3.0,
+    compAttackMs: 26,
     compReleaseMs: 220,
     stereoWidth: 96,
-    limiterCeilingDb: -0.6,
-    limiterDriveDb: 3.0,
+    limiterCeilingDb: -0.5,
+    limiterDriveDb: 1.8,
   },
 };
 
@@ -84,9 +84,22 @@ export interface MasteringChainNodes {
   update: (settings: MasteringSettings) => void;
 }
 
+export interface LivePerformanceFxState {
+  filterType: 'allpass' | 'lowpass' | 'highpass';
+  filterFreq: number;
+  filterQ: number;
+  delayMix: number;
+  delayTimeSec: number;
+  tapeSpeedBoost: boolean;
+}
+
 export function buildMasteringChain(ctx: BaseAudioContext, initial: MasteringSettings): MasteringChainNodes {
   const input = ctx.createGain();
   const output = ctx.createGain();
+
+  // True bit-transparent bypass path alongside processed mastering path
+  const dryBypassGain = ctx.createGain();
+  const processedGain = ctx.createGain();
 
   const lowEq = ctx.createBiquadFilter();
   lowEq.type = 'lowshelf';
@@ -127,20 +140,33 @@ export function buildMasteringChain(ctx: BaseAudioContext, initial: MasteringSet
   sideToL.gain.value = 1;
   sideToR.gain.value = -1;
 
-  // Drive + Brickwall Limiter + Soft Safety Clipper (prevents inter-sample overshoot clipping)
+  // Transparent safety ceiling: completely linear inside [-0.90, +0.90], smooth soft-knee above 0.90
   const driveGain = ctx.createGain();
   const limiter = ctx.createDynamicsCompressor();
   const safetyClipper = ctx.createWaveShaper();
-  const clipCurve = new Float32Array(1024);
-  for (let i = 0; i < 1024; i++) {
-    const x = (i * 2) / 1023 - 1;
-    clipCurve[i] = Math.tanh(x * 1.15) / Math.tanh(1.15);
+  const clipSamples = 2048;
+  const clipCurve = new Float32Array(clipSamples);
+  const kneeStart = 0.9;
+  for (let i = 0; i < clipSamples; i++) {
+    const x = (i * 2) / (clipSamples - 1) - 1;
+    const absX = Math.abs(x);
+    if (absX <= kneeStart) {
+      clipCurve[i] = x;
+    } else {
+      const over = (absX - kneeStart) / (1 - kneeStart);
+      const shaped = kneeStart + (1 - kneeStart) * Math.tanh(over * 1.4);
+      clipCurve[i] = Math.sign(x) * Math.min(0.995, shaped);
+    }
   }
   safetyClipper.curve = clipCurve;
   safetyClipper.oversample = '2x';
   const ceilingGain = ctx.createGain();
 
-  // Connect graph
+  // Bypass branch
+  input.connect(dryBypassGain);
+  dryBypassGain.connect(output);
+
+  // Processed branch
   input.connect(lowEq);
   lowEq.connect(midEq);
   midEq.connect(highEq);
@@ -171,23 +197,19 @@ export function buildMasteringChain(ctx: BaseAudioContext, initial: MasteringSet
   driveGain.connect(limiter);
   limiter.connect(safetyClipper);
   safetyClipper.connect(ceilingGain);
-  ceilingGain.connect(output);
+  ceilingGain.connect(processedGain);
+  processedGain.connect(output);
 
   const update = (s: MasteringSettings) => {
     const t = ctx.currentTime;
     if (s.bypass) {
-      lowEq.gain.setTargetAtTime(0, t, 0.02);
-      midEq.gain.setTargetAtTime(0, t, 0.02);
-      highEq.gain.setTargetAtTime(0, t, 0.02);
-      compressor.threshold.setTargetAtTime(0, t, 0.02);
-      compressor.ratio.setTargetAtTime(1, t, 0.02);
-      sideBus.gain.setTargetAtTime(1, t, 0.02);
-      driveGain.gain.setTargetAtTime(1, t, 0.02);
-      limiter.threshold.setTargetAtTime(-0.3, t, 0.02);
-      limiter.ratio.setTargetAtTime(20, t, 0.02);
-      ceilingGain.gain.setTargetAtTime(0.95, t, 0.02);
+      dryBypassGain.gain.setTargetAtTime(1, t, 0.015);
+      processedGain.gain.setTargetAtTime(0, t, 0.015);
       return;
     }
+
+    dryBypassGain.gain.setTargetAtTime(0, t, 0.015);
+    processedGain.gain.setTargetAtTime(1, t, 0.015);
 
     lowEq.frequency.setTargetAtTime(s.eqLowFreq, t, 0.02);
     lowEq.gain.setTargetAtTime(s.eqLowGainDb, t, 0.02);
@@ -203,7 +225,7 @@ export function buildMasteringChain(ctx: BaseAudioContext, initial: MasteringSet
     compressor.ratio.setTargetAtTime(s.compRatio, t, 0.02);
     compressor.attack.setTargetAtTime(s.compAttackMs / 1000, t, 0.02);
     compressor.release.setTargetAtTime(s.compReleaseMs / 1000, t, 0.02);
-    compressor.knee.setTargetAtTime(6, t, 0.02);
+    compressor.knee.setTargetAtTime(8, t, 0.02);
 
     const widthRatio = Math.max(0, Math.min(2, s.stereoWidth / 100));
     sideBus.gain.setTargetAtTime(widthRatio, t, 0.02);
@@ -212,13 +234,13 @@ export function buildMasteringChain(ctx: BaseAudioContext, initial: MasteringSet
     driveGain.gain.setTargetAtTime(driveLinear, t, 0.02);
 
     limiter.threshold.setTargetAtTime(s.limiterCeilingDb, t, 0.02);
-    limiter.knee.setTargetAtTime(0, t, 0.02);
-    limiter.ratio.setTargetAtTime(20, t, 0.02);
-    limiter.attack.setTargetAtTime(0.001, t, 0.02);
-    limiter.release.setTargetAtTime(0.08, t, 0.02);
+    limiter.knee.setTargetAtTime(2, t, 0.02);
+    limiter.ratio.setTargetAtTime(16, t, 0.02);
+    limiter.attack.setTargetAtTime(0.002, t, 0.02);
+    limiter.release.setTargetAtTime(0.09, t, 0.02);
 
     const ceilingLinear = Math.pow(10, s.limiterCeilingDb / 20);
-    ceilingGain.gain.setTargetAtTime(Math.min(0.96, ceilingLinear * 0.96), t, 0.02);
+    ceilingGain.gain.setTargetAtTime(Math.min(0.98, ceilingLinear * 0.98), t, 0.02);
   };
 
   update(initial);
@@ -229,6 +251,10 @@ export function buildMasteringChain(ctx: BaseAudioContext, initial: MasteringSet
 class AudioEngineHub {
   private ctx: AudioContext | null = null;
   private mastering: MasteringChainNodes | null = null;
+  private fxFilter: BiquadFilterNode | null = null;
+  private fxDelayNode: DelayNode | null = null;
+  private fxDelayFeedback: GainNode | null = null;
+  private fxDelayWet: GainNode | null = null;
   private analyserL: AnalyserNode | null = null;
   private analyserR: AnalyserNode | null = null;
   private meterSplitter: ChannelSplitterNode | null = null;
@@ -318,8 +344,25 @@ class AudioEngineHub {
 
   private setupMasterBus(ctx: AudioContext) {
     this.mastering = buildMasteringChain(ctx, this.currentSettings);
+
+    // Performance XY FX Stage placed smoothly right after mastering output
+    this.fxFilter = ctx.createBiquadFilter();
+    this.fxFilter.type = 'allpass';
+    this.fxFilter.frequency.value = 18000;
+    this.fxFilter.Q.value = 1.0;
+
+    this.fxDelayNode = ctx.createDelay(1.2);
+    this.fxDelayNode.delayTime.value = 0.275;
+    this.fxDelayFeedback = ctx.createGain();
+    this.fxDelayFeedback.gain.value = 0.42;
+    const fxDelayTone = ctx.createBiquadFilter();
+    fxDelayTone.type = 'lowpass';
+    fxDelayTone.frequency.value = 4200;
+    this.fxDelayWet = ctx.createGain();
+    this.fxDelayWet.gain.value = 0;
+
     this.masterGain = ctx.createGain();
-    this.masterGain.gain.value = 0.92;
+    this.masterGain.gain.value = 0.96;
 
     this.meterSplitter = ctx.createChannelSplitter(2);
     this.analyserL = ctx.createAnalyser();
@@ -327,11 +370,52 @@ class AudioEngineHub {
     this.analyserL.fftSize = 1024;
     this.analyserR.fftSize = 1024;
 
-    this.mastering.output.connect(this.masterGain);
+    this.mastering.output.connect(this.fxFilter);
+    this.fxFilter.connect(this.masterGain);
+
+    // Parallel beat-synced performance delay loop (muted by default: fxDelayWet = 0)
+    this.fxFilter.connect(this.fxDelayWet);
+    this.fxDelayWet.connect(this.fxDelayNode);
+    this.fxDelayNode.connect(fxDelayTone);
+    fxDelayTone.connect(this.fxDelayFeedback);
+    this.fxDelayFeedback.connect(this.fxDelayNode);
+    fxDelayTone.connect(this.masterGain);
+
     this.masterGain.connect(this.meterSplitter);
     this.meterSplitter.connect(this.analyserL, 0);
     this.meterSplitter.connect(this.analyserR, 1);
     this.masterGain.connect(ctx.destination);
+  }
+
+  public setPerformanceFx(state: Partial<LivePerformanceFxState>) {
+    const ctx = this.getContext();
+    const t = ctx.currentTime;
+    if (this.fxFilter) {
+      if (state.filterType) {
+        this.fxFilter.type = state.filterType;
+      }
+      if (typeof state.filterFreq === 'number') {
+        this.fxFilter.frequency.setTargetAtTime(Math.max(40, Math.min(20000, state.filterFreq)), t, 0.02);
+      }
+      if (typeof state.filterQ === 'number') {
+        this.fxFilter.Q.setTargetAtTime(Math.max(0.5, Math.min(12, state.filterQ)), t, 0.02);
+      }
+    }
+    if (this.fxDelayWet && typeof state.delayMix === 'number') {
+      this.fxDelayWet.gain.setTargetAtTime(Math.max(0, Math.min(0.85, state.delayMix)), t, 0.02);
+    }
+    if (this.fxDelayNode && typeof state.delayTimeSec === 'number') {
+      this.fxDelayNode.delayTime.setTargetAtTime(Math.max(0.04, Math.min(1.0, state.delayTimeSec)), t, 0.02);
+    }
+  }
+
+  public resetPerformanceFx() {
+    this.setPerformanceFx({
+      filterType: 'allpass',
+      filterFreq: 18000,
+      filterQ: 1.0,
+      delayMix: 0,
+    });
   }
 
   public getMasterInput(): GainNode {

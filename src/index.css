@@ -16,7 +16,12 @@
 
   body {
     font-family: var(--font-body);
-    background-color: #0B0D11;
+    background-color: #07090E;
+    background-image:
+      radial-gradient(circle at 12% 0%, rgba(0, 229, 255, 0.08) 0%, transparent 42%),
+      radial-gradient(circle at 88% 8%, rgba(255, 42, 95, 0.07) 0%, transparent 40%),
+      linear-gradient(160deg, #07090E 0%, #0D111A 55%, #07090E 100%);
+    background-attachment: fixed;
     color: #F1F5F9;
   }
 
@@ -46,19 +51,19 @@
 }
 
 ::-webkit-scrollbar-track {
-  background: #0B0D11;
+  background: rgba(7, 9, 14, 0.75);
 }
 
 ::-webkit-scrollbar-thumb {
-  background: #272D3D;
-  border-radius: 3px;
+  background: rgba(255, 255, 255, 0.14);
+  border-radius: 9999px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: #3B445C;
+  background: rgba(0, 229, 255, 0.45);
 }
 
-/* Studio range sliders */
+/* Tactile futuristic range sliders */
 input[type="range"].studio-slider {
   -webkit-appearance: none;
   appearance: none;
@@ -67,40 +72,53 @@ input[type="range"].studio-slider {
 }
 
 input[type="range"].studio-slider::-webkit-slider-runnable-track {
-  height: 4px;
-  border-radius: 2px;
-  background: #252A38;
+  height: 6px;
+  border-radius: 9999px;
+  background: linear-gradient(90deg, rgba(255, 255, 255, 0.12), rgba(0, 229, 255, 0.2));
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.65);
 }
 
 input[type="range"].studio-slider::-webkit-slider-thumb {
   -webkit-appearance: none;
   appearance: none;
-  width: 12px;
-  height: 12px;
-  border-radius: 2px;
-  background: #F1F5F9;
-  border: 1px solid #0B0D11;
-  margin-top: -4px;
-  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.6);
-  transition: transform 0.12s ease, background-color 0.12s ease;
+  width: 15px;
+  height: 15px;
+  border-radius: 9999px;
+  background: radial-gradient(circle at 35% 35%, #FFFFFF 0%, #CFFAFE 60%, #00E5FF 100%);
+  border: 1.5px solid #07090E;
+  margin-top: -5.5px;
+  box-shadow: 0 0 10px rgba(0, 229, 255, 0.45), 0 2px 6px rgba(0, 0, 0, 0.65);
+  transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.2s ease;
 }
 
 input[type="range"].studio-slider:hover::-webkit-slider-thumb {
-  background: #00E5FF;
-  transform: scale(1.12);
+  transform: scale(1.16);
+  box-shadow: 0 0 16px rgba(0, 229, 255, 0.78), 0 2px 8px rgba(0, 0, 0, 0.75);
+}
+
+input[type="range"].studio-slider:active::-webkit-slider-thumb {
+  transform: scale(1.06);
+}
+
+input[type="range"].studio-slider-crimson::-webkit-slider-runnable-track {
+  background: linear-gradient(90deg, rgba(255, 255, 255, 0.12), rgba(255, 42, 95, 0.24));
 }
 
 input[type="range"].studio-slider-crimson::-webkit-slider-thumb {
-  background: #E12B38;
+  background: radial-gradient(circle at 35% 35%, #FFFFFF 0%, #FECDD3 55%, #FF2A5F 100%);
+  box-shadow: 0 0 10px rgba(255, 42, 95, 0.5), 0 2px 6px rgba(0, 0, 0, 0.65);
 }
 
 input[type="range"].studio-slider-crimson:hover::-webkit-slider-thumb {
-  background: #FF4D5A;
+  box-shadow: 0 0 16px rgba(255, 42, 95, 0.85), 0 2px 8px rgba(0, 0, 0, 0.75);
 }
 
-/* Studio panel surface */
+/* Futuristic frosted-glass studio panel */
 .studio-panel {
-  background: rgba(21, 24, 32, 0.88);
-  backdrop-filter: blur(12px);
-  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: rgba(255, 255, 255, 0.03);
+  backdrop-filter: blur(22px);
+  -webkit-backdrop-filter: blur(22px);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  box-shadow: 0 10px 36px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.06);
 }
