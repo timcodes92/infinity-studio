@@ -169,7 +169,11 @@ export const StudioView: React.FC<StudioViewProps> = ({
   const lastUiStepRef = useRef<number>(-1);
   const desktopTimelineInnerRef = useRef<HTMLDivElement | null>(null);
   const mobileRulerInnerRef = useRef<HTMLDivElement | null>(null);
+  const mobileRulerScrollRef = useRef<HTMLDivElement | null>(null);
+  const mobileLaneScrollRefs = useRef<Map<string, HTMLDivElement>>(new Map());
+  const isSyncingMobileScrollRef = useRef(false);
   const desktopPlayheadRef = useRef<HTMLDivElement | null>(null);
+  const desktopRulerPlayheadRef = useRef<HTMLDivElement | null>(null);
   const mobileRulerPlayheadRef = useRef<HTMLDivElement | null>(null);
   const mobileLanePlayheadRefs = useRef<Map<string, HTMLDivElement>>(new Map());
   const splitPopoverRef = useRef<HTMLDivElement | null>(null);
@@ -200,9 +204,27 @@ export const StudioView: React.FC<StudioViewProps> = ({
   const applyPlayheadTransforms = useCallback((sec: number) => {
     const t = `translateX(${sec * PIXELS_PER_SEC}px)`;
     if (desktopPlayheadRef.current) desktopPlayheadRef.current.style.transform = t;
+    if (desktopRulerPlayheadRef.current) desktopRulerPlayheadRef.current.style.transform = t;
     if (mobileRulerPlayheadRef.current) mobileRulerPlayheadRef.current.style.transform = t;
     mobileLanePlayheadRefs.current.forEach((el) => {
       el.style.transform = t;
+    });
+  }, []);
+
+  const syncMobileTimelineScrollLeft = useCallback((sourceEl: HTMLDivElement) => {
+    if (isSyncingMobileScrollRef.current) return;
+    isSyncingMobileScrollRef.current = true;
+    const x = sourceEl.scrollLeft;
+    if (mobileRulerScrollRef.current && mobileRulerScrollRef.current !== sourceEl) {
+      mobileRulerScrollRef.current.scrollLeft = x;
+    }
+    mobileLaneScrollRefs.current.forEach((el) => {
+      if (el !== sourceEl) {
+        el.scrollLeft = x;
+      }
+    });
+    requestAnimationFrame(() => {
+      isSyncingMobileScrollRef.current = false;
     });
   }, []);
 
@@ -2034,9 +2056,13 @@ export const StudioView: React.FC<StudioViewProps> = ({
                   return (
                     <div
                       onPointerDown={(e) => e.stopPropagation()}
-                      onClick={(e) => e.stopPropagation()}
-                      className="fixed left-1/2 -translate-x-1/2 top-32 w-[min(340px,calc(100vw-1.5rem))] z-50 rounded-2xl bg-[#0D111A]/95 backdrop-blur-2xl border border-[#00E5FF]/50 shadow-[0_18px_48px_rgba(0,0,0,0.85),0_0_24px_rgba(0,229,255,0.18)] p-4 space-y-3"
+                      onClick={() => setSplitPopoverOpen(false)}
+                      className="fixed inset-0 z-50 bg-[#05070B]/70 flex items-center justify-center p-4"
                     >
+                      <div
+                        onClick={(e) => e.stopPropagation()}
+                        className="w-[min(360px,100%)] rounded-2xl bg-[#0D111A] border border-[#00E5FF]/50 shadow-[0_18px_48px_rgba(0,0,0,0.85),0_0_24px_rgba(0,229,255,0.18)] p-4 space-y-3"
+                      >
                       <div className="flex items-center justify-between gap-2">
                         <div className="flex items-center gap-1.5 min-w-0">
                           <Scissors className="w-3.5 h-3.5 text-[#00E5FF] shrink-0" />
@@ -2138,6 +2164,7 @@ export const StudioView: React.FC<StudioViewProps> = ({
                         <Scissors className="w-3.5 h-3.5" />
                         <span>Slice into Part A &amp; Part B</span>
                       </button>
+                      </div>
                     </div>
                   );
                 })()}
@@ -2216,12 +2243,18 @@ export const StudioView: React.FC<StudioViewProps> = ({
         {/* Mobile Stacked Track Lanes (< 768px) */}
         <div className="md:hidden w-full max-w-full divide-y divide-white/10">
           {/* Mobile Bar Ruler */}
-          <div className="w-full overflow-x-auto no-scrollbar bg-[#07090E]/75 border-b border-white/10">
+          <div
+            ref={mobileRulerScrollRef}
+            onScroll={(e) => syncMobileTimelineScrollLeft(e.currentTarget)}
+            className="w-full overflow-x-auto no-scrollbar bg-[#07090E]/75 border-b border-white/10"
+          >
             <div
               ref={mobileRulerInnerRef}
               style={{ width: timelineWidthPx }}
               onPointerDown={(e) => {
-                e.preventDefault();
+                if (e.pointerType === 'mouse') {
+                  e.preventDefault();
+                }
                 beginScrub(e.clientX, mobileRulerInnerRef.current);
               }}
               className="h-8 relative cursor-ew-resize touch-none select-none"
@@ -2394,7 +2427,14 @@ export const StudioView: React.FC<StudioViewProps> = ({
                 </div>
 
                 {/* Mobile Scrollable Waveform Lane */}
-                <div className="w-full overflow-x-auto bg-[#07090E]/55">
+                <div
+                  ref={(el) => {
+                    if (el) mobileLaneScrollRefs.current.set(track.id, el);
+                    else mobileLaneScrollRefs.current.delete(track.id);
+                  }}
+                  onScroll={(e) => syncMobileTimelineScrollLeft(e.currentTarget)}
+                  className="w-full overflow-x-auto bg-[#07090E]/55"
+                >
                   <div
                     style={{ width: timelineWidthPx }}
                     onDragOver={(e) => handleDragOverLane(e, track.id, e.currentTarget)}
@@ -2529,168 +2569,25 @@ export const StudioView: React.FC<StudioViewProps> = ({
           })}
         </div>
 
-        {/* Desktop Side-by-Side Track Headers + Timeline Grid (>= 768px) */}
-        <div className="hidden md:flex flex-1 overflow-auto max-h-[420px]">
-          {/* Sticky Track Controls Column */}
-          <div className="w-72 lg:w-80 shrink-0 border-r border-white/10 bg-[#0D111A]/85 backdrop-blur-xl sticky left-0 z-20">
-            <div className="h-7 border-b border-white/10 px-3 flex items-center justify-between text-[10px] font-mono-tabular text-slate-400">
-              <span>TRACKS ({project.tracks.length})</span>
-              <span>M / S / ARM</span>
-            </div>
+        {/* Desktop Row-Locked Track Headers + Timeline Grid (>= 768px) */}
+        <div className="hidden md:block flex-1 overflow-auto max-h-[480px]">
+          <div className="min-w-max flex flex-col">
+            {/* Sticky Ruler Header Row */}
+            <div className="sticky top-0 z-30 flex border-b border-white/10 bg-[#0D111A]">
+              <div className="w-72 lg:w-80 shrink-0 sticky left-0 z-40 h-8 border-r border-white/10 bg-[#0D111A] px-3 flex items-center justify-between text-[10px] font-mono-tabular text-slate-400">
+                <span>TRACKS ({project.tracks.length})</span>
+                <span>M / S / ARM</span>
+              </div>
 
-            {project.tracks.map((track) => {
-              const isSelected = track.id === selectedTrack?.id;
-              return (
-                <div
-                  key={track.id}
-                  onClick={() => handleSelectTrack(track)}
-                  className={`h-24 border-b border-white/[0.06] px-3 py-2 flex flex-col justify-between cursor-pointer transition-colors ${
-                    isSelected ? 'bg-white/[0.06]' : 'hover:bg-white/[0.03]'
-                  }`}
-                >
-                  {/* Top Row: Color, Name, M / S / Arm / Delete */}
-                  <div className="flex items-center justify-between gap-1.5">
-                    <div className="flex items-center gap-2 min-w-0">
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          const nextColor =
-                            TRACK_COLORS[(TRACK_COLORS.indexOf(track.color) + 1) % TRACK_COLORS.length];
-                          updateTrack(track.id, { color: nextColor });
-                        }}
-                        title="Cycle Track Color"
-                        className="w-2.5 h-5 rounded-full shrink-0 cursor-pointer"
-                        style={{ backgroundColor: track.color }}
-                      />
-                      <input
-                        type="text"
-                        value={track.name}
-                        onClick={(e) => e.stopPropagation()}
-                        onChange={(e) => updateTrack(track.id, { name: e.target.value })}
-                        className="bg-transparent text-xs font-semibold text-white truncate w-28 focus:outline-none focus:bg-[#07090E]/80 rounded-lg px-1.5"
-                      />
-                    </div>
-
-                    <div className="flex items-center gap-1 shrink-0" onClick={(e) => e.stopPropagation()}>
-                      <button
-                        type="button"
-                        onClick={() => updateTrack(track.id, { muted: !track.muted })}
-                        title="Mute Track"
-                        className={`w-6 h-6 rounded-full text-[11px] font-bold transition-all duration-200 active:scale-95 cursor-pointer ${
-                          track.muted
-                            ? 'bg-amber-400 text-[#07090E] shadow-[0_0_10px_rgba(251,191,36,0.4)]'
-                            : 'bg-[#07090E]/80 text-slate-400 hover:text-white border border-white/10'
-                        }`}
-                      >
-                        M
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => updateTrack(track.id, { solo: !track.solo })}
-                        title="Solo Track"
-                        className={`w-6 h-6 rounded-full text-[11px] font-bold transition-all duration-200 active:scale-95 cursor-pointer ${
-                          track.solo
-                            ? 'bg-[#00E5FF] text-[#07090E] shadow-[0_0_10px_rgba(0,229,255,0.45)]'
-                            : 'bg-[#07090E]/80 text-slate-400 hover:text-white border border-white/10'
-                        }`}
-                      >
-                        S
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          onUpdateProject((prev) => ({
-                            ...prev,
-                            tracks: prev.tracks.map((t) => ({
-                              ...t,
-                              armed: t.id === track.id ? !t.armed : false,
-                            })),
-                          }));
-                        }}
-                        title="Arm for Recording"
-                        className={`w-6 h-6 rounded-full text-[11px] font-bold flex items-center justify-center transition-all duration-200 active:scale-95 cursor-pointer ${
-                          track.armed
-                            ? 'bg-[#FF2A5F] text-white shadow-[0_0_10px_rgba(255,42,95,0.45)]'
-                            : 'bg-[#07090E]/80 text-slate-400 hover:text-white border border-white/10'
-                        }`}
-                      >
-                        <Disc className="w-3 h-3" />
-                      </button>
-                      {project.tracks.length > 1 && (
-                        <button
-                          type="button"
-                          onClick={() =>
-                            onUpdateProject((prev) => ({
-                              ...prev,
-                              tracks: prev.tracks.filter((t) => t.id !== track.id),
-                            }))
-                          }
-                          title="Delete Track"
-                          className="w-6 h-6 rounded-full text-slate-500 hover:text-[#FF2A5F] flex items-center justify-center cursor-pointer transition-colors"
-                        >
-                          <Trash2 className="w-3 h-3" />
-                        </button>
-                      )}
-                    </div>
-                  </div>
-
-                  {/* Bottom Row: Volume Fader & Pan Knob/Slider */}
-                  <div
-                    className="flex items-center gap-3 text-[10px] text-slate-400"
-                    onClick={(e) => e.stopPropagation()}
-                  >
-                    <div className="flex items-center gap-1.5 flex-1">
-                      <span className="font-mono-tabular w-6">VOL</span>
-                      <input
-                        type="range"
-                        min={0}
-                        max={1.25}
-                        step={0.01}
-                        value={track.volume}
-                        onChange={(e) => updateTrack(track.id, { volume: Number(e.target.value) })}
-                        className="studio-slider flex-1"
-                      />
-                      <span className="font-mono-tabular w-7 text-right text-slate-300">
-                        {Math.round(track.volume * 100)}%
-                      </span>
-                    </div>
-
-                    <div className="flex items-center gap-1 w-24">
-                      <span className="font-mono-tabular">PAN</span>
-                      <input
-                        type="range"
-                        min={-1}
-                        max={1}
-                        step={0.05}
-                        value={track.pan}
-                        onChange={(e) => updateTrack(track.id, { pan: Number(e.target.value) })}
-                        className="studio-slider w-12"
-                      />
-                      <span className="font-mono-tabular w-5 text-right text-slate-300">
-                        {track.pan === 0
-                          ? 'C'
-                          : track.pan < 0
-                            ? `L${Math.round(Math.abs(track.pan) * 10)}`
-                            : `R${Math.round(track.pan * 10)}`}
-                      </span>
-                    </div>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-
-          {/* Right Timeline Ruler & Waveform Lanes */}
-          <div className="relative flex-1 overflow-x-auto bg-[#07090E]/55">
-            <div ref={desktopTimelineInnerRef} style={{ width: timelineWidthPx }} className="relative min-h-full">
               {/* Bar Ruler (click or drag smoothly to scrub) */}
               <div
+                ref={desktopTimelineInnerRef}
+                style={{ width: timelineWidthPx }}
                 onPointerDown={(e) => {
                   e.preventDefault();
                   beginScrub(e.clientX, desktopTimelineInnerRef.current);
                 }}
-                className="h-7 border-b border-white/10 bg-white/[0.03] relative cursor-ew-resize touch-none select-none"
+                className="shrink-0 h-8 bg-[#0A0E16] relative cursor-ew-resize touch-none select-none"
               >
                 {/* Loop Region Highlight */}
                 {project.loopEnabled && (
@@ -2715,158 +2612,313 @@ export const StudioView: React.FC<StudioViewProps> = ({
                     {barIdx + 1}
                   </div>
                 ))}
-              </div>
 
-              {/* Track Lanes */}
+                {/* Sticky Ruler Playhead Cap */}
+                <div
+                  ref={desktopRulerPlayheadRef}
+                  style={{ transform: `translateX(${playheadSec * PIXELS_PER_SEC}px)` }}
+                  className="absolute top-0 bottom-0 left-0 w-[2px] bg-[#00E5FF] pointer-events-none z-20"
+                >
+                  <div className="w-3.5 h-3.5 -ml-[6px] bg-white rounded-full mt-0.5 ring-2 ring-[#00E5FF] shadow-[0_0_10px_#00E5FF]" />
+                </div>
+              </div>
+            </div>
+
+            {/* Row-Locked Track Rows + Shared Playhead Overlay */}
+            <div className="relative flex flex-col">
               {project.tracks.map((track) => {
+                const isSelected = track.id === selectedTrack?.id;
                 const isDropTarget = dropLanePreview?.trackId === track.id;
                 return (
-                <div
-                  key={track.id}
-                  onDragOver={(e) => handleDragOverLane(e, track.id, desktopTimelineInnerRef.current)}
-                  onDragLeave={(e) => {
-                    if (!e.currentTarget.contains(e.relatedTarget as Node)) {
-                      setDropLanePreview((prev) => (prev?.trackId === track.id ? null : prev));
-                    }
-                  }}
-                  onDrop={(e) => void handleDropOnLane(e, track.id, desktopTimelineInnerRef.current)}
-                  onClick={(e) => {
-                    if (performance.now() < justDraggedClipUntilRef.current) return;
-                    handleSelectTrack(track);
-                    const rect = desktopTimelineInnerRef.current?.getBoundingClientRect();
-                    if (rect) {
-                      seekToSec(Math.max(0, (e.clientX - rect.left) / PIXELS_PER_SEC));
-                    }
-                  }}
-                  className={`h-24 border-b border-white/[0.06] relative cursor-pointer transition-colors ${
-                    isDropTarget
-                      ? 'ring-2 ring-inset ring-[#00E5FF] bg-[#00E5FF]/12 shadow-[inset_0_0_24px_rgba(0,229,255,0.22)]'
-                      : draggingLibraryTrack
-                        ? 'ring-1 ring-inset ring-white/10 hover:ring-[#00E5FF]/40'
-                        : ''
-                  }`}
-                >
-                  {/* Vertical Bar Grid Lines */}
-                  {Array.from({ length: totalBars }, (_, barIdx) => (
+                  <div key={track.id} className="flex h-24 shrink-0 border-b border-white/[0.06]">
+                    {/* Left Sticky Track Control Header (locked 1:1 to its lane) */}
                     <div
-                      key={barIdx}
-                      style={{ left: barIdx * barSec * PIXELS_PER_SEC }}
-                      className="absolute top-0 bottom-0 border-l border-white/[0.04] pointer-events-none"
-                    />
-                  ))}
-
-                  {/* Drop Target Timestamp Indicator & Glowing Badge */}
-                  {isDropTarget && (
-                    <div
-                      style={{ left: dropLanePreview.startSec * PIXELS_PER_SEC }}
-                      className="absolute top-0 bottom-0 w-[2px] bg-[#FF2A5F] z-30 pointer-events-none shadow-[0_0_12px_#FF2A5F]"
+                      onClick={() => handleSelectTrack(track)}
+                      className={`w-72 lg:w-80 shrink-0 sticky left-0 z-30 border-r border-white/10 px-3 py-2 flex flex-col justify-between cursor-pointer transition-colors ${
+                        isSelected ? 'bg-[#131B2A]' : 'bg-[#0D111A] hover:bg-[#111827]'
+                      }`}
                     >
-                      <div className="ml-2 mt-1.5 px-3 py-1 rounded-full bg-[#07090E]/95 border border-[#00E5FF] text-[10px] font-mono-tabular font-bold text-[#00E5FF] whitespace-nowrap shadow-[0_0_14px_rgba(0,229,255,0.35)]">
-                        Drop here to load &amp; play · {formatMmSsTenths(dropLanePreview.startSec)}
+                      {/* Top Row: Color, Name, M / S / Arm / Delete */}
+                      <div className="flex items-center justify-between gap-1.5 min-w-0">
+                        <div className="flex items-center gap-2 min-w-0 flex-1">
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              const nextColor =
+                                TRACK_COLORS[(TRACK_COLORS.indexOf(track.color) + 1) % TRACK_COLORS.length];
+                              updateTrack(track.id, { color: nextColor });
+                            }}
+                            title="Cycle Track Color"
+                            className="w-2.5 h-5 rounded-full shrink-0 cursor-pointer"
+                            style={{ backgroundColor: track.color }}
+                          />
+                          <input
+                            type="text"
+                            value={track.name}
+                            onClick={(e) => e.stopPropagation()}
+                            onChange={(e) => updateTrack(track.id, { name: e.target.value })}
+                            className="bg-transparent text-xs font-semibold text-white truncate flex-1 min-w-0 focus:outline-none focus:bg-[#07090E]/80 rounded-lg px-1.5"
+                          />
+                        </div>
+
+                        <div className="flex items-center gap-1 shrink-0" onClick={(e) => e.stopPropagation()}>
+                          <button
+                            type="button"
+                            onClick={() => updateTrack(track.id, { muted: !track.muted })}
+                            title="Mute Track"
+                            className={`w-6 h-6 rounded-full text-[11px] font-bold transition-all duration-200 active:scale-95 cursor-pointer ${
+                              track.muted
+                                ? 'bg-amber-400 text-[#07090E] shadow-[0_0_10px_rgba(251,191,36,0.4)]'
+                                : 'bg-[#07090E]/80 text-slate-400 hover:text-white border border-white/10'
+                            }`}
+                          >
+                            M
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => updateTrack(track.id, { solo: !track.solo })}
+                            title="Solo Track"
+                            className={`w-6 h-6 rounded-full text-[11px] font-bold transition-all duration-200 active:scale-95 cursor-pointer ${
+                              track.solo
+                                ? 'bg-[#00E5FF] text-[#07090E] shadow-[0_0_10px_rgba(0,229,255,0.45)]'
+                                : 'bg-[#07090E]/80 text-slate-400 hover:text-white border border-white/10'
+                            }`}
+                          >
+                            S
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              onUpdateProject((prev) => ({
+                                ...prev,
+                                tracks: prev.tracks.map((t) => ({
+                                  ...t,
+                                  armed: t.id === track.id ? !t.armed : false,
+                                })),
+                              }));
+                            }}
+                            title="Arm for Recording"
+                            className={`w-6 h-6 rounded-full text-[11px] font-bold flex items-center justify-center transition-all duration-200 active:scale-95 cursor-pointer ${
+                              track.armed
+                                ? 'bg-[#FF2A5F] text-white shadow-[0_0_10px_rgba(255,42,95,0.45)]'
+                                : 'bg-[#07090E]/80 text-slate-400 hover:text-white border border-white/10'
+                            }`}
+                          >
+                            <Disc className="w-3 h-3" />
+                          </button>
+                          {project.tracks.length > 1 && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                onUpdateProject((prev) => ({
+                                  ...prev,
+                                  tracks: prev.tracks.filter((t) => t.id !== track.id),
+                                }))
+                              }
+                              title="Delete Track"
+                              className="w-6 h-6 rounded-full text-slate-500 hover:text-[#FF2A5F] flex items-center justify-center cursor-pointer transition-colors"
+                            >
+                              <Trash2 className="w-3 h-3" />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+
+                      {/* Bottom Row: Volume Fader & Pan Slider */}
+                      <div
+                        className="flex items-center gap-2.5 text-[10px] text-slate-400 min-w-0"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        <div className="flex items-center gap-1.5 flex-1 min-w-0">
+                          <span className="font-mono-tabular shrink-0">VOL</span>
+                          <input
+                            type="range"
+                            min={0}
+                            max={1.25}
+                            step={0.01}
+                            value={track.volume}
+                            onChange={(e) => updateTrack(track.id, { volume: Number(e.target.value) })}
+                            className="studio-slider flex-1 min-w-0"
+                          />
+                          <span className="font-mono-tabular w-7 text-right text-slate-300 shrink-0">
+                            {Math.round(track.volume * 100)}%
+                          </span>
+                        </div>
+
+                        <div className="flex items-center gap-1 w-24 shrink-0">
+                          <span className="font-mono-tabular shrink-0">PAN</span>
+                          <input
+                            type="range"
+                            min={-1}
+                            max={1}
+                            step={0.05}
+                            value={track.pan}
+                            onChange={(e) => updateTrack(track.id, { pan: Number(e.target.value) })}
+                            className="studio-slider w-12 shrink-0"
+                          />
+                          <span className="font-mono-tabular w-5 text-right text-slate-300 shrink-0">
+                            {track.pan === 0
+                              ? 'C'
+                              : track.pan < 0
+                                ? `L${Math.round(Math.abs(track.pan) * 10)}`
+                                : `R${Math.round(track.pan * 10)}`}
+                          </span>
+                        </div>
                       </div>
                     </div>
-                  )}
 
-                  {/* Clips (Horizontally Draggable with Snap-to-Grid) */}
-                  {track.clips.map((clip) => {
-                    const isClipSelected =
-                      selectedClipRef?.trackId === track.id && selectedClipRef?.clipId === clip.id;
-                    const isShowingTooltip =
-                      clipPositionTooltip &&
-                      clipPositionTooltip.trackId === track.id &&
-                      clipPositionTooltip.clipId === clip.id;
-                    const displayStartSec = isShowingTooltip ? clipPositionTooltip.startSec : clip.startSec;
-                    const leftPx = displayStartSec * PIXELS_PER_SEC;
-                    const widthPx = Math.max(24, clip.durationSec * PIXELS_PER_SEC);
-                    return (
-                      <React.Fragment key={clip.id}>
+                    {/* Right Waveform Lane */}
+                    <div
+                      style={{ width: timelineWidthPx }}
+                      onDragOver={(e) => handleDragOverLane(e, track.id, desktopTimelineInnerRef.current)}
+                      onDragLeave={(e) => {
+                        if (!e.currentTarget.contains(e.relatedTarget as Node)) {
+                          setDropLanePreview((prev) => (prev?.trackId === track.id ? null : prev));
+                        }
+                      }}
+                      onDrop={(e) => void handleDropOnLane(e, track.id, desktopTimelineInnerRef.current)}
+                      onClick={(e) => {
+                        if (performance.now() < justDraggedClipUntilRef.current) return;
+                        handleSelectTrack(track);
+                        const rect = desktopTimelineInnerRef.current?.getBoundingClientRect();
+                        if (rect) {
+                          seekToSec(Math.max(0, (e.clientX - rect.left) / PIXELS_PER_SEC));
+                        }
+                      }}
+                      className={`shrink-0 h-24 relative cursor-pointer transition-colors bg-[#07090E]/55 ${
+                        isDropTarget
+                          ? 'ring-2 ring-inset ring-[#00E5FF] bg-[#00E5FF]/12 shadow-[inset_0_0_24px_rgba(0,229,255,0.22)]'
+                          : draggingLibraryTrack
+                            ? 'ring-1 ring-inset ring-white/10 hover:ring-[#00E5FF]/40'
+                            : ''
+                      }`}
+                    >
+                      {/* Vertical Bar Grid Lines */}
+                      {Array.from({ length: totalBars }, (_, barIdx) => (
                         <div
-                          onPointerDown={(e) => {
-                            if (e.pointerType === 'mouse') {
-                              e.preventDefault();
-                            }
-                            e.stopPropagation();
-                            beginClipDrag(
-                              track,
-                              clip,
-                              e.clientX,
-                              e.clientY,
-                              e.pointerType,
-                              desktopTimelineInnerRef.current
-                            );
-                          }}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                          }}
-                          style={{
-                            left: leftPx,
-                            width: widthPx,
-                            borderColor: isClipSelected ? '#00E5FF' : `${track.color}75`,
-                            background: `linear-gradient(180deg, ${track.color}2A 0%, ${track.color}12 100%)`,
-                          }}
-                          className={`absolute top-2 bottom-2 rounded-xl border overflow-hidden cursor-grab active:cursor-grabbing touch-pan-y select-none flex flex-col justify-between transition-shadow ${
-                            isClipSelected ? 'ring-1 ring-[#00E5FF] shadow-[0_0_18px_rgba(0,229,255,0.3)]' : ''
-                          }`}
+                          key={barIdx}
+                          style={{ left: barIdx * barSec * PIXELS_PER_SEC }}
+                          className="absolute top-0 bottom-0 border-l border-white/[0.04] pointer-events-none"
+                        />
+                      ))}
+
+                      {/* Drop Target Timestamp Indicator & Glowing Badge */}
+                      {isDropTarget && (
+                        <div
+                          style={{ left: dropLanePreview.startSec * PIXELS_PER_SEC }}
+                          className="absolute top-0 bottom-0 w-[2px] bg-[#FF2A5F] z-20 pointer-events-none shadow-[0_0_12px_#FF2A5F]"
                         >
-                          <div
-                            className="px-2.5 py-0.5 text-[10px] font-semibold text-white truncate pointer-events-none border-b border-white/10"
-                            style={{ backgroundColor: `${track.color}36` }}
-                          >
-                            {clip.name}
+                          <div className="ml-2 mt-1.5 px-3 py-1 rounded-full bg-[#07090E]/95 border border-[#00E5FF] text-[10px] font-mono-tabular font-bold text-[#00E5FF] whitespace-nowrap shadow-[0_0_14px_rgba(0,229,255,0.35)]">
+                            Drop here to load &amp; play · {formatMmSsTenths(dropLanePreview.startSec)}
                           </div>
-
-                          {/* Continuous Organic Waveform */}
-                          <ClipWaveformBars peaks={clip.peaks} color={track.color} />
                         </div>
-                        {isShowingTooltip && (
-                          <div
-                            style={{ left: leftPx }}
-                            className="absolute top-0.5 z-30 px-2.5 py-0.5 rounded-full bg-[#07090E]/95 border border-[#00E5FF] text-[10px] font-mono-tabular font-semibold text-[#00E5FF] whitespace-nowrap shadow-[0_2px_10px_rgba(0,229,255,0.35)] pointer-events-none"
-                          >
-                            {formatClipStartTooltip(displayStartSec, project.bpm)}
-                          </div>
-                        )}
-                      </React.Fragment>
-                    );
-                  })}
+                      )}
 
-                  {/* Empty lane prompt */}
-                  {track.clips.length === 0 && !isDropTarget && (
-                    <div className="h-full flex items-center pl-4 text-[11px] text-slate-500 pointer-events-none">
-                      {track.type === 'mic'
-                        ? 'Arm track and press Record to capture live vocals with AutoPitch & FX'
-                        : track.type === 'drums'
-                          ? 'Program beats in the 16-Step Beat Maker below and commit to timeline'
-                          : track.type === 'synth'
-                            ? 'Arm track & press Record while playing the MIDI Synth below'
-                            : 'Drop a track card here or import audio'}
+                      {/* Clips (Horizontally Draggable with Snap-to-Grid) */}
+                      {track.clips.map((clip) => {
+                        const isClipSelected =
+                          selectedClipRef?.trackId === track.id && selectedClipRef?.clipId === clip.id;
+                        const isShowingTooltip =
+                          clipPositionTooltip &&
+                          clipPositionTooltip.trackId === track.id &&
+                          clipPositionTooltip.clipId === clip.id;
+                        const displayStartSec = isShowingTooltip ? clipPositionTooltip.startSec : clip.startSec;
+                        const leftPx = displayStartSec * PIXELS_PER_SEC;
+                        const widthPx = Math.max(24, clip.durationSec * PIXELS_PER_SEC);
+                        return (
+                          <React.Fragment key={clip.id}>
+                            <div
+                              onPointerDown={(e) => {
+                                if (e.pointerType === 'mouse') {
+                                  e.preventDefault();
+                                }
+                                e.stopPropagation();
+                                beginClipDrag(
+                                  track,
+                                  clip,
+                                  e.clientX,
+                                  e.clientY,
+                                  e.pointerType,
+                                  desktopTimelineInnerRef.current
+                                );
+                              }}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                              }}
+                              style={{
+                                left: leftPx,
+                                width: widthPx,
+                                borderColor: isClipSelected ? '#00E5FF' : `${track.color}75`,
+                                background: `linear-gradient(180deg, ${track.color}2A 0%, ${track.color}12 100%)`,
+                              }}
+                              className={`absolute top-2 bottom-2 rounded-xl border overflow-hidden cursor-grab active:cursor-grabbing touch-pan-y select-none flex flex-col justify-between transition-shadow ${
+                                isClipSelected ? 'ring-1 ring-[#00E5FF] shadow-[0_0_18px_rgba(0,229,255,0.3)]' : ''
+                              }`}
+                            >
+                              <div
+                                className="px-2.5 py-0.5 text-[10px] font-semibold text-white truncate pointer-events-none border-b border-white/10"
+                                style={{ backgroundColor: `${track.color}36` }}
+                              >
+                                {clip.name}
+                              </div>
+
+                              {/* Continuous Organic Waveform */}
+                              <ClipWaveformBars peaks={clip.peaks} color={track.color} />
+                            </div>
+                            {isShowingTooltip && (
+                              <div
+                                style={{ left: leftPx }}
+                                className="absolute top-0.5 z-20 px-2.5 py-0.5 rounded-full bg-[#07090E]/95 border border-[#00E5FF] text-[10px] font-mono-tabular font-semibold text-[#00E5FF] whitespace-nowrap shadow-[0_2px_10px_rgba(0,229,255,0.35)] pointer-events-none"
+                              >
+                                {formatClipStartTooltip(displayStartSec, project.bpm)}
+                              </div>
+                            )}
+                          </React.Fragment>
+                        );
+                      })}
+
+                      {/* Empty lane prompt */}
+                      {track.clips.length === 0 && !isDropTarget && (
+                        <div className="h-full flex items-center pl-4 text-[11px] text-slate-500 pointer-events-none">
+                          {track.type === 'mic'
+                            ? 'Arm track and press Record to capture live vocals with AutoPitch & FX'
+                            : track.type === 'drums'
+                              ? 'Program beats in the 16-Step Beat Maker below and commit to timeline'
+                              : track.type === 'synth'
+                                ? 'Arm track & press Record while playing the MIDI Synth below'
+                                : 'Drop a track card here or import audio'}
+                        </div>
+                      )}
                     </div>
-                  )}
-                </div>
+                  </div>
                 );
               })}
 
-              {/* Playhead Vertical Line + Draggable Scrub Handle */}
+              {/* Playhead Vertical Line across all track lanes */}
               <div
-                ref={desktopPlayheadRef}
-                style={{ transform: `translateX(${playheadSec * PIXELS_PER_SEC}px)` }}
-                className="absolute top-0 bottom-0 left-0 w-[2px] bg-gradient-to-b from-white via-[#00E5FF] to-[#00E5FF] pointer-events-none z-20 shadow-[0_0_12px_rgba(0,229,255,0.85)]"
+                style={{ width: timelineWidthPx }}
+                className="absolute top-0 bottom-0 left-72 lg:left-80 pointer-events-none z-20"
               >
                 <div
-                  role="slider"
-                  aria-label="Timeline playhead"
-                  aria-valuemin={0}
-                  aria-valuemax={Math.round(totalBars * barSec)}
-                  aria-valuenow={Math.round(playheadSec)}
-                  onPointerDown={(e) => {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    beginScrub(e.clientX, desktopTimelineInnerRef.current);
-                  }}
-                  title="Drag to scrub playhead"
-                  className="pointer-events-auto absolute top-0 bottom-0 -left-2.5 w-5 cursor-ew-resize touch-none flex flex-col items-center group"
+                  ref={desktopPlayheadRef}
+                  style={{ transform: `translateX(${playheadSec * PIXELS_PER_SEC}px)` }}
+                  className="absolute top-0 bottom-0 left-0 w-[2px] bg-gradient-to-b from-white via-[#00E5FF] to-[#00E5FF] pointer-events-none shadow-[0_0_12px_rgba(0,229,255,0.85)]"
                 >
-                  <div className="w-3.5 h-3.5 bg-white rounded-full mt-0.5 ring-2 ring-[#00E5FF] shadow-[0_0_10px_#00E5FF] group-hover:scale-125 transition-transform" />
+                  <div
+                    role="slider"
+                    aria-label="Timeline playhead"
+                    aria-valuemin={0}
+                    aria-valuemax={Math.round(totalBars * barSec)}
+                    aria-valuenow={Math.round(playheadSec)}
+                    onPointerDown={(e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      beginScrub(e.clientX, desktopTimelineInnerRef.current);
+                    }}
+                    title="Drag to scrub playhead"
+                    className="pointer-events-auto absolute top-0 bottom-0 -left-2.5 w-5 cursor-ew-resize touch-none flex flex-col items-center"
+                  />
                 </div>
               </div>
             </div>

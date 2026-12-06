@@ -174,7 +174,7 @@ const StemChannelCard = React.memo<StemChannelCardProps>(
       </div>
 
       {/* Volume Slider */}
-      <div className="flex items-center gap-2.5">
+      <div className="flex items-center gap-2.5 min-w-0">
         <input
           type="range"
           min={0}
@@ -182,9 +182,9 @@ const StemChannelCard = React.memo<StemChannelCardProps>(
           step={0.01}
           value={vol}
           onChange={(e) => onChangeVol(stem.id, Number(e.target.value))}
-          className="studio-slider flex-1"
+          className="studio-slider flex-1 min-w-0"
         />
-        <span className="font-mono-tabular text-xs text-slate-300 w-10 text-right">
+        <span className="font-mono-tabular text-xs text-slate-300 w-10 text-right shrink-0">
           {Math.round(vol * 100)}%
         </span>
       </div>

@@ -81,7 +81,7 @@ export const Header: React.FC<HeaderProps> = ({
 
   return (
     <>
-      <header className="h-14 border-b border-white/10 bg-[#07090E]/80 backdrop-blur-xl px-3 sm:px-4 lg:px-6 flex items-center justify-between gap-2 sm:gap-4 lg:gap-6 sticky top-0 z-40 w-full max-w-full shadow-[0_4px_24px_rgba(0,0,0,0.45)]">
+      <header className="h-14 border-b border-white/10 bg-[#07090E] md:bg-[#07090E]/88 backdrop-blur-xl px-3 sm:px-4 lg:px-6 flex items-center justify-between gap-2 sm:gap-4 lg:gap-6 sticky top-0 z-40 w-full max-w-full shadow-[0_4px_24px_rgba(0,0,0,0.55)]">
         {/* Zone 1: Single-line Brand wordmark */}
         <a
           href="#studio"
