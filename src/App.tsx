@@ -80,6 +80,8 @@ export default function App() {
 
   const audioBufferMap = useRef<Map<string, AudioBuffer>>(new Map());
   const quickImportInputRef = useRef<HTMLInputElement | null>(null);
+  const activeProjectRef = useRef<StudioProject>(activeProject);
+  activeProjectRef.current = activeProject;
   const [isExportingDrawer, setIsExportingDrawer] = useState(false);
   const isOnline = useOnlineStatus();
   const miniSnapshot = useSyncExternalStore(globalAudio.subscribe, globalAudio.getSnapshot);
@@ -230,7 +232,7 @@ export default function App() {
     };
 
     const handleSessionUnload = () => {
-      saveActiveSessionSnapshot(activeProject);
+      saveActiveSessionSnapshot(activeProjectRef.current);
       globalAudio.stopAll();
       void audioHub.suspendContext();
     };
