@@ -217,6 +217,7 @@ export function deleteVaultProject(id: string): StudioProject[] {
 }
 
 const ACTIVE_SESSION_KEY = 'infinitystudio_active_session_v1';
+const LOOP_DEFAULT_MIGRATED_KEY = 'infinitystudio_loop_default_off_v1';
 
 export function loadActiveSessionSnapshot(): StudioProject | null {
   try {
@@ -225,6 +226,13 @@ export function loadActiveSessionSnapshot(): StudioProject | null {
     const parsed = JSON.parse(raw) as StudioProject;
     if (!parsed || typeof parsed.id !== 'string' || !Array.isArray(parsed.tracks)) {
       return null;
+    }
+    if (!localStorage.getItem(LOOP_DEFAULT_MIGRATED_KEY)) {
+      localStorage.setItem(LOOP_DEFAULT_MIGRATED_KEY, '1');
+      if (parsed.loopEnabled && parsed.loopStartBar === 1 && parsed.loopEndBar === 5) {
+        parsed.loopEnabled = false;
+        saveActiveSessionSnapshot(parsed);
+      }
     }
     return parsed;
   } catch {

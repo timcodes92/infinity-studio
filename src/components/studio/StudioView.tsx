@@ -167,11 +167,14 @@ export const StudioView: React.FC<StudioViewProps> = ({
   const lastUiSyncMsRef = useRef<number>(0);
   const lastMiniSyncMsRef = useRef<number>(0);
   const lastUiStepRef = useRef<number>(-1);
+  const desktopTimelineScrollRef = useRef<HTMLDivElement | null>(null);
+  const desktopStickyHeaderRef = useRef<HTMLDivElement | null>(null);
   const desktopTimelineInnerRef = useRef<HTMLDivElement | null>(null);
   const mobileRulerInnerRef = useRef<HTMLDivElement | null>(null);
   const mobileRulerScrollRef = useRef<HTMLDivElement | null>(null);
   const mobileLaneScrollRefs = useRef<Map<string, HTMLDivElement>>(new Map());
-  const isSyncingMobileScrollRef = useRef(false);
+  const isProgrammaticMobileScrollRef = useRef(false);
+  const manualTimelineScrollUntilRef = useRef(0);
   const desktopPlayheadRef = useRef<HTMLDivElement | null>(null);
   const desktopRulerPlayheadRef = useRef<HTMLDivElement | null>(null);
   const mobileRulerPlayheadRef = useRef<HTMLDivElement | null>(null);
@@ -212,20 +215,65 @@ export const StudioView: React.FC<StudioViewProps> = ({
   }, []);
 
   const syncMobileTimelineScrollLeft = useCallback((sourceEl: HTMLDivElement) => {
-    if (isSyncingMobileScrollRef.current) return;
-    isSyncingMobileScrollRef.current = true;
+    if (isProgrammaticMobileScrollRef.current) return;
     const x = sourceEl.scrollLeft;
-    if (mobileRulerScrollRef.current && mobileRulerScrollRef.current !== sourceEl) {
-      mobileRulerScrollRef.current.scrollLeft = x;
-    }
-    mobileLaneScrollRefs.current.forEach((el) => {
-      if (el !== sourceEl) {
-        el.scrollLeft = x;
+    isProgrammaticMobileScrollRef.current = true;
+    try {
+      if (
+        mobileRulerScrollRef.current &&
+        mobileRulerScrollRef.current !== sourceEl &&
+        Math.abs(mobileRulerScrollRef.current.scrollLeft - x) > 0.5
+      ) {
+        mobileRulerScrollRef.current.scrollLeft = x;
       }
-    });
-    requestAnimationFrame(() => {
-      isSyncingMobileScrollRef.current = false;
-    });
+      mobileLaneScrollRefs.current.forEach((el) => {
+        if (el !== sourceEl && Math.abs(el.scrollLeft - x) > 0.5) {
+          el.scrollLeft = x;
+        }
+      });
+    } finally {
+      isProgrammaticMobileScrollRef.current = false;
+    }
+  }, []);
+
+  const followPlayheadInScrollView = useCallback((sec: number, force = false) => {
+    if (!force && performance.now() < manualTimelineScrollUntilRef.current) {
+      return;
+    }
+    const playheadPx = sec * PIXELS_PER_SEC;
+
+    const desktopScroller = desktopTimelineScrollRef.current;
+    if (desktopScroller && desktopScroller.clientWidth > 0) {
+      const headerW = desktopStickyHeaderRef.current?.offsetWidth || 288;
+      const laneViewportW = Math.max(120, desktopScroller.clientWidth - headerW);
+      const maxScroll = Math.max(0, desktopScroller.scrollWidth - desktopScroller.clientWidth);
+      const anchorX = laneViewportW * 0.35;
+      const desired = Math.max(0, Math.min(maxScroll, playheadPx - anchorX));
+      if (Math.abs(desktopScroller.scrollLeft - desired) > 0.5) {
+        desktopScroller.scrollLeft = desired;
+      }
+    }
+
+    const mobileRuler = mobileRulerScrollRef.current;
+    if (mobileRuler && mobileRuler.clientWidth > 0) {
+      const laneViewportW = mobileRuler.clientWidth;
+      const maxScroll = Math.max(0, mobileRuler.scrollWidth - laneViewportW);
+      const anchorX = laneViewportW * 0.32;
+      const desired = Math.max(0, Math.min(maxScroll, playheadPx - anchorX));
+      isProgrammaticMobileScrollRef.current = true;
+      try {
+        if (Math.abs(mobileRuler.scrollLeft - desired) > 0.5) {
+          mobileRuler.scrollLeft = desired;
+        }
+        mobileLaneScrollRefs.current.forEach((el) => {
+          if (Math.abs(el.scrollLeft - desired) > 0.5) {
+            el.scrollLeft = desired;
+          }
+        });
+      } finally {
+        isProgrammaticMobileScrollRef.current = false;
+      }
+    }
   }, []);
 
   // Reset playhead and clip selection cleanly when switching or loading a saved project
@@ -235,14 +283,16 @@ export const StudioView: React.FC<StudioViewProps> = ({
       loadedStudioProjectIdRef.current = project.id;
       isPlayingRef.current = false;
       setIsPlaying(false);
+      manualTimelineScrollUntilRef.current = 0;
       playheadRef.current = 0;
       applyPlayheadTransforms(0);
+      followPlayheadInScrollView(0, true);
       setPlayheadSec(0);
       setActiveStep(0);
       setSelectedClipRef(null);
       setSplitPopoverOpen(false);
     }
-  }, [applyPlayheadTransforms, project.id]);
+  }, [applyPlayheadTransforms, followPlayheadInScrollView, project.id]);
 
   // Keep selectedTrackId valid & clear empty-timeline notice once clips exist
   const hasAnyClips = project.tracks.some((t) => t.clips.length > 0);
@@ -277,9 +327,10 @@ export const StudioView: React.FC<StudioViewProps> = ({
   // Sync Vocal FX & AutoPitch when vocal track settings change
   useEffect(() => {
     const vocalTrack =
-      selectedTrack?.type === 'mic'
+      project.tracks.find((t) => t.armed && t.type === 'mic') ||
+      (selectedTrack?.type === 'mic'
         ? selectedTrack
-        : project.tracks.find((t) => t.type === 'mic');
+        : project.tracks.find((t) => t.type === 'mic'));
     if (vocalTrack && vocalChainRef.current) {
       vocalChainRef.current.updateFx(vocalTrack.vocalFx);
       vocalChainRef.current.updateAutoPitch(
@@ -326,8 +377,13 @@ export const StudioView: React.FC<StudioViewProps> = ({
     return () => cancelAnimationFrame(id);
   }, [micActive, isVisible]);
 
-  const enableMic = useCallback(async () => {
+  const enableMic = useCallback(async (): Promise<boolean> => {
     setMicError(null);
+    if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
+      setMicError('Microphone access is unavailable in this browser/context.');
+      setMicActive(false);
+      return false;
+    }
     try {
       const ctx = await audioHub.resumeContext();
       await ensureAutoPitchWorklet(ctx);
@@ -367,6 +423,7 @@ export const StudioView: React.FC<StudioViewProps> = ({
       }
 
       const vocalTrack =
+        projectRef.current.tracks.find((t) => t.armed && t.type === 'mic') ||
         projectRef.current.tracks.find((t) => t.id === selectedTrackId && t.type === 'mic') ||
         projectRef.current.tracks.find((t) => t.type === 'mic');
 
@@ -407,9 +464,11 @@ export const StudioView: React.FC<StudioViewProps> = ({
       silent.connect(ctx.destination);
 
       setMicActive(true);
+      return true;
     } catch (err) {
       setMicError(err instanceof Error ? err.message : 'Microphone permission denied.');
       setMicActive(false);
+      return false;
     }
   }, [micMonitor, selectedTrackId]);
 
@@ -585,7 +644,7 @@ export const StudioView: React.FC<StudioViewProps> = ({
   const getTimelineMaxSec = useCallback(() => {
     const proj = projectRef.current;
     const bSec = (60 / proj.bpm) * 4;
-    const maxClip = Math.max(16, getLastClipEndSec());
+    const maxClip = Math.max(16, getLastClipEndSec(), isRecordingRef.current ? playheadRef.current + 12 : 0);
     const bars = Math.max(16, Math.ceil((maxClip + 8) / bSec));
     return bars * bSec;
   }, [getLastClipEndSec]);
@@ -606,14 +665,16 @@ export const StudioView: React.FC<StudioViewProps> = ({
     setIsPlaying(false);
     stopPlaybackTimers();
     stopScheduledAudio();
+    manualTimelineScrollUntilRef.current = 0;
     playheadRef.current = 0;
     applyPlayheadTransforms(0);
+    followPlayheadInScrollView(0, true);
     setPlayheadSec(0);
     lastUiStepRef.current = 0;
     setActiveStep(0);
     scheduledSynthNotesRef.current.clear();
     globalAudio.clearOwner('studio');
-  }, [applyPlayheadTransforms, stopPlaybackTimers, stopScheduledAudio]);
+  }, [applyPlayheadTransforms, followPlayheadInScrollView, stopPlaybackTimers, stopScheduledAudio]);
 
   // Zero-drift Web Audio lookahead scheduler + throttled 60fps GPU playhead
   const runAudioLookahead = useCallback(() => {
@@ -653,6 +714,8 @@ export const StudioView: React.FC<StudioViewProps> = ({
           nextStepToScheduleRef.current = Math.ceil((currentTimelineSec + 0.015) / stepSec);
           scheduledSynthNotesRef.current.clear();
           scheduleAudioClipsFrom(currentTimelineSec);
+          manualTimelineScrollUntilRef.current = 0;
+          followPlayheadInScrollView(currentTimelineSec, true);
         }
       }
     } else if (!isRecordingRef.current && lastClipEndSec > 0 && currentTimelineSec >= lastClipEndSec) {
@@ -807,7 +870,7 @@ export const StudioView: React.FC<StudioViewProps> = ({
       const activeDur = canLoop ? Math.max(lastClipEndSec, loopEndSec) : lastClipEndSec || getTimelineMaxSec();
       globalAudio.syncProgress('studio', currentTimelineSec, activeDur, true);
     }
-  }, [getLastClipEndSec, getTimelineMaxSec, scheduleAudioClipsFrom, stopAtEndAndReset]);
+  }, [followPlayheadInScrollView, getLastClipEndSec, getTimelineMaxSec, scheduleAudioClipsFrom, stopAtEndAndReset]);
 
   const startPlaybackLoop = useCallback(() => {
     stopPlaybackTimers();
@@ -837,6 +900,7 @@ export const StudioView: React.FC<StudioViewProps> = ({
         if (!isScrubbingRef.current) {
           const sec = playheadRef.current;
           applyPlayheadTransforms(sec);
+          followPlayheadInScrollView(sec);
 
           const sSec = 60 / projectRef.current.bpm / 4;
           const stepInBar = ((Math.floor((sec + 0.004) / sSec) % 16) + 16) % 16;
@@ -854,7 +918,7 @@ export const StudioView: React.FC<StudioViewProps> = ({
       };
       rafRef.current = requestAnimationFrame(tick);
     }
-  }, [applyPlayheadTransforms, runAudioLookahead, stopPlaybackTimers]);
+  }, [applyPlayheadTransforms, followPlayheadInScrollView, runAudioLookahead, stopPlaybackTimers]);
 
   // Pause visual RAF loop when Studio tab is hidden, and resume smoothly when visible again
   useEffect(() => {
@@ -868,6 +932,7 @@ export const StudioView: React.FC<StudioViewProps> = ({
 
     const sec = playheadRef.current;
     applyPlayheadTransforms(sec);
+    followPlayheadInScrollView(sec, true);
     setPlayheadSec(sec);
     const stepSec = 60 / projectRef.current.bpm / 4;
     const stepInBar = ((Math.floor((sec + 0.004) / stepSec) % 16) + 16) % 16;
@@ -888,6 +953,7 @@ export const StudioView: React.FC<StudioViewProps> = ({
         if (!isScrubbingRef.current) {
           const cur = playheadRef.current;
           applyPlayheadTransforms(cur);
+          followPlayheadInScrollView(cur);
           const sSec = 60 / projectRef.current.bpm / 4;
           const st = ((Math.floor((cur + 0.004) / sSec) % 16) + 16) % 16;
           if (st !== lastUiStepRef.current) {
@@ -903,16 +969,18 @@ export const StudioView: React.FC<StudioViewProps> = ({
       };
       rafRef.current = requestAnimationFrame(tick);
     }
-  }, [isVisible, applyPlayheadTransforms, runAudioLookahead]);
+  }, [isVisible, applyPlayheadTransforms, followPlayheadInScrollView, runAudioLookahead]);
 
   const seekToSec = useCallback(
     (sec: number) => {
       const maxSec = getTimelineMaxSec();
       const clamped = Math.max(0, Math.min(maxSec, sec));
       const ctx = audioHub.getContext();
+      manualTimelineScrollUntilRef.current = 0;
       playheadRef.current = clamped;
       audioAnchorCtxTimeRef.current = ctx.currentTime - clamped;
       applyPlayheadTransforms(clamped);
+      followPlayheadInScrollView(clamped, true);
       setPlayheadSec(clamped);
       const stepSec = 60 / projectRef.current.bpm / 4;
       const stepInBar = ((Math.floor((clamped + 0.004) / stepSec) % 16) + 16) % 16;
@@ -926,7 +994,7 @@ export const StudioView: React.FC<StudioViewProps> = ({
       const lastClipEndSec = getLastClipEndSec();
       globalAudio.syncProgress('studio', clamped, lastClipEndSec || maxSec, isPlayingRef.current);
     },
-    [applyPlayheadTransforms, getLastClipEndSec, getTimelineMaxSec, scheduleAudioClipsFrom]
+    [applyPlayheadTransforms, followPlayheadInScrollView, getLastClipEndSec, getTimelineMaxSec, scheduleAudioClipsFrom]
   );
 
   const handlePause = useCallback(() => {
@@ -947,6 +1015,7 @@ export const StudioView: React.FC<StudioViewProps> = ({
     }
 
     setEmptyTimelineNotice(false);
+    manualTimelineScrollUntilRef.current = 0;
     const ctx = audioHub.getContext();
     if (ctx.state !== 'running') {
       await audioHub.resumeContext();
@@ -963,11 +1032,15 @@ export const StudioView: React.FC<StudioViewProps> = ({
     if (proj.loopEnabled && !isRecordingRef.current && playheadRef.current >= loopEndSec) {
       playheadRef.current = loopStartSec;
       applyPlayheadTransforms(loopStartSec);
+      followPlayheadInScrollView(loopStartSec, true);
       setPlayheadSec(loopStartSec);
     } else if (!proj.loopEnabled && !isRecordingRef.current && playheadRef.current >= lastClipEndSec - 0.02) {
       playheadRef.current = 0;
       applyPlayheadTransforms(0);
+      followPlayheadInScrollView(0, true);
       setPlayheadSec(0);
+    } else {
+      followPlayheadInScrollView(playheadRef.current, true);
     }
 
     const activeDur = proj.loopEnabled ? Math.max(lastClipEndSec, loopEndSec) : lastClipEndSec;
@@ -990,6 +1063,7 @@ export const StudioView: React.FC<StudioViewProps> = ({
     startPlaybackLoop();
   }, [
     applyPlayheadTransforms,
+    followPlayheadInScrollView,
     getLastClipEndSec,
     getTimelineMaxSec,
     handlePause,
@@ -1139,13 +1213,15 @@ export const StudioView: React.FC<StudioViewProps> = ({
       void finalizeRecording();
     }
     handlePause();
+    manualTimelineScrollUntilRef.current = 0;
     playheadRef.current = 0;
     applyPlayheadTransforms(0);
+    followPlayheadInScrollView(0, true);
     setPlayheadSec(0);
     lastUiStepRef.current = 0;
     setActiveStep(0);
     globalAudio.clearOwner('studio');
-  }, [applyPlayheadTransforms, finalizeRecording, handlePause]);
+  }, [applyPlayheadTransforms, finalizeRecording, followPlayheadInScrollView, handlePause]);
 
   const handleToggleRecord = useCallback(async () => {
     const ctx = audioHub.getContext();
@@ -1162,9 +1238,22 @@ export const StudioView: React.FC<StudioViewProps> = ({
       projectRef.current.tracks.find((t) => t.id === selectedTrackId) ||
       projectRef.current.tracks[0];
 
-    if (armedTrack?.type === 'mic' && !micActive) {
-      await enableMic();
+    if (armedTrack) {
+      setSelectedTrackId(armedTrack.id);
+      if (armedTrack.type === 'mic') setRackTab('vocal');
+      else if (armedTrack.type === 'synth') setRackTab('synth');
     }
+
+    if ((armedTrack?.type === 'mic' || armedTrack?.type === 'audio') && !micActive) {
+      const micOk = await enableMic();
+      if (!micOk) {
+        setRackTab('vocal');
+        return;
+      }
+    }
+
+    manualTimelineScrollUntilRef.current = 0;
+    followPlayheadInScrollView(playheadRef.current, true);
 
     globalAudio.claim('studio', handleStop, {
       title: projectRef.current.name,
@@ -1191,6 +1280,7 @@ export const StudioView: React.FC<StudioViewProps> = ({
   }, [
     enableMic,
     finalizeRecording,
+    followPlayheadInScrollView,
     getTimelineMaxSec,
     handleStop,
     micActive,
@@ -1888,9 +1978,12 @@ export const StudioView: React.FC<StudioViewProps> = ({
   };
 
   const barSec = (60 / project.bpm) * 4;
-  const maxClipEnd = project.tracks.reduce(
-    (max, tr) => Math.max(max, ...tr.clips.map((c) => c.startSec + c.durationSec)),
-    16
+  const maxClipEnd = Math.max(
+    isRecording ? playheadSec + 8 : 0,
+    project.tracks.reduce(
+      (max, tr) => Math.max(max, ...tr.clips.map((c) => c.startSec + c.durationSec)),
+      16
+    )
   );
   const totalBars = Math.max(16, Math.ceil((maxClipEnd + 8) / barSec));
   const timelineWidthPx = totalBars * barSec * PIXELS_PER_SEC;
@@ -1986,7 +2079,7 @@ export const StudioView: React.FC<StudioViewProps> = ({
           </button>
 
           {selectedClipObj ? (
-            <div className="flex items-center gap-1.5 bg-[#07090E]/80 backdrop-blur-md border border-[#00E5FF]/35 rounded-full px-3 py-1 flex-wrap shadow-[0_0_16px_rgba(0,229,255,0.12)]">
+            <div className="flex items-center gap-1.5 bg-[#07090E]/80 backdrop-blur-md border border-[#00E5FF]/35 rounded-2xl sm:rounded-full px-2.5 sm:px-3 py-1.5 sm:py-1 flex-wrap max-w-full shadow-[0_0_16px_rgba(0,229,255,0.12)]">
               <span className="text-[11px] font-medium text-[#00E5FF] mr-0.5 truncate max-w-[130px]">
                 {selectedClipObj.name}
               </span>
@@ -2245,6 +2338,12 @@ export const StudioView: React.FC<StudioViewProps> = ({
           {/* Mobile Bar Ruler */}
           <div
             ref={mobileRulerScrollRef}
+            onTouchMove={() => {
+              manualTimelineScrollUntilRef.current = performance.now() + 2500;
+            }}
+            onWheel={() => {
+              manualTimelineScrollUntilRef.current = performance.now() + 2500;
+            }}
             onScroll={(e) => syncMobileTimelineScrollLeft(e.currentTarget)}
             className="w-full overflow-x-auto no-scrollbar bg-[#07090E]/75 border-b border-white/10"
           >
@@ -2385,11 +2484,11 @@ export const StudioView: React.FC<StudioViewProps> = ({
                   </div>
 
                   <div
-                    className="flex items-center gap-3 text-[11px] text-slate-400"
+                    className="flex flex-wrap sm:flex-nowrap items-center gap-x-2.5 gap-y-1.5 text-[11px] text-slate-400 min-w-0"
                     onClick={(e) => e.stopPropagation()}
                   >
-                    <div className="flex items-center gap-1.5 flex-1 min-w-0">
-                      <span className="font-mono-tabular">VOL</span>
+                    <div className="flex items-center gap-1.5 flex-1 min-w-[140px]">
+                      <span className="font-mono-tabular shrink-0">VOL</span>
                       <input
                         type="range"
                         min={0}
@@ -2399,13 +2498,13 @@ export const StudioView: React.FC<StudioViewProps> = ({
                         onChange={(e) => updateTrack(track.id, { volume: Number(e.target.value) })}
                         className="studio-slider flex-1 min-w-0"
                       />
-                      <span className="font-mono-tabular w-8 text-right text-slate-300">
+                      <span className="font-mono-tabular w-8 text-right text-slate-300 shrink-0">
                         {Math.round(track.volume * 100)}%
                       </span>
                     </div>
 
-                    <div className="flex items-center gap-1.5 w-28 shrink-0">
-                      <span className="font-mono-tabular">PAN</span>
+                    <div className="flex items-center gap-1.5 w-24 shrink-0">
+                      <span className="font-mono-tabular shrink-0">PAN</span>
                       <input
                         type="range"
                         min={-1}
@@ -2413,9 +2512,9 @@ export const StudioView: React.FC<StudioViewProps> = ({
                         step={0.05}
                         value={track.pan}
                         onChange={(e) => updateTrack(track.id, { pan: Number(e.target.value) })}
-                        className="studio-slider w-12"
+                        className="studio-slider w-10 sm:w-12 shrink-0"
                       />
-                      <span className="font-mono-tabular w-5 text-right text-slate-300">
+                      <span className="font-mono-tabular w-5 text-right text-slate-300 shrink-0">
                         {track.pan === 0
                           ? 'C'
                           : track.pan < 0
@@ -2431,6 +2530,12 @@ export const StudioView: React.FC<StudioViewProps> = ({
                   ref={(el) => {
                     if (el) mobileLaneScrollRefs.current.set(track.id, el);
                     else mobileLaneScrollRefs.current.delete(track.id);
+                  }}
+                  onTouchMove={() => {
+                    manualTimelineScrollUntilRef.current = performance.now() + 2500;
+                  }}
+                  onWheel={() => {
+                    manualTimelineScrollUntilRef.current = performance.now() + 2500;
                   }}
                   onScroll={(e) => syncMobileTimelineScrollLeft(e.currentTarget)}
                   className="w-full overflow-x-auto bg-[#07090E]/55"
@@ -2454,6 +2559,7 @@ export const StudioView: React.FC<StudioViewProps> = ({
                       if (origin && Math.hypot(e.clientX - origin.x, e.clientY - origin.y) > 8) {
                         return;
                       }
+                      handleSelectTrack(track);
                       const rect = e.currentTarget.getBoundingClientRect();
                       const sec = Math.max(0, (e.clientX - rect.left) / PIXELS_PER_SEC);
                       seekToSec(sec);
@@ -2542,6 +2648,35 @@ export const StudioView: React.FC<StudioViewProps> = ({
                         </React.Fragment>
                       );
                     })}
+                    {track.clips.length === 0 && dropLanePreview?.trackId !== track.id && (
+                      <div className="h-full flex items-center pointer-events-none">
+                        <div
+                          className={`sticky left-4 ml-4 px-2.5 py-1 rounded-lg border text-[10px] font-medium truncate max-w-[calc(100vw-48px)] ${
+                            track.type === 'mic' && isRecording && track.armed
+                              ? 'bg-[#FF2A5F]/15 border-[#FF2A5F]/50 text-[#FDA4AF]'
+                              : track.type === 'mic' && micError && track.armed
+                                ? 'bg-[#FF2A5F]/15 border-[#FF2A5F]/50 text-[#FDA4AF]'
+                                : track.type === 'mic' && track.armed
+                                  ? 'bg-[#00E5FF]/10 border-[#00E5FF]/35 text-[#BAE6FD]'
+                                  : 'bg-[#0D111A]/80 border-white/10 text-slate-400'
+                          }`}
+                        >
+                          {track.type === 'mic'
+                            ? isRecording && track.armed
+                              ? 'Recording live vocals with AutoPitch & FX...'
+                              : micError && track.armed
+                                ? `Mic: ${micError}`
+                                : track.armed
+                                  ? 'Track Armed — Press Rec to record live vocals (AutoPitch & FX)'
+                                  : 'Tap Arm, then press Rec for live vocals with AutoPitch & FX'
+                            : track.type === 'drums'
+                              ? 'Program beats below & commit to timeline'
+                              : track.type === 'synth'
+                                ? 'Arm track & press Rec while playing MIDI Synth'
+                                : 'Tap Track Bar above to load audio'}
+                        </div>
+                      </div>
+                    )}
                     <div
                       ref={(el) => {
                         if (el) mobileLanePlayheadRefs.current.set(track.id, el);
@@ -2570,11 +2705,20 @@ export const StudioView: React.FC<StudioViewProps> = ({
         </div>
 
         {/* Desktop Row-Locked Track Headers + Timeline Grid (>= 768px) */}
-        <div className="hidden md:block flex-1 overflow-auto max-h-[480px]">
+        <div
+          ref={desktopTimelineScrollRef}
+          onWheel={() => {
+            manualTimelineScrollUntilRef.current = performance.now() + 2500;
+          }}
+          className="hidden md:block flex-1 overflow-auto max-h-[480px]"
+        >
           <div className="min-w-max flex flex-col">
             {/* Sticky Ruler Header Row */}
             <div className="sticky top-0 z-30 flex border-b border-white/10 bg-[#0D111A]">
-              <div className="w-72 lg:w-80 shrink-0 sticky left-0 z-40 h-8 border-r border-white/10 bg-[#0D111A] px-3 flex items-center justify-between text-[10px] font-mono-tabular text-slate-400">
+              <div
+                ref={desktopStickyHeaderRef}
+                className="w-72 lg:w-80 shrink-0 sticky left-0 z-40 h-8 border-r border-white/10 bg-[#0D111A] px-3 flex items-center justify-between text-[10px] font-mono-tabular text-slate-400"
+              >
                 <span>TRACKS ({project.tracks.length})</span>
                 <span>M / S / ARM</span>
               </div>
@@ -2878,16 +3022,34 @@ export const StudioView: React.FC<StudioViewProps> = ({
                         );
                       })}
 
-                      {/* Empty lane prompt */}
+                      {/* Empty lane prompt (sticky & cleanly offset past 0:00 playhead) */}
                       {track.clips.length === 0 && !isDropTarget && (
-                        <div className="h-full flex items-center pl-4 text-[11px] text-slate-500 pointer-events-none">
-                          {track.type === 'mic'
-                            ? 'Arm track and press Record to capture live vocals with AutoPitch & FX'
-                            : track.type === 'drums'
-                              ? 'Program beats in the 16-Step Beat Maker below and commit to timeline'
-                              : track.type === 'synth'
-                                ? 'Arm track & press Record while playing the MIDI Synth below'
-                                : 'Drop a track card here or import audio'}
+                        <div className="h-full flex items-center pointer-events-none">
+                          <div
+                            className={`sticky left-[304px] lg:left-[336px] ml-4 px-3 py-1 rounded-lg border text-[11px] font-medium whitespace-nowrap ${
+                              track.type === 'mic' && isRecording && track.armed
+                                ? 'bg-[#FF2A5F]/15 border-[#FF2A5F]/50 text-[#FDA4AF]'
+                                : track.type === 'mic' && micError && track.armed
+                                  ? 'bg-[#FF2A5F]/15 border-[#FF2A5F]/50 text-[#FDA4AF]'
+                                  : track.type === 'mic' && track.armed
+                                    ? 'bg-[#00E5FF]/10 border-[#00E5FF]/35 text-[#BAE6FD]'
+                                    : 'bg-[#0D111A]/80 border-white/10 text-slate-400'
+                            }`}
+                          >
+                            {track.type === 'mic'
+                              ? isRecording && track.armed
+                                ? 'Recording live vocals with AutoPitch & FX...'
+                                : micError && track.armed
+                                  ? `Mic: ${micError}`
+                                  : track.armed
+                                    ? 'Track Armed — Press Rec to record live vocals with AutoPitch & FX'
+                                    : 'Arm track and press Record to capture live vocals with AutoPitch & FX'
+                              : track.type === 'drums'
+                                ? 'Program beats in the 16-Step Beat Maker below and commit to timeline'
+                                : track.type === 'synth'
+                                  ? 'Arm track & press Record while playing the MIDI Synth below'
+                                  : 'Drop a track card here or import audio'}
+                          </div>
                         </div>
                       )}
                     </div>

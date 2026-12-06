@@ -1337,14 +1337,14 @@ export const MasteringDjView: React.FC<MasteringDjViewProps> = ({
             />
           </div>
 
-          <div className="space-y-2">
+          <div className="space-y-2 min-w-0">
             {[
               { label: 'HIGH', val: state.eqHigh, kill: state.killHigh, keyVal: 'eqHigh', keyKill: 'killHigh' },
               { label: 'MID', val: state.eqMid, kill: state.killMid, keyVal: 'eqMid', keyKill: 'killMid' },
               { label: 'LOW', val: state.eqLow, kill: state.killLow, keyVal: 'eqLow', keyKill: 'killLow' },
             ].map((band) => (
-              <div key={band.label} className="flex items-center gap-2">
-                <span className="font-mono-tabular text-[10px] text-slate-400 w-8">{band.label}</span>
+              <div key={band.label} className="flex items-center gap-2 min-w-0">
+                <span className="font-mono-tabular text-[10px] text-slate-400 w-8 shrink-0">{band.label}</span>
                 <input
                   type="range"
                   min={-24}
@@ -1356,14 +1356,14 @@ export const MasteringDjView: React.FC<MasteringDjViewProps> = ({
                     setState((prev) => ({ ...prev, [band.keyVal]: val }));
                     schedulePersistDecks();
                   }}
-                  className="studio-slider flex-1"
+                  className="studio-slider flex-1 min-w-0"
                 />
                 <button
                   type="button"
                   onClick={() =>
                     setState((prev) => ({ ...prev, [band.keyKill]: !prev[band.keyKill as keyof DeckUIState] }))
                   }
-                  className={`px-2 py-0.5 rounded-full text-[10px] font-bold transition-all duration-200 active:scale-95 cursor-pointer ${
+                  className={`px-2 py-0.5 rounded-full text-[10px] font-bold shrink-0 transition-all duration-200 active:scale-95 cursor-pointer ${
                     band.kill
                       ? 'bg-[#FF2A5F] text-white shadow-[0_0_10px_rgba(255,42,95,0.45)]'
                       : 'bg-white/[0.04] border border-white/10 text-slate-400 hover:text-white'
@@ -1716,7 +1716,7 @@ export const MasteringDjView: React.FC<MasteringDjViewProps> = ({
 
         {/* Center Crossfader */}
         <div className="bg-[#07090E]/75 border border-white/10 rounded-2xl p-4 w-full max-w-xl mx-auto space-y-2.5">
-          <div className="flex items-center justify-between text-xs font-mono-tabular">
+          <div className="flex items-center justify-between gap-1.5 flex-wrap text-[11px] sm:text-xs font-mono-tabular">
             <span className="text-[#00E5FF] font-bold">DECK A ({Math.round((1 - crossfader) * 100)}%)</span>
             <button
               type="button"

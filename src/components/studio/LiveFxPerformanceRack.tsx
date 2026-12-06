@@ -150,12 +150,12 @@ export const LiveFxPerformanceRack: React.FC<LiveFxPerformanceRackProps> = ({
       {/* Left 7 Cols: Interactive XY Performance Remix Pad */}
       <div className="lg:col-span-7 bg-[#07090E]/80 border border-white/10 rounded-2xl p-3.5 sm:p-4 space-y-3 min-w-0">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <Zap className="w-4 h-4 text-[#00E5FF]" />
+          <div className="flex items-center gap-2 flex-wrap min-w-0">
+            <Zap className="w-4 h-4 text-[#00E5FF] shrink-0" />
             <span className="font-display text-xs sm:text-sm font-bold text-white">
               Infinity Live FX Performance XY Pad
             </span>
-            <span className="font-mono-tabular text-[10px] px-2.5 py-0.5 rounded-full bg-white/[0.05] border border-white/10 text-[#00E5FF]">
+            <span className="font-mono-tabular text-[10px] px-2.5 py-0.5 rounded-full bg-white/[0.05] border border-white/10 text-[#00E5FF] whitespace-nowrap">
               {filterBadgeText} · ECHO {Math.round(padPos.y * 100)}%
             </span>
           </div>
@@ -216,14 +216,16 @@ export const LiveFxPerformanceRack: React.FC<LiveFxPerformanceRackProps> = ({
             {/* Grid crosshairs */}
             <div className="absolute inset-y-0 left-1/2 w-px bg-white/10 pointer-events-none" />
             <div className="absolute inset-x-0 top-1/2 h-px bg-white/10 pointer-events-none" />
-            <div className="absolute top-2 left-3 text-[10px] font-mono-tabular text-[#00E5FF]/75 pointer-events-none">
-              ← WARM LOWPASS + ECHO ↑
+            <div className="absolute top-2 left-2.5 sm:left-3 text-[9px] sm:text-[10px] font-mono-tabular text-[#00E5FF]/75 pointer-events-none max-w-[46%] truncate">
+              <span className="sm:hidden">← LPF + ECHO ↑</span>
+              <span className="hidden sm:inline">← WARM LOWPASS + ECHO ↑</span>
             </div>
-            <div className="absolute top-2 right-3 text-[10px] font-mono-tabular text-[#FF2A5F]/75 pointer-events-none">
-              HIGHPASS SWEEP →
+            <div className="absolute top-2 right-2.5 sm:right-3 text-[9px] sm:text-[10px] font-mono-tabular text-[#FF2A5F]/75 pointer-events-none max-w-[46%] truncate text-right">
+              <span className="sm:hidden">HPF SWEEP →</span>
+              <span className="hidden sm:inline">HIGHPASS SWEEP →</span>
             </div>
-            <div className="absolute bottom-2 left-1/2 -translate-x-1/2 text-[10px] font-mono-tabular text-slate-500 pointer-events-none">
-              CENTER = CRYSTAL CLEAN DRY
+            <div className="absolute bottom-2 left-1/2 -translate-x-1/2 text-[9px] sm:text-[10px] font-mono-tabular text-slate-500 pointer-events-none whitespace-nowrap">
+              CENTER = CLEAN DRY
             </div>
 
             {/* Glowing Cursor Puck */}

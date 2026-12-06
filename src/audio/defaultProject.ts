@@ -124,7 +124,7 @@ export function createStarterProject(name = 'Bongo Session 01'): StudioProject {
     bpm,
     musicalKey: 'A',
     musicalScale: 'Minor',
-    loopEnabled: true,
+    loopEnabled: false,
     loopStartBar: 1,
     loopEndBar: 5,
     metronomeEnabled: false,

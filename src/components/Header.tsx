@@ -89,10 +89,10 @@ export const Header: React.FC<HeaderProps> = ({
             e.preventDefault();
             navigateAndClose(() => onChangeMode('studio'));
           }}
-          className="font-display text-base sm:text-lg font-bold tracking-tight text-white whitespace-nowrap shrink-0 flex items-center gap-2.5 group"
+          className="font-display text-[15px] sm:text-lg font-bold tracking-tight text-white whitespace-nowrap min-w-0 flex items-center gap-2 sm:gap-2.5 group"
         >
           <InfinityLogo className="w-7 h-7 shrink-0 drop-shadow-[0_0_10px_rgba(0,229,255,0.22)] transition-transform duration-200 group-hover:scale-105" />
-          <span>InfinityStudio</span>
+          <span className="truncate">InfinityStudio</span>
         </a>
 
         {/* Zone 2: Desktop Mode Links (>= 768px) */}

@@ -156,9 +156,9 @@ export const VocalFxRack: React.FC<VocalFxRackProps> = ({
           </button>
         </div>
 
-        <div className="grid grid-cols-2 gap-2">
-          <div className="space-y-1">
-            <label className="text-[11px] text-slate-400 flex items-center justify-between">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div className="space-y-1 min-w-0">
+            <label className="text-[11px] text-slate-400 flex items-center justify-between gap-2">
               <span>Scale Lock</span>
               <button
                 type="button"
@@ -168,12 +168,12 @@ export const VocalFxRack: React.FC<VocalFxRackProps> = ({
                 {ap.lockToProjectKey ? 'Synced to Project' : 'Custom Key'}
               </button>
             </label>
-            <div className="flex gap-1">
+            <div className="flex gap-1.5 min-w-0">
               <select
                 disabled={ap.lockToProjectKey}
                 value={ap.lockToProjectKey ? project.musicalKey : ap.key}
                 onChange={(e) => updateAp({ key: e.target.value as MusicalKey })}
-                className="w-16 bg-white/[0.05] border border-white/10 rounded-xl px-2 py-1 text-xs text-white disabled:opacity-60"
+                className="w-16 shrink-0 bg-white/[0.05] border border-white/10 rounded-xl px-2 py-1 text-xs text-white disabled:opacity-60"
               >
                 {MUSICAL_KEYS.map((k) => (
                   <option key={k} value={k} className="bg-[#0D111A]">
@@ -185,7 +185,7 @@ export const VocalFxRack: React.FC<VocalFxRackProps> = ({
                 disabled={ap.lockToProjectKey}
                 value={ap.lockToProjectKey ? project.musicalScale : ap.scale}
                 onChange={(e) => updateAp({ scale: e.target.value as MusicalScale })}
-                className="flex-1 bg-white/[0.05] border border-white/10 rounded-xl px-2 py-1 text-xs text-white disabled:opacity-60"
+                className="flex-1 min-w-0 bg-white/[0.05] border border-white/10 rounded-xl px-2 py-1 text-xs text-white disabled:opacity-60"
               >
                 {MUSICAL_SCALES.map((s) => (
                   <option key={s} value={s} className="bg-[#0D111A]">
@@ -196,7 +196,7 @@ export const VocalFxRack: React.FC<VocalFxRackProps> = ({
             </div>
           </div>
 
-          <div className="space-y-1">
+          <div className="space-y-1 min-w-0">
             <div className="flex justify-between text-[11px] text-slate-400">
               <span>Correction Speed</span>
               <span className="font-mono-tabular text-[#00E5FF]">{ap.speed}%</span>

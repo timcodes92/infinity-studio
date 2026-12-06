@@ -59,49 +59,51 @@ export const TransportBar: React.FC<TransportBarProps> = React.memo(({
   return (
     <div className="border-b border-white/10 bg-white/[0.03] backdrop-blur-xl px-3 sm:px-4 lg:px-6 py-2.5 flex flex-wrap items-center justify-between gap-2.5 sm:gap-3 w-full max-w-full">
       {/* Left: Project Name + Save Changes CTA + Saved Badge */}
-      <div className="flex items-center justify-between sm:justify-start gap-2 min-w-0 w-full sm:w-auto">
+      <div className="flex flex-wrap items-center justify-between sm:justify-start gap-2 min-w-0 w-full sm:w-auto">
         <input
           type="text"
           value={project.name}
           onChange={(e) => onUpdateProject({ name: e.target.value })}
           aria-label="Project title"
-          className="bg-transparent border border-transparent hover:border-white/15 focus:border-[#00E5FF]/50 focus:outline-none rounded-xl px-2.5 py-1 text-sm font-display font-semibold text-white flex-1 sm:flex-none sm:w-44 truncate min-w-0 transition-colors"
+          className="bg-transparent border border-transparent hover:border-white/15 focus:border-[#00E5FF]/50 focus:outline-none rounded-xl px-2 py-1 text-sm font-display font-semibold text-white flex-1 sm:flex-none sm:w-44 truncate min-w-[110px] transition-colors"
         />
-        {onSaveChanges && (
-          <button
-            type="button"
-            onClick={onSaveChanges}
-            className={`h-8 px-3 rounded-full border text-[11px] font-bold inline-flex items-center gap-1 whitespace-nowrap shrink-0 transition-all duration-200 active:scale-95 cursor-pointer ${
-              justSaved
-                ? 'bg-emerald-500/20 border-emerald-400/50 text-emerald-300 shadow-[0_0_14px_rgba(52,211,153,0.25)]'
-                : 'bg-[#00E5FF]/15 border-[#00E5FF]/40 text-[#00E5FF] hover:bg-[#00E5FF]/25 shadow-[0_0_14px_rgba(0,229,255,0.18)]'
+        <div className="flex items-center gap-2 shrink-0">
+          {onSaveChanges && (
+            <button
+              type="button"
+              onClick={onSaveChanges}
+              className={`h-8 px-2.5 sm:px-3 rounded-full border text-[11px] font-bold inline-flex items-center gap-1 whitespace-nowrap shrink-0 transition-all duration-200 active:scale-95 cursor-pointer ${
+                justSaved
+                  ? 'bg-emerald-500/20 border-emerald-400/50 text-emerald-300 shadow-[0_0_14px_rgba(52,211,153,0.25)]'
+                  : 'bg-[#00E5FF]/15 border-[#00E5FF]/40 text-[#00E5FF] hover:bg-[#00E5FF]/25 shadow-[0_0_14px_rgba(0,229,255,0.18)]'
+              }`}
+            >
+              {justSaved ? (
+                <>
+                  <Check className="w-3 h-3" />
+                  <span>Saved!</span>
+                </>
+              ) : (
+                <>
+                  <Save className="w-3 h-3" />
+                  <span>Save Changes</span>
+                </>
+              )}
+            </button>
+          )}
+          <span
+            className={`text-[11px] font-mono-tabular whitespace-nowrap shrink-0 ${
+              justSaved ? 'text-emerald-300 font-semibold' : 'text-slate-400'
             }`}
           >
-            {justSaved ? (
-              <>
-                <Check className="w-3 h-3" />
-                <span>Saved!</span>
-              </>
-            ) : (
-              <>
-                <Save className="w-3 h-3" />
-                <span>Save Changes</span>
-              </>
-            )}
-          </button>
-        )}
-        <span
-          className={`text-[11px] font-mono-tabular whitespace-nowrap shrink-0 ${
-            justSaved ? 'text-emerald-300 font-semibold' : 'text-slate-400'
-          }`}
-        >
-          {justSaved ? '✓ Saved!' : saveStatus === 'saving' ? 'Syncing...' : 'Vault ready'}
-        </span>
+            {justSaved ? '✓ Saved!' : saveStatus === 'saving' ? 'Syncing...' : 'Vault ready'}
+          </span>
+        </div>
       </div>
 
       {/* Center: Transport Controls + Bars:Beats:Time */}
-      <div className="flex items-center gap-2 sm:gap-3 flex-wrap">
-        <div className="flex items-center gap-1 bg-[#07090E]/75 backdrop-blur-md border border-white/10 rounded-full p-1 shadow-[inset_0_1px_0_rgba(255,255,255,0.05)]">
+      <div className="flex items-center gap-2 sm:gap-3 flex-wrap w-full sm:w-auto max-w-full">
+        <div className="flex items-center justify-center flex-wrap gap-1 bg-[#07090E]/75 backdrop-blur-md border border-white/10 rounded-2xl sm:rounded-full p-1 max-w-full shadow-[inset_0_1px_0_rgba(255,255,255,0.05)]">
           <button
             type="button"
             onClick={onRewindToStart}
@@ -214,7 +216,7 @@ export const TransportBar: React.FC<TransportBarProps> = React.memo(({
           <input
             type="number"
             min={project.loopStartBar + 1}
-            max={64}
+            max={999}
             value={project.loopEndBar}
             onChange={(e) =>
               onUpdateProject({
@@ -228,7 +230,7 @@ export const TransportBar: React.FC<TransportBarProps> = React.memo(({
       </div>
 
       {/* Right: BPM, Key/Scale, Metronome, Export WAV */}
-      <div className="flex items-center gap-2 flex-wrap">
+      <div className="flex items-center gap-2 flex-wrap w-full sm:w-auto max-w-full">
         <div className="flex items-center gap-1.5 bg-[#07090E]/75 backdrop-blur-md border border-white/10 rounded-full px-3 py-1">
           <span className="text-[11px] text-slate-400">BPM</span>
           <input
