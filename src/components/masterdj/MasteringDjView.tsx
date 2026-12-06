@@ -379,7 +379,7 @@ export const MasteringDjView: React.FC<MasteringDjViewProps> = ({
 
     if (!anyPlaying) {
       // Idle / cross-tab audio: poll meters gently (no RAF spin, skipped when silent)
-      const idleId = window.setInterval(pushMetersIfChanged, 120);
+      const idleId = window.setInterval(pushMetersIfChanged, 250);
       return () => window.clearInterval(idleId);
     }
 
@@ -792,7 +792,7 @@ export const MasteringDjView: React.FC<MasteringDjViewProps> = ({
   };
 
   const beginDeckScrub = useCallback(
-    (deck: 'A' | 'B', clientX: number, el: HTMLElement | null) => {
+    (deck: 'A' | 'B', clientX: number, clientY: number, pointerType: string, el: HTMLElement | null) => {
       const buf = deck === 'A' ? deckABufferRef.current : deckBBufferRef.current;
       if (!el || !buf || buf.duration <= 0) return;
 
@@ -804,22 +804,56 @@ export const MasteringDjView: React.FC<MasteringDjViewProps> = ({
 
       const stateRef = deck === 'A' ? deckARef : deckBRef;
       const setState = deck === 'A' ? setDeckA : setDeckB;
+      const startX = clientX;
+      const startY = clientY;
+      const isTouch = pointerType !== 'mouse';
+      let didScrub = !isTouch;
+      let abortedForScroll = false;
 
-      deckScrubbingRef.current[deck] = true;
-      deckPlayTokenRef.current[deck] += 1;
-      if (stateRef.current.isPlaying) {
-        stopDeckSource(deck);
+      const enterScrub = (cx: number) => {
+        deckScrubbingRef.current[deck] = true;
+        deckPlayTokenRef.current[deck] += 1;
+        if (stateRef.current.isPlaying) {
+          stopDeckSource(deck);
+        }
+        const firstSec = calcSec(cx);
+        deckAnchorOffsetRef.current[deck] = firstSec;
+        syncDeckDom(deck, firstSec, buf.duration);
+        setState((prev) => ({ ...prev, position: firstSec }));
+      };
+
+      if (!isTouch) {
+        enterScrub(clientX);
       }
-
-      const firstSec = calcSec(clientX);
-      deckAnchorOffsetRef.current[deck] = firstSec;
-      syncDeckDom(deck, firstSec, buf.duration);
-      setState((prev) => ({ ...prev, position: firstSec }));
 
       let scrubRaf = 0;
       let pendingClientX = clientX;
 
+      const cleanup = () => {
+        if (scrubRaf) cancelAnimationFrame(scrubRaf);
+        window.removeEventListener('pointermove', onMove);
+        window.removeEventListener('pointerup', onUp);
+        window.removeEventListener('pointercancel', onCancel);
+      };
+
       const onMove = (ev: PointerEvent) => {
+        if (abortedForScroll) return;
+        if (!didScrub) {
+          const dx = Math.abs(ev.clientX - startX);
+          const dy = Math.abs(ev.clientY - startY);
+          if (dy >= 8 && dy >= dx) {
+            abortedForScroll = true;
+            cleanup();
+            return;
+          }
+          if (dx >= 8 && dx > dy) {
+            didScrub = true;
+            enterScrub(ev.clientX);
+          } else {
+            return;
+          }
+        }
+
         pendingClientX = ev.clientX;
         if (scrubRaf) return;
         scrubRaf = requestAnimationFrame(() => {
@@ -832,19 +866,25 @@ export const MasteringDjView: React.FC<MasteringDjViewProps> = ({
       };
 
       const onUp = (ev: PointerEvent) => {
-        if (scrubRaf) cancelAnimationFrame(scrubRaf);
-        window.removeEventListener('pointermove', onMove);
-        window.removeEventListener('pointerup', onUp);
-        window.removeEventListener('pointercancel', onUp);
+        cleanup();
+        if (abortedForScroll) return;
+        if (isTouch && !didScrub && Math.hypot(ev.clientX - startX, ev.clientY - startY) > 10) {
+          return;
+        }
         deckScrubbingRef.current[deck] = false;
         const finalSec = calcSec(ev.clientX);
         syncDeckDom(deck, finalSec, buf.duration);
         void seekDeck(deck, finalSec);
       };
 
+      const onCancel = () => {
+        cleanup();
+        deckScrubbingRef.current[deck] = false;
+      };
+
       window.addEventListener('pointermove', onMove);
       window.addEventListener('pointerup', onUp);
-      window.addEventListener('pointercancel', onUp);
+      window.addEventListener('pointercancel', onCancel);
     },
     [seekDeck, stopDeckSource, syncDeckDom]
   );
@@ -1098,10 +1138,12 @@ export const MasteringDjView: React.FC<MasteringDjViewProps> = ({
               aria-valuenow={Math.round(state.position)}
               onPointerDown={(e) => {
                 if (state.duration <= 0) return;
-                e.preventDefault();
-                beginDeckScrub(deckId, e.clientX, e.currentTarget);
+                if (e.pointerType === 'mouse') {
+                  e.preventDefault();
+                }
+                beginDeckScrub(deckId, e.clientX, e.clientY, e.pointerType, e.currentTarget);
               }}
-              className="h-14 rounded-xl bg-[#07090E]/85 border border-white/10 overflow-hidden relative cursor-ew-resize touch-none select-none flex items-center"
+              className="h-14 rounded-xl bg-[#07090E]/85 border border-white/10 overflow-hidden relative cursor-ew-resize touch-pan-y select-none flex items-center"
             >
               {state.peaks.length > 0 ? (
                 <>

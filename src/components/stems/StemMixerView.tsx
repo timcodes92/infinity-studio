@@ -891,7 +891,7 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
     }));
   };
 
-  const beginWaveformScrub = (clientX: number) => {
+  const beginWaveformScrub = (clientX: number, clientY: number, pointerType: string) => {
     const el = waveformBoxRef.current;
     if (!el || !audioBuffer) return;
     const dur = audioBuffer.duration || 1;
@@ -901,22 +901,57 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
       return ratio * dur;
     };
 
-    isScrubbingRef.current = true;
-    playTokenRef.current += 1;
-    if (isPlayingRef.current) {
-      stopSource();
-    }
+    const startX = clientX;
+    const startY = clientY;
+    const isTouch = pointerType !== 'mouse';
+    let didScrub = !isTouch;
+    let abortedForScroll = false;
 
-    const firstSec = calcSec(clientX);
-    anchorOffsetSecRef.current = firstSec;
-    currentSecRef.current = firstSec;
-    syncPlayheadDom(firstSec, dur);
-    setCurrentSec(firstSec);
+    const enterScrub = (cx: number) => {
+      isScrubbingRef.current = true;
+      playTokenRef.current += 1;
+      if (isPlayingRef.current) {
+        stopSource();
+      }
+      const firstSec = calcSec(cx);
+      anchorOffsetSecRef.current = firstSec;
+      currentSecRef.current = firstSec;
+      syncPlayheadDom(firstSec, dur);
+      setCurrentSec(firstSec);
+    };
+
+    if (!isTouch) {
+      enterScrub(clientX);
+    }
 
     let scrubRaf = 0;
     let pendingClientX = clientX;
 
+    const cleanup = () => {
+      if (scrubRaf) cancelAnimationFrame(scrubRaf);
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onCancel);
+    };
+
     const onMove = (ev: PointerEvent) => {
+      if (abortedForScroll) return;
+      if (!didScrub) {
+        const dx = Math.abs(ev.clientX - startX);
+        const dy = Math.abs(ev.clientY - startY);
+        if (dy >= 8 && dy >= dx) {
+          abortedForScroll = true;
+          cleanup();
+          return;
+        }
+        if (dx >= 8 && dx > dy) {
+          didScrub = true;
+          enterScrub(ev.clientX);
+        } else {
+          return;
+        }
+      }
+
       pendingClientX = ev.clientX;
       if (scrubRaf) return;
       scrubRaf = requestAnimationFrame(() => {
@@ -930,19 +965,25 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
     };
 
     const onUp = (ev: PointerEvent) => {
-      if (scrubRaf) cancelAnimationFrame(scrubRaf);
-      window.removeEventListener('pointermove', onMove);
-      window.removeEventListener('pointerup', onUp);
-      window.removeEventListener('pointercancel', onUp);
+      cleanup();
+      if (abortedForScroll) return;
+      if (isTouch && !didScrub && Math.hypot(ev.clientX - startX, ev.clientY - startY) > 10) {
+        return;
+      }
       isScrubbingRef.current = false;
       const finalSec = calcSec(ev.clientX);
       syncPlayheadDom(finalSec, dur);
       void handleSeek(finalSec);
     };
 
+    const onCancel = () => {
+      cleanup();
+      isScrubbingRef.current = false;
+    };
+
     window.addEventListener('pointermove', onMove);
     window.addEventListener('pointerup', onUp);
-    window.addEventListener('pointercancel', onUp);
+    window.addEventListener('pointercancel', onCancel);
   };
 
   const handleUploadTrack = async (file: File) => {
@@ -1415,15 +1456,17 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
         <div
           ref={waveformBoxRef}
           onPointerDown={(e) => {
-            e.preventDefault();
-            beginWaveformScrub(e.clientX);
+            if (e.pointerType === 'mouse') {
+              e.preventDefault();
+            }
+            beginWaveformScrub(e.clientX, e.clientY, e.pointerType);
           }}
           role="slider"
           aria-label="Stem track playhead"
           aria-valuemin={0}
           aria-valuemax={Math.round(duration)}
           aria-valuenow={Math.round(currentSec)}
-          className="relative h-20 rounded-xl bg-[#07090E]/85 border border-white/10 cursor-ew-resize touch-none overflow-hidden select-none"
+          className="relative h-20 rounded-xl bg-[#07090E]/85 border border-white/10 cursor-ew-resize touch-pan-y overflow-hidden select-none"
         >
           {/* A-B Shaded Region */}
           {loopA !== null && loopB !== null && loopB > loopA && (

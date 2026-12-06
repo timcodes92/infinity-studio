@@ -257,6 +257,8 @@ class AudioEngineHub {
   private fxDelayWet: GainNode | null = null;
   private analyserL: AnalyserNode | null = null;
   private analyserR: AnalyserNode | null = null;
+  private meterBufL: Float32Array<ArrayBuffer> | null = null;
+  private meterBufR: Float32Array<ArrayBuffer> | null = null;
   private meterSplitter: ChannelSplitterNode | null = null;
   private masterGain: GainNode | null = null;
   private reverbImpulse: AudioBuffer | null = null;
@@ -434,22 +436,29 @@ class AudioEngineHub {
     if (!this.analyserL || !this.analyserR || !this.mastering) {
       return { peakL: 0, peakR: 0, lufs: -60, grDb: 0 };
     }
-    const bufL = new Float32Array(this.analyserL.fftSize);
-    const bufR = new Float32Array(this.analyserR.fftSize);
+    const len = this.analyserL.fftSize;
+    if (!this.meterBufL || this.meterBufL.length !== len) {
+      this.meterBufL = new Float32Array(len);
+    }
+    if (!this.meterBufR || this.meterBufR.length !== len) {
+      this.meterBufR = new Float32Array(len);
+    }
+    const bufL = this.meterBufL;
+    const bufR = this.meterBufR;
     this.analyserL.getFloatTimeDomainData(bufL);
     this.analyserR.getFloatTimeDomainData(bufR);
 
     let peakL = 0;
     let peakR = 0;
     let sumSq = 0;
-    for (let i = 0; i < bufL.length; i++) {
+    for (let i = 0; i < bufL.length; i += 2) {
       const absL = Math.abs(bufL[i]);
       const absR = Math.abs(bufR[i]);
       if (absL > peakL) peakL = absL;
       if (absR > peakR) peakR = absR;
       sumSq += 0.5 * (bufL[i] * bufL[i] + bufR[i] * bufR[i]);
     }
-    const rms = Math.sqrt(sumSq / bufL.length);
+    const rms = Math.sqrt(sumSq / (bufL.length / 2));
     const lufs = rms > 0.00001 ? Math.max(-60, Math.min(0, 20 * Math.log10(rms) - 0.691)) : -60;
     const grDb = this.mastering.compressor.reduction || 0;
 

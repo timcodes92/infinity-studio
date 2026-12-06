@@ -143,10 +143,12 @@ export const SharedTrackLibraryBar: React.FC<SharedTrackLibraryBarProps> = React
           <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3">
             {tracks.map((entry) => {
               const isBeingDragged = draggingTrack?.id === entry.id;
+              const allowHtmlDrag =
+                typeof window === 'undefined' || !window.matchMedia('(pointer: coarse)').matches;
               return (
               <div
                 key={entry.id}
-                draggable
+                draggable={allowHtmlDrag}
                 onDragStart={(e) => {
                   e.dataTransfer.setData(SHARED_TRACK_MIME, entry.id);
                   e.dataTransfer.setData('text/plain', entry.id);
@@ -157,7 +159,7 @@ export const SharedTrackLibraryBar: React.FC<SharedTrackLibraryBarProps> = React
                   setDraggingSharedTrack(null);
                 }}
                 title="Drag card into Studio Track Lane, 6-Stem Isolator, or DJ Deck A / B"
-                className={`bg-white/[0.03] backdrop-blur-xl border rounded-2xl p-3 flex flex-col justify-between gap-2.5 min-w-0 cursor-grab active:cursor-grabbing transition-all duration-200 select-none ${
+                className={`bg-white/[0.03] backdrop-blur-xl border rounded-2xl p-3 flex flex-col justify-between gap-2.5 min-w-0 cursor-grab active:cursor-grabbing transition-colors duration-150 select-none ${
                   isBeingDragged
                     ? 'border-[#00E5FF] opacity-65 ring-1 ring-[#00E5FF]/60 shadow-[0_0_20px_rgba(0,229,255,0.3)]'
                     : 'border-white/10 hover:border-white/25 hover:bg-white/[0.05] shadow-[0_8px_24px_rgba(0,0,0,0.35)]'

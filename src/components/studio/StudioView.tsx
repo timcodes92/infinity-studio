@@ -74,7 +74,7 @@ const ClipWaveformBars: React.FC<{ peaks: number[]; color: string }> = React.mem
       strokeOpacity={0.98}
       strokeWidth={0.95}
       baselineColor={`${color}99`}
-      targetPoints={240}
+      targetPoints={140}
       className="w-full h-full"
     />
   </div>
@@ -159,6 +159,7 @@ export const StudioView: React.FC<StudioViewProps> = ({
   const isRecordingRef = useRef(false);
   const isScrubbingRef = useRef(false);
   const justDraggedClipUntilRef = useRef(0);
+  const mobileLaneTapOriginRef = useRef<{ x: number; y: number } | null>(null);
   const clipTooltipTimerRef = useRef<number | null>(null);
   const rafRef = useRef<number | null>(null);
   const schedulerIntervalRef = useRef<number | null>(null);
@@ -1704,7 +1705,14 @@ export const StudioView: React.FC<StudioViewProps> = ({
   );
 
   const beginClipDrag = useCallback(
-    (track: StudioTrack, clip: AudioClip, clientX: number, laneEl: HTMLElement | null) => {
+    (
+      track: StudioTrack,
+      clip: AudioClip,
+      clientX: number,
+      clientY: number,
+      pointerType: string,
+      laneEl: HTMLElement | null
+    ) => {
       setSelectedClipRef({ trackId: track.id, clipId: clip.id });
       setSelectedTrackId(track.id);
       if (track.type === 'drums') setRackTab('drums');
@@ -1717,8 +1725,11 @@ export const StudioView: React.FC<StudioViewProps> = ({
       }
 
       const startX = clientX;
+      const startY = clientY;
+      const isTouch = pointerType !== 'mouse';
       const origStartSec = clip.startSec;
       let didDrag = false;
+      let abortedForScroll = false;
       let latestStart = origStartSec;
 
       const calcStart = (cx: number) => {
@@ -1734,11 +1745,33 @@ export const StudioView: React.FC<StudioViewProps> = ({
       let dragRafId = 0;
       let latestClientX = startX;
 
+      const cleanup = () => {
+        if (dragRafId) cancelAnimationFrame(dragRafId);
+        window.removeEventListener('pointermove', onMove);
+        window.removeEventListener('pointerup', onUp);
+        window.removeEventListener('pointercancel', onCancel);
+      };
+
       const onMove = (ev: PointerEvent) => {
+        if (abortedForScroll) return;
+        const dx = ev.clientX - startX;
+        const dy = ev.clientY - startY;
         latestClientX = ev.clientX;
-        if (!didDrag && Math.abs(ev.clientX - startX) >= 4) {
-          didDrag = true;
+
+        if (!didDrag) {
+          // On touch screens, yield immediately to vertical scrolling
+          if (isTouch && Math.abs(dy) >= 8 && Math.abs(dy) >= Math.abs(dx)) {
+            abortedForScroll = true;
+            cleanup();
+            return;
+          }
+          const minThreshold = isTouch ? 12 : 4;
+          const horizontalIntent = !isTouch || Math.abs(dx) > Math.abs(dy) * 1.35;
+          if (Math.abs(dx) >= minThreshold && horizontalIntent) {
+            didDrag = true;
+          }
         }
+
         if (!didDrag || dragRafId) return;
         dragRafId = requestAnimationFrame(() => {
           dragRafId = 0;
@@ -1752,14 +1785,17 @@ export const StudioView: React.FC<StudioViewProps> = ({
         });
       };
 
+      const onCancel = () => {
+        abortedForScroll = true;
+        cleanup();
+      };
+
       const onUp = (ev: PointerEvent) => {
-        if (dragRafId) cancelAnimationFrame(dragRafId);
-        window.removeEventListener('pointermove', onMove);
-        window.removeEventListener('pointerup', onUp);
-        window.removeEventListener('pointercancel', onUp);
+        cleanup();
+        if (abortedForScroll) return;
 
         if (didDrag) {
-          justDraggedClipUntilRef.current = performance.now() + 140;
+          justDraggedClipUntilRef.current = performance.now() + 160;
           latestStart = calcStart(ev.clientX);
           commitClipStartSec(track.id, clip.id, latestStart);
           setClipPositionTooltip({
@@ -1771,15 +1807,15 @@ export const StudioView: React.FC<StudioViewProps> = ({
           clipTooltipTimerRef.current = window.setTimeout(() => {
             setClipPositionTooltip(null);
           }, 1100);
-        } else if (laneEl) {
+        } else if (!isTouch && laneEl) {
           const rect = laneEl.getBoundingClientRect();
           seekToSec(Math.max(0, (ev.clientX - rect.left) / PIXELS_PER_SEC));
         }
       };
 
-      window.addEventListener('pointermove', onMove);
-      window.addEventListener('pointerup', onUp);
-      window.addEventListener('pointercancel', onUp);
+      window.addEventListener('pointermove', onMove, { passive: true });
+      window.addEventListener('pointerup', onUp, { passive: true });
+      window.addEventListener('pointercancel', onCancel, { passive: true });
     },
     [commitClipStartSec, seekToSec]
   );
@@ -2368,8 +2404,16 @@ export const StudioView: React.FC<StudioViewProps> = ({
                       }
                     }}
                     onDrop={(e) => void handleDropOnLane(e, track.id, e.currentTarget)}
+                    onPointerDown={(e) => {
+                      mobileLaneTapOriginRef.current = { x: e.clientX, y: e.clientY };
+                    }}
                     onClick={(e) => {
                       if (performance.now() < justDraggedClipUntilRef.current) return;
+                      const origin = mobileLaneTapOriginRef.current;
+                      mobileLaneTapOriginRef.current = null;
+                      if (origin && Math.hypot(e.clientX - origin.x, e.clientY - origin.y) > 8) {
+                        return;
+                      }
                       const rect = e.currentTarget.getBoundingClientRect();
                       const sec = Math.max(0, (e.clientX - rect.left) / PIXELS_PER_SEC);
                       seekToSec(sec);
@@ -2413,9 +2457,18 @@ export const StudioView: React.FC<StudioViewProps> = ({
                         <React.Fragment key={`m_${clip.id}`}>
                           <div
                             onPointerDown={(e) => {
-                              e.preventDefault();
+                              if (e.pointerType === 'mouse') {
+                                e.preventDefault();
+                              }
                               e.stopPropagation();
-                              beginClipDrag(track, clip, e.clientX, e.currentTarget.parentElement);
+                              beginClipDrag(
+                                track,
+                                clip,
+                                e.clientX,
+                                e.clientY,
+                                e.pointerType,
+                                e.currentTarget.parentElement
+                              );
                             }}
                             onClick={(e) => {
                               e.stopPropagation();
@@ -2426,8 +2479,8 @@ export const StudioView: React.FC<StudioViewProps> = ({
                               borderColor: isClipSelected ? '#00E5FF' : `${track.color}75`,
                               background: `linear-gradient(180deg, ${track.color}2A 0%, ${track.color}12 100%)`,
                             }}
-                            className={`absolute top-1.5 bottom-1.5 rounded-xl border overflow-hidden cursor-grab active:cursor-grabbing touch-none select-none flex flex-col justify-between backdrop-blur-md ${
-                              isClipSelected ? 'ring-1 ring-[#00E5FF] shadow-[0_0_18px_rgba(0,229,255,0.3)]' : ''
+                            className={`absolute top-1.5 bottom-1.5 rounded-xl border overflow-hidden cursor-grab active:cursor-grabbing touch-pan-y select-none flex flex-col justify-between ${
+                              isClipSelected ? 'ring-1 ring-[#00E5FF] shadow-[0_0_14px_rgba(0,229,255,0.28)]' : ''
                             }`}
                           >
                             <div
@@ -2460,11 +2513,13 @@ export const StudioView: React.FC<StudioViewProps> = ({
                       <div className="w-2 h-2 -ml-[3px] mt-0.5 rounded-full bg-white ring-1 ring-[#00E5FF] shadow-[0_0_8px_#00E5FF]" />
                       <div
                         onPointerDown={(e) => {
-                          e.preventDefault();
+                          if (e.pointerType === 'mouse') {
+                            e.preventDefault();
+                          }
                           e.stopPropagation();
                           beginScrub(e.clientX, e.currentTarget.parentElement?.parentElement || null);
                         }}
-                        className="pointer-events-auto absolute top-0 bottom-0 -left-3 w-6 touch-none cursor-ew-resize"
+                        className="pointer-events-auto absolute top-0 -left-2.5 w-5 h-5 touch-none cursor-ew-resize"
                       />
                     </div>
                   </div>
@@ -2727,9 +2782,18 @@ export const StudioView: React.FC<StudioViewProps> = ({
                       <React.Fragment key={clip.id}>
                         <div
                           onPointerDown={(e) => {
-                            e.preventDefault();
+                            if (e.pointerType === 'mouse') {
+                              e.preventDefault();
+                            }
                             e.stopPropagation();
-                            beginClipDrag(track, clip, e.clientX, desktopTimelineInnerRef.current);
+                            beginClipDrag(
+                              track,
+                              clip,
+                              e.clientX,
+                              e.clientY,
+                              e.pointerType,
+                              desktopTimelineInnerRef.current
+                            );
                           }}
                           onClick={(e) => {
                             e.stopPropagation();
@@ -2740,7 +2804,7 @@ export const StudioView: React.FC<StudioViewProps> = ({
                             borderColor: isClipSelected ? '#00E5FF' : `${track.color}75`,
                             background: `linear-gradient(180deg, ${track.color}2A 0%, ${track.color}12 100%)`,
                           }}
-                          className={`absolute top-2 bottom-2 rounded-xl border overflow-hidden cursor-grab active:cursor-grabbing touch-none select-none flex flex-col justify-between backdrop-blur-md transition-shadow ${
+                          className={`absolute top-2 bottom-2 rounded-xl border overflow-hidden cursor-grab active:cursor-grabbing touch-pan-y select-none flex flex-col justify-between transition-shadow ${
                             isClipSelected ? 'ring-1 ring-[#00E5FF] shadow-[0_0_18px_rgba(0,229,255,0.3)]' : ''
                           }`}
                         >

@@ -76,16 +76,17 @@ export const OrganicWaveform: React.FC<OrganicWaveformProps> = React.memo(
     strokeOpacity = 0.95,
     strokeWidth = 0.9,
     baselineColor = 'rgba(255,255,255,0.28)',
-    targetPoints = 280,
+    targetPoints = 180,
     className = 'w-full h-full',
   }) => {
-    const pathD = useMemo(() => buildOrganicPath(peaks, targetPoints), [peaks, targetPoints]);
+    const cappedTarget = Math.min(200, Math.max(48, targetPoints));
+    const pathD = useMemo(() => buildOrganicPath(peaks, cappedTarget), [peaks, cappedTarget]);
 
     return (
       <svg
         viewBox="0 0 1000 100"
         preserveAspectRatio="none"
-        shapeRendering="geometricPrecision"
+        shapeRendering="optimizeSpeed"
         aria-hidden="true"
         className={`block pointer-events-none select-none overflow-visible ${className}`}
       >

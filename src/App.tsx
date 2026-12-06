@@ -130,18 +130,17 @@ export default function App() {
       }
     }
     if (needed.size === 0) return;
-    await Promise.all(
-      Array.from(needed.entries()).map(async ([clipBlobId, info]) => {
-        const srcBuf = audioBufferMap.current.get(info.sourceId);
-        if (!srcBuf) return;
-        try {
-          const stemBuf = await renderSingleStemBuffer(srcBuf, info.stemId);
-          audioBufferMap.current.set(clipBlobId, stemBuf);
-        } catch {
-          // ignore individual stem reconstruction error
-        }
-      })
-    );
+    for (const [clipBlobId, info] of needed.entries()) {
+      const srcBuf = audioBufferMap.current.get(info.sourceId);
+      if (!srcBuf) continue;
+      try {
+        const stemBuf = await renderSingleStemBuffer(srcBuf, info.stemId);
+        audioBufferMap.current.set(clipBlobId, stemBuf);
+      } catch {
+        // ignore individual stem reconstruction error
+      }
+      await new Promise((r) => window.setTimeout(r, 12));
+    }
   }, []);
 
   // Hydrate persisted audio library from IndexedDB on startup & configure clean background suspension
@@ -171,6 +170,7 @@ export default function App() {
             } catch {
               // ignore corrupted individual blob
             }
+            await new Promise((r) => window.setTimeout(r, 12));
           }
         }
 
@@ -681,11 +681,15 @@ export default function App() {
 
   return (
     <div className="min-h-screen w-full max-w-full overflow-x-hidden bg-gradient-to-br from-[#07090E] via-[#0A0E16] to-[#0D111A] text-[#F1F5F9] flex flex-col relative">
-      {/* Subtle Non-Interactive Ambient Neon Depth */}
-      <div aria-hidden="true" className="pointer-events-none fixed inset-0 overflow-hidden z-0">
-        <div className="absolute -top-32 left-1/4 w-[420px] h-[420px] rounded-full bg-[#00E5FF]/[0.05] blur-[120px]" />
-        <div className="absolute top-1/3 -right-24 w-[360px] h-[360px] rounded-full bg-[#FF2A5F]/[0.045] blur-[120px]" />
-      </div>
+      {/* Lightweight Ambient Neon Depth (zero expensive GPU Gaussian blur filter) */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none fixed inset-0 z-0 hidden md:block"
+        style={{
+          backgroundImage:
+            'radial-gradient(circle at 26% 0%, rgba(0, 229, 255, 0.065) 0%, transparent 45%), radial-gradient(circle at 86% 35%, rgba(255, 42, 95, 0.055) 0%, transparent 42%)',
+        }}
+      />
       <Header
         activeMode={activeMode}
         vaultCount={vaultProjects.length}

@@ -12,6 +12,13 @@
   body {
     max-width: 100%;
     overflow-x: hidden;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  button,
+  a,
+  input[type="range"] {
+    touch-action: manipulation;
   }
 
   body {
@@ -21,7 +28,6 @@
       radial-gradient(circle at 12% 0%, rgba(0, 229, 255, 0.08) 0%, transparent 42%),
       radial-gradient(circle at 88% 8%, rgba(255, 42, 95, 0.07) 0%, transparent 40%),
       linear-gradient(160deg, #07090E 0%, #0D111A 55%, #07090E 100%);
-    background-attachment: fixed;
     color: #F1F5F9;
   }
 
@@ -114,11 +120,23 @@ input[type="range"].studio-slider-crimson:hover::-webkit-slider-thumb {
   box-shadow: 0 0 16px rgba(255, 42, 95, 0.85), 0 2px 8px rgba(0, 0, 0, 0.75);
 }
 
-/* Futuristic frosted-glass studio panel */
+/* Futuristic frosted-glass studio panel (hardware-light on mobile touch devices) */
 .studio-panel {
-  background: rgba(255, 255, 255, 0.03);
-  backdrop-filter: blur(22px);
-  -webkit-backdrop-filter: blur(22px);
+  background: rgba(13, 17, 26, 0.88);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
   border: 1px solid rgba(255, 255, 255, 0.1);
-  box-shadow: 0 10px 36px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+}
+
+@media (max-width: 768px), (hover: none) {
+  .studio-panel,
+  [class*="backdrop-blur"] {
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+  }
+  .studio-panel {
+    background: rgba(13, 17, 26, 0.94);
+    box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.05);
+  }
 }
