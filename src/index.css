@@ -12,6 +12,9 @@
   body {
     max-width: 100%;
     overflow-x: hidden;
+    touch-action: pan-x pan-y;
+    overscroll-behavior-x: none;
+    overscroll-behavior-y: contain;
     -webkit-tap-highlight-color: transparent;
     -webkit-user-select: none;
     user-select: none;
@@ -24,10 +27,12 @@
     -webkit-user-select: text;
     user-select: text;
     -webkit-touch-callout: default;
+    touch-action: manipulation;
   }
 
   button,
-  a {
+  a,
+  select {
     touch-action: manipulation;
   }
 
