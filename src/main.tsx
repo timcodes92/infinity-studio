@@ -4,7 +4,17 @@ import App from './App.tsx';
 import './index.css';
 
 if (import.meta.env.PROD) {
-  registerSW({ immediate: true });
+  registerSW({
+    immediate: true,
+    onRegisterError() {
+      // Ignore SW registration failures inside restricted preview iframes
+    },
+  });
+} else if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
+  void navigator.serviceWorker
+    .getRegistrations()
+    .then((regs) => Promise.all(regs.map((r) => r.unregister())))
+    .catch(() => {});
 }
 
 if (typeof document !== 'undefined') {

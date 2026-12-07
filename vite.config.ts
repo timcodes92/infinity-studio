@@ -10,6 +10,35 @@ export default defineConfig(() => {
     plugins: [
       react(),
       tailwindcss(),
+      {
+        name: 'safe-pwa-dev-sw-stub',
+        apply: 'serve',
+        enforce: 'pre',
+        configureServer(server) {
+          server.middlewares.use('/@vite-plugin-pwa/pwa-entry-point-loaded', (_req, res) => {
+            res.statusCode = 200;
+            res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
+            res.setHeader('Cache-Control', 'no-store');
+            res.end('export default function registerDevSW() {}\n');
+          });
+        },
+        resolveId(id) {
+          if (id === '/@vite-plugin-pwa/pwa-entry-point-loaded' || id === 'virtual:pwa-entry-point-loaded') {
+            return '\0safe-pwa-dev-sw-stub';
+          }
+          return null;
+        },
+        load(id) {
+          if (id === '\0safe-pwa-dev-sw-stub') {
+            return 'export default function registerDevSW() {}';
+          }
+          return null;
+        },
+        transformIndexHtml(html) {
+          if (html.includes('rel="manifest"')) return html;
+          return html.replace('</head>', '    <link rel="manifest" href="/manifest.json" />\n  </head>');
+        },
+      },
       VitePWA({
         registerType: 'autoUpdate',
         filename: 'sw.js',
