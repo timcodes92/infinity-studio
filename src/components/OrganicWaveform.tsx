@@ -1,8 +1,9 @@
-import React, { useMemo } from 'react';
+import React, { useId, useMemo } from 'react';
 
 export interface OrganicWaveformProps {
   peaks: number[];
   color: string;
+  gradientStops?: [string, string, string];
   fillOpacity?: number;
   strokeOpacity?: number;
   strokeWidth?: number;
@@ -72,6 +73,7 @@ export const OrganicWaveform: React.FC<OrganicWaveformProps> = React.memo(
   ({
     peaks,
     color,
+    gradientStops,
     fillOpacity = 0.85,
     strokeOpacity = 0.95,
     strokeWidth = 0.9,
@@ -79,8 +81,11 @@ export const OrganicWaveform: React.FC<OrganicWaveformProps> = React.memo(
     targetPoints = 180,
     className = 'w-full h-full',
   }) => {
+    const uid = useId().replace(/:/g, '');
+    const gradId = `wf-${uid}`;
     const cappedTarget = Math.min(200, Math.max(48, targetPoints));
     const pathD = useMemo(() => buildOrganicPath(peaks, cappedTarget), [peaks, cappedTarget]);
+    const paint = gradientStops ? `url(#${gradId})` : color;
 
     return (
       <svg
@@ -90,6 +95,15 @@ export const OrganicWaveform: React.FC<OrganicWaveformProps> = React.memo(
         aria-hidden="true"
         className={`block pointer-events-none select-none overflow-visible ${className}`}
       >
+        {gradientStops && (
+          <defs>
+            <linearGradient id={gradId} x1="0%" y1="0%" x2="100%" y2="0%">
+              <stop offset="0%" stopColor={gradientStops[0]} />
+              <stop offset="50%" stopColor={gradientStops[1]} />
+              <stop offset="100%" stopColor={gradientStops[2]} />
+            </linearGradient>
+          </defs>
+        )}
         {/* Crisp thin luminous center baseline */}
         <line
           x1="0"
@@ -103,9 +117,9 @@ export const OrganicWaveform: React.FC<OrganicWaveformProps> = React.memo(
         {pathD && (
           <path
             d={pathD}
-            fill={color}
+            fill={paint}
             fillOpacity={fillOpacity}
-            stroke={color}
+            stroke={paint}
             strokeWidth={strokeWidth}
             strokeOpacity={strokeOpacity}
             strokeLinejoin="round"

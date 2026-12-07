@@ -84,12 +84,12 @@ const DEFAULT_STEM_FLAGS: Record<StemId, boolean> = {
 };
 
 const STEM_META: { id: StemId; label: string; color: string; desc: string }[] = [
-  { id: 'vocals', label: 'Lead Vocals', color: '#00E5FF', desc: 'Center-channel isolation & vocal formant' },
-  { id: 'bass', label: 'Sub & Bassline', color: '#F59E0B', desc: 'Low-pass sub focus (20Hz–180Hz)' },
-  { id: 'drums', label: 'Kick & Snare (Drums)', color: '#E12B38', desc: 'Punch transient & low-mid isolation' },
-  { id: 'melody', label: 'Guitar / Piano / Melody', color: '#10B981', desc: 'Midrange stereo side (300Hz–3kHz)' },
-  { id: 'percussion', label: 'Hi-Hats & Sparkle', color: '#A855F7', desc: 'High-pass air & ticks (5kHz–16kHz)' },
-  { id: 'backing', label: 'Backing / Strings / Pads', color: '#3B82F6', desc: 'Wide stereo ambient harmonic layer' },
+  { id: 'vocals', label: 'Lead Vocals', color: '#A855F7', desc: 'Center-channel isolation & vocal formant' },
+  { id: 'bass', label: 'Sub & Bassline', color: '#00E5FF', desc: 'Low-pass sub focus (20Hz–180Hz)' },
+  { id: 'drums', label: 'Kick & Snare (Drums)', color: '#38BDF8', desc: 'Punch transient & low-mid isolation' },
+  { id: 'melody', label: 'Guitar / Piano / Melody', color: '#FACC15', desc: 'Midrange stereo side (300Hz–3kHz)' },
+  { id: 'percussion', label: 'Hi-Hats & Sparkle', color: '#FF2A7A', desc: 'High-pass air & ticks (5kHz–16kHz)' },
+  { id: 'backing', label: 'Backing / Strings / Pads', color: '#10B981', desc: 'Wide stereo ambient harmonic layer' },
 ];
 
 function parseLyricsLines(raw: string): { timeSec: number | null; text: string }[] {
@@ -126,12 +126,12 @@ interface StemChannelCardProps {
 const StemChannelCard = React.memo<StemChannelCardProps>(
   ({ stem, vol, muted, solo, silencedBySolo, meter, onToggleMute, onToggleSolo, onChangeVol }) => (
     <div
-      className={`bg-[#07090E]/75 backdrop-blur-md border rounded-2xl p-4 space-y-2.5 min-w-0 transition-all duration-200 ${
+      className={`bg-[#080614]/85 border rounded-2xl p-4 space-y-2.5 min-w-0 transition-all duration-200 ${
         solo
-          ? 'border-[#00E5FF]/60 shadow-[0_0_20px_rgba(0,229,255,0.16)]'
+          ? 'border-[#00E5FF]/65 shadow-[0_0_20px_rgba(0,229,255,0.18)]'
           : silencedBySolo || muted
-            ? 'border-white/[0.06] opacity-55'
-            : 'border-white/10 hover:border-white/20'
+            ? 'border-purple-400/10 opacity-55'
+            : 'border-purple-400/20 hover:border-purple-300/35'
       }`}
     >
       <div className="flex items-center justify-between gap-2">
@@ -152,8 +152,8 @@ const StemChannelCard = React.memo<StemChannelCardProps>(
             title={`Mute ${stem.label}`}
             className={`w-7 h-7 rounded-full text-xs font-bold transition-all duration-200 active:scale-95 cursor-pointer ${
               muted
-                ? 'bg-amber-400 text-[#07090E] shadow-[0_0_12px_rgba(251,191,36,0.4)]'
-                : 'bg-white/[0.04] border border-white/10 text-slate-300 hover:text-white hover:border-white/25'
+                ? 'bg-amber-400 text-[#06050D] shadow-[0_0_12px_rgba(251,191,36,0.4)]'
+                : 'bg-[#120E28] border border-purple-400/20 text-slate-300 hover:text-white hover:border-purple-300/40'
             }`}
           >
             M
@@ -164,8 +164,8 @@ const StemChannelCard = React.memo<StemChannelCardProps>(
             title={`Solo ${stem.label} (mutes all other instruments; Shift+Click to combine)`}
             className={`w-7 h-7 rounded-full text-xs font-bold transition-all duration-200 active:scale-95 cursor-pointer ${
               solo
-                ? 'bg-[#00E5FF] text-[#07090E] shadow-[0_0_14px_rgba(0,229,255,0.45)]'
-                : 'bg-white/[0.04] border border-white/10 text-slate-300 hover:text-white hover:border-white/25'
+                ? 'bg-[#00E5FF] text-[#06050D] shadow-[0_0_14px_rgba(0,229,255,0.45)]'
+                : 'bg-[#120E28] border border-purple-400/20 text-slate-300 hover:text-white hover:border-purple-300/40'
             }`}
           >
             S
@@ -1205,11 +1205,11 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
   const progressPct = Math.max(0, Math.min(100, (currentSec / duration) * 100));
 
   return (
-    <div className="p-3 sm:p-4 lg:p-6 max-w-[1440px] mx-auto w-full max-w-full overflow-x-hidden space-y-4 sm:space-y-5">
+    <div className="p-3 sm:p-4 lg:p-6 max-w-[1440px] mx-auto w-full max-w-full overflow-x-clip space-y-4 sm:space-y-5">
       {/* Top Track Loader & Analysis Bar */}
       <div className="studio-panel rounded-2xl p-4 sm:p-5 flex flex-col sm:flex-row sm:flex-wrap sm:items-center sm:justify-between gap-3 sm:gap-4 min-w-0">
         <div className="flex items-center gap-3 min-w-0">
-          <div className="h-11 w-11 rounded-2xl bg-[#07090E]/80 border border-white/10 flex items-center justify-center shrink-0 shadow-[0_0_16px_rgba(0,229,255,0.12)]">
+          <div className="h-11 w-11 rounded-2xl bg-gradient-to-br from-[#2B1B54] to-[#110C24] border border-purple-400/30 flex items-center justify-center shrink-0 shadow-[0_0_18px_rgba(168,85,247,0.28)]">
             <FileAudio className="w-5 h-5 text-[#00E5FF]" />
           </div>
           <div className="min-w-0 flex-1">
@@ -1217,7 +1217,7 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
               <h1 className="font-display text-sm sm:text-base font-bold text-white truncate max-w-full">
                 {project.stemData.trackName}
               </h1>
-              <ProUnlockedBadge label="AI 6-STEM PRO UNLOCKED" />
+              <ProUnlockedBadge label="AI 6-STEM PRO" />
             </div>
             <div className="text-xs text-slate-400 font-mono-tabular flex flex-wrap items-center gap-x-2 gap-y-0.5 mt-0.5">
               <span>{effectiveBpm} BPM</span>
@@ -1236,7 +1236,7 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
           <button
             type="button"
             onClick={() => fileInputRef.current?.click()}
-            className="px-4 py-2 rounded-full bg-gradient-to-r from-[#00E5FF] to-[#33EBFF] text-[#07090E] text-xs font-bold inline-flex items-center gap-1.5 shadow-[0_0_16px_rgba(0,229,255,0.3)] hover:brightness-110 transition-all duration-200 active:scale-95 cursor-pointer"
+            className="px-4 py-2 rounded-full artist-cta-gradient text-white text-xs font-bold inline-flex items-center gap-1.5 hover:brightness-110 transition-all duration-200 active:scale-95 cursor-pointer"
           >
             <Upload className="w-3.5 h-3.5" />
             <span>Upload Song (.mp3/.wav)</span>
@@ -1255,7 +1255,7 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
           <button
             type="button"
             onClick={handleLoadDemo}
-            className="px-3.5 py-2 rounded-full bg-white/[0.04] hover:bg-white/[0.09] border border-white/10 text-xs font-medium text-white inline-flex items-center gap-1.5 transition-all duration-200 active:scale-95 cursor-pointer"
+            className="px-3.5 py-2 rounded-full bg-[#120E28]/90 hover:bg-[#1B143B] border border-purple-400/20 text-xs font-medium text-white inline-flex items-center gap-1.5 transition-all duration-200 active:scale-95 cursor-pointer"
           >
             <Sparkles className="w-3.5 h-3.5 text-[#00E5FF]" />
             <span>Load Demo Track</span>
@@ -1281,9 +1281,9 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
                       setIsExplodingStems(false);
                     }
                   }}
-                  className="px-3.5 py-2 rounded-full bg-[#00E5FF]/15 hover:bg-[#00E5FF]/25 border border-[#00E5FF]/50 text-xs font-bold text-[#00E5FF] inline-flex items-center gap-1.5 shadow-[0_0_14px_rgba(0,229,255,0.2)] transition-all duration-200 active:scale-95 disabled:opacity-60 cursor-pointer"
+                  className="px-3.5 py-2 rounded-full bg-[#A855F7]/20 hover:bg-[#A855F7]/30 border border-[#A855F7]/50 text-xs font-bold text-[#E9D5FF] inline-flex items-center gap-1.5 shadow-[0_0_16px_rgba(168,85,247,0.25)] transition-all duration-200 active:scale-95 disabled:opacity-60 cursor-pointer"
                 >
-                  <Sparkles className="w-3.5 h-3.5" />
+                  <Sparkles className="w-3.5 h-3.5 text-[#00E5FF]" />
                   <span>{isExplodingStems ? 'Splitting...' : 'Explode 6 Stems → Studio'}</span>
                 </button>
               )}
@@ -1297,16 +1297,16 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
                     project.stemData.audioBlobId
                   )
                 }
-                className="px-3.5 py-2 rounded-full bg-white/[0.04] hover:bg-white/[0.09] border border-white/10 text-xs font-medium text-slate-200 transition-all duration-200 active:scale-95 cursor-pointer"
+                className="px-3.5 py-2 rounded-full bg-[#120E28]/90 hover:bg-[#1B143B] border border-purple-400/20 text-xs font-medium text-slate-200 transition-all duration-200 active:scale-95 cursor-pointer"
               >
                 Send to DJ Deck
               </button>
               <button
                 type="button"
                 onClick={handleExportCurrentStemMix}
-                className="px-4 py-2 rounded-full bg-[#FF2A5F]/15 hover:bg-[#FF2A5F]/25 border border-[#FF2A5F]/45 text-xs font-semibold text-white inline-flex items-center gap-1.5 shadow-[0_0_14px_rgba(255,42,95,0.2)] transition-all duration-200 active:scale-95 cursor-pointer"
+                className="px-4 py-2 rounded-full bg-[#FF2A7A]/15 hover:bg-[#FF2A7A]/25 border border-[#FF2A7A]/45 text-xs font-semibold text-white inline-flex items-center gap-1.5 shadow-[0_0_14px_rgba(255,42,122,0.22)] transition-all duration-200 active:scale-95 cursor-pointer"
               >
-                <Download className="w-3.5 h-3.5 text-[#FF2A5F]" />
+                <Download className="w-3.5 h-3.5 text-[#FF2A7A]" />
                 <span>Download .WAV</span>
               </button>
             </>
@@ -1337,7 +1337,7 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
         }`}
       >
         {dropZoneHover === 'waveform' && (
-          <div className="absolute top-3 right-3.5 z-30 px-3 py-1 rounded-full bg-[#07090E]/95 border border-[#00E5FF] text-[11px] font-mono-tabular font-bold text-[#00E5FF] shadow-lg pointer-events-none">
+          <div className="absolute top-3 right-3.5 z-30 px-3 py-1 rounded-full bg-[#080614]/95 border border-[#00E5FF] text-[11px] font-mono-tabular font-bold text-[#00E5FF] shadow-lg pointer-events-none">
             Drop here to load &amp; play in 6-Stem Isolator
           </div>
         )}
@@ -1349,7 +1349,7 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
               disabled={!audioBuffer || isLoading}
               title="Rewind to Start (0:00)"
               aria-label="Rewind to Start"
-              className="h-9 w-9 rounded-full bg-white/[0.04] border border-white/10 text-slate-300 hover:text-white hover:border-white/25 inline-flex items-center justify-center disabled:opacity-50 transition-all duration-200 active:scale-95 cursor-pointer"
+              className="h-9 w-9 rounded-full bg-[#120E28] border border-purple-400/20 text-slate-300 hover:text-white hover:border-purple-300/40 inline-flex items-center justify-center disabled:opacity-50 transition-all duration-200 active:scale-95 cursor-pointer"
             >
               <SkipBack className="w-3.5 h-3.5 fill-current" />
             </button>
@@ -1359,7 +1359,7 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
               disabled={!audioBuffer || isLoading}
               title="Step Back 5 Seconds (-5s)"
               aria-label="Step Back 5 Seconds"
-              className="h-9 px-3 rounded-full bg-white/[0.04] border border-white/10 text-slate-300 hover:text-white hover:border-white/25 text-xs font-mono-tabular font-semibold inline-flex items-center gap-1 disabled:opacity-50 transition-all duration-200 active:scale-95 cursor-pointer"
+              className="h-9 px-3 rounded-full bg-[#120E28] border border-purple-400/20 text-slate-300 hover:text-white hover:border-purple-300/40 text-xs font-mono-tabular font-semibold inline-flex items-center gap-1 disabled:opacity-50 transition-all duration-200 active:scale-95 cursor-pointer"
             >
               <Rewind className="w-3.5 h-3.5" />
               <span>5s</span>
@@ -1368,7 +1368,7 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
               type="button"
               onClick={handlePlayPause}
               disabled={!audioBuffer || isLoading}
-              className="h-9 px-5 rounded-full bg-gradient-to-r from-[#00E5FF] to-[#33EBFF] text-[#07090E] text-xs font-bold inline-flex items-center gap-1.5 shadow-[0_0_16px_rgba(0,229,255,0.35)] hover:brightness-110 disabled:opacity-50 transition-all duration-200 active:scale-95 cursor-pointer"
+              className="h-9 px-5 rounded-full artist-cta-gradient text-white text-xs font-bold inline-flex items-center gap-1.5 hover:brightness-110 disabled:opacity-50 transition-all duration-200 active:scale-95 cursor-pointer"
             >
               {isPlaying ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4 fill-current" />}
               <span>{isPlaying ? 'Pause' : 'Play'}</span>
@@ -1376,7 +1376,7 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
             <button
               type="button"
               onClick={handleStop}
-              className="h-9 px-3.5 rounded-full bg-white/[0.04] border border-white/10 text-slate-300 hover:text-white hover:border-white/25 text-xs font-medium inline-flex items-center gap-1.5 transition-all duration-200 active:scale-95 cursor-pointer"
+              className="h-9 px-3.5 rounded-full bg-[#120E28] border border-purple-400/20 text-slate-300 hover:text-white hover:border-purple-300/40 text-xs font-medium inline-flex items-center gap-1.5 transition-all duration-200 active:scale-95 cursor-pointer"
             >
               <Square className="w-3.5 h-3.5 fill-current" />
               <span>Stop</span>
@@ -1387,12 +1387,12 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
               disabled={!audioBuffer || isLoading}
               title="Step Forward 5 Seconds (+5s)"
               aria-label="Step Forward 5 Seconds"
-              className="h-9 px-3 rounded-full bg-white/[0.04] border border-white/10 text-slate-300 hover:text-white hover:border-white/25 text-xs font-mono-tabular font-semibold inline-flex items-center gap-1 disabled:opacity-50 transition-all duration-200 active:scale-95 cursor-pointer"
+              className="h-9 px-3 rounded-full bg-[#120E28] border border-purple-400/20 text-slate-300 hover:text-white hover:border-purple-300/40 text-xs font-mono-tabular font-semibold inline-flex items-center gap-1 disabled:opacity-50 transition-all duration-200 active:scale-95 cursor-pointer"
             >
               <span>5s</span>
               <FastForward className="w-3.5 h-3.5" />
             </button>
-            <div className="font-mono-tabular text-xs text-slate-200 bg-[#07090E]/80 border border-white/10 rounded-full px-3.5 py-2">
+            <div className="font-mono-tabular text-xs text-slate-200 bg-[#080614]/85 border border-purple-400/20 rounded-full px-3.5 py-2">
               {formatClock(currentSec)} / {formatClock(duration)}
             </div>
           </div>
@@ -1406,7 +1406,7 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
               className={`px-3 py-1.5 rounded-full border text-xs font-mono-tabular transition-all duration-200 active:scale-95 cursor-pointer ${
                 loopA !== null
                   ? 'bg-[#00E5FF]/15 border-[#00E5FF]/50 text-[#00E5FF] shadow-[0_0_12px_rgba(0,229,255,0.2)]'
-                  : 'bg-white/[0.04] border-white/10 text-slate-300 hover:border-white/25'
+                  : 'bg-[#120E28] border-purple-400/20 text-slate-300 hover:border-purple-300/40'
               }`}
             >
               Set A {loopA !== null ? `(${formatClock(loopA)})` : ''}
@@ -1416,8 +1416,8 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
               onClick={() => setLoopB(currentSec)}
               className={`px-3 py-1.5 rounded-full border text-xs font-mono-tabular transition-all duration-200 active:scale-95 cursor-pointer ${
                 loopB !== null
-                  ? 'bg-[#FF2A5F]/15 border-[#FF2A5F]/50 text-[#FF2A5F] shadow-[0_0_12px_rgba(255,42,95,0.2)]'
-                  : 'bg-white/[0.04] border-white/10 text-slate-300 hover:border-white/25'
+                  ? 'bg-[#FF2A7A]/15 border-[#FF2A7A]/50 text-[#FF2A7A] shadow-[0_0_12px_rgba(255,42,122,0.22)]'
+                  : 'bg-[#120E28] border-purple-400/20 text-slate-300 hover:border-purple-300/40'
               }`}
             >
               Set B {loopB !== null ? `(${formatClock(loopB)})` : ''}
@@ -1428,8 +1428,8 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
               onClick={() => setAbLoopEnabled((v) => !v)}
               className={`px-3 py-1.5 rounded-full border text-xs font-semibold inline-flex items-center gap-1 disabled:opacity-40 transition-all duration-200 active:scale-95 cursor-pointer ${
                 abLoopEnabled
-                  ? 'bg-[#00E5FF] border-[#00E5FF] text-[#07090E] shadow-[0_0_14px_rgba(0,229,255,0.35)]'
-                  : 'bg-white/[0.04] border-white/10 text-slate-300 hover:border-white/25'
+                  ? 'bg-[#00E5FF] border-[#00E5FF] text-[#06050D] shadow-[0_0_14px_rgba(0,229,255,0.35)]'
+                  : 'bg-[#120E28] border-purple-400/20 text-slate-300 hover:border-purple-300/40'
               }`}
             >
               <Repeat className="w-3.5 h-3.5" />
@@ -1466,7 +1466,7 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
           aria-valuemin={0}
           aria-valuemax={Math.round(duration)}
           aria-valuenow={Math.round(currentSec)}
-          className="relative h-20 rounded-xl bg-[#07090E]/85 border border-white/10 cursor-ew-resize touch-pan-y overflow-hidden select-none"
+          className="relative h-20 rounded-xl bg-[#070512]/90 border border-purple-400/25 cursor-ew-resize touch-pan-y overflow-hidden select-none"
         >
           {/* A-B Shaded Region */}
           {loopA !== null && loopB !== null && loopB > loopA && (
@@ -1475,7 +1475,7 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
                 left: `${(loopA / duration) * 100}%`,
                 width: `${((loopB - loopA) / duration) * 100}%`,
               }}
-              className="absolute top-0 bottom-0 bg-[#00E5FF]/15 border-x border-[#00E5FF]/60 pointer-events-none z-10"
+              className="absolute top-0 bottom-0 bg-[#A855F7]/20 border-x border-[#00E5FF]/60 pointer-events-none z-10"
             />
           )}
 
@@ -1483,16 +1483,16 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
           <div className="absolute inset-0 px-2 py-1.5 pointer-events-none">
             <OrganicWaveform
               peaks={peaks}
-              color="#64748B"
-              fillOpacity={0.42}
-              strokeOpacity={0.58}
+              color="#7E6AA8"
+              fillOpacity={0.36}
+              strokeOpacity={0.55}
               strokeWidth={0.9}
-              baselineColor="rgba(255,255,255,0.16)"
+              baselineColor="rgba(168,85,247,0.22)"
               targetPoints={360}
             />
           </div>
 
-          {/* Played Cyan Continuous Waveform Overlay (clipped smoothly at 60fps) */}
+          {/* Played Artist Gradient Continuous Waveform Overlay (clipped smoothly at 60fps) */}
           <div
             ref={playedWaveformMaskRef}
             style={{ clipPath: `inset(0 ${100 - progressPct}% 0 0)` }}
@@ -1501,10 +1501,11 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
             <OrganicWaveform
               peaks={peaks}
               color="#00E5FF"
-              fillOpacity={0.92}
+              gradientStops={['#9D4EDD', '#FF2A7A', '#00E5FF']}
+              fillOpacity={0.95}
               strokeOpacity={1}
-              strokeWidth={1}
-              baselineColor="rgba(0,229,255,0.65)"
+              strokeWidth={1.1}
+              baselineColor="rgba(217,70,239,0.55)"
               targetPoints={360}
             />
           </div>
@@ -1513,7 +1514,7 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
           <div
             ref={playheadLineRef}
             style={{ left: `${progressPct}%` }}
-            className="absolute top-0 bottom-0 w-[2px] bg-gradient-to-b from-white via-[#00E5FF] to-[#00E5FF] pointer-events-none z-20 shadow-[0_0_12px_rgba(0,229,255,0.9)]"
+            className="absolute top-0 bottom-0 w-[2px] bg-gradient-to-b from-white via-[#00E5FF] to-[#FF2A7A] pointer-events-none z-20 shadow-[0_0_12px_rgba(0,229,255,0.9)]"
           >
             <div className="w-3 h-3 -ml-[5px] rounded-full bg-white mt-0.5 ring-2 ring-[#00E5FF] shadow-[0_0_10px_#00E5FF]" />
           </div>
@@ -1580,10 +1581,10 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
                       onClick={() => applyPracticeMode(preset.id)}
                       className={`px-3 py-1.5 rounded-full border text-[11px] font-medium transition-all duration-200 active:scale-95 cursor-pointer ${
                         isActive
-                          ? 'bg-[#00E5FF] border-[#00E5FF] text-[#07090E] font-bold shadow-[0_0_14px_rgba(0,229,255,0.38)]'
+                          ? 'bg-[#A855F7] border-[#C084FC] text-white font-bold shadow-[0_0_14px_rgba(168,85,247,0.45)]'
                           : preset.accent
-                            ? 'bg-[#07090E]/75 border-[#00E5FF]/35 hover:bg-[#00E5FF]/15 text-[#00E5FF]'
-                            : 'bg-white/[0.04] border-white/10 hover:border-white/25 hover:bg-white/[0.08] text-slate-200'
+                            ? 'bg-[#080614]/85 border-[#00E5FF]/35 hover:bg-[#00E5FF]/15 text-[#00E5FF]'
+                            : 'bg-[#120E28]/80 border-purple-400/20 hover:border-purple-300/40 hover:bg-[#1B143B] text-slate-200'
                       }`}
                     >
                       {preset.label}
@@ -1631,7 +1632,7 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
                   setPitchSemitones(0);
                   setPlaybackSpeed(1.0);
                 }}
-                className="px-3 py-1 rounded-full bg-white/[0.04] border border-white/10 text-xs text-slate-300 hover:text-white hover:border-white/25 transition-all cursor-pointer"
+                className="px-3 py-1 rounded-full bg-[#120E28] border border-purple-400/20 text-xs text-slate-300 hover:text-white hover:border-purple-300/40 transition-all cursor-pointer"
               >
                 Reset Both
               </button>
@@ -1639,7 +1640,7 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               {/* Pitch Shifter */}
-              <div className="bg-[#07090E]/75 border border-white/10 rounded-xl p-4 space-y-2.5 min-w-0">
+              <div className="bg-[#080614]/85 border border-purple-400/20 rounded-xl p-4 space-y-2.5 min-w-0">
                 <div className="flex flex-wrap items-center justify-between gap-1">
                   <span className="text-xs font-medium text-slate-300">Key / Pitch Shift</span>
                   <span className="font-mono-tabular text-xs font-bold text-[#00E5FF]">
@@ -1670,10 +1671,10 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
               </div>
 
               {/* Speed Shifter (Slow Motion & Faster Speed) */}
-              <div className="bg-[#07090E]/75 border border-white/10 rounded-xl p-4 space-y-2.5 min-w-0">
+              <div className="bg-[#080614]/85 border border-purple-400/20 rounded-xl p-4 space-y-2.5 min-w-0">
                 <div className="flex flex-wrap items-center justify-between gap-1">
                   <span className="text-xs font-medium text-slate-300">Playback Speed (Tempo)</span>
-                  <span className="font-mono-tabular text-xs font-bold text-[#FF2A5F]">
+                  <span className="font-mono-tabular text-xs font-bold text-[#FF2A7A]">
                     {playbackSpeed.toFixed(2)}x · {effectiveBpm} BPM
                   </span>
                 </div>
@@ -1705,8 +1706,8 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
                         onClick={() => setPlaybackSpeed(preset.value)}
                         className={`px-2.5 py-1 rounded-full border font-mono-tabular text-[10px] font-semibold transition-all duration-200 active:scale-95 cursor-pointer ${
                           isActive
-                            ? 'bg-[#FF2A5F] border-[#FF2A5F] text-white shadow-[0_0_12px_rgba(255,42,95,0.4)]'
-                            : 'bg-white/[0.04] border-white/10 text-slate-300 hover:border-white/25 hover:text-white'
+                            ? 'bg-[#FF2A7A] border-[#FF2A7A] text-white shadow-[0_0_12px_rgba(255,42,122,0.45)]'
+                            : 'bg-[#120E28] border-purple-400/20 text-slate-300 hover:border-purple-300/40 hover:text-white'
                         }`}
                       >
                         {preset.label}
@@ -1742,8 +1743,8 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
                     onClick={() => void handleSeek(ch.timeSec)}
                     className={`min-w-[70px] p-2.5 rounded-xl border text-center shrink-0 transition-all duration-200 active:scale-95 cursor-pointer ${
                       isCurrent
-                        ? 'bg-[#00E5FF]/20 border-[#00E5FF] text-white shadow-[0_0_14px_rgba(0,229,255,0.25)]'
-                        : 'bg-[#07090E]/75 border-white/10 text-slate-300 hover:border-white/25'
+                        ? 'bg-[#A855F7]/25 border-[#D946EF] text-white shadow-[0_0_16px_rgba(217,70,239,0.3)]'
+                        : 'bg-[#080614]/85 border-purple-400/20 text-slate-300 hover:border-purple-300/40'
                     }`}
                   >
                     <div className="font-display text-base font-bold">{ch.chord}</div>
@@ -1763,7 +1764,7 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
               <button
                 type="button"
                 onClick={() => setEditingLyrics((v) => !v)}
-                className="px-3 py-1 rounded-full bg-white/[0.04] border border-white/15 hover:border-[#00E5FF]/50 text-xs font-medium text-slate-200 transition-all duration-200 active:scale-95 cursor-pointer"
+                className="px-3 py-1 rounded-full bg-[#120E28] border border-purple-400/20 hover:border-[#00E5FF]/50 text-xs font-medium text-slate-200 transition-all duration-200 active:scale-95 cursor-pointer"
               >
                 {editingLyrics ? 'Done Editing' : 'Edit Lyrics'}
               </button>
@@ -1783,11 +1784,11 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
                     }))
                   }
                   rows={10}
-                  className="w-full rounded-xl bg-[#07090E]/80 border border-white/15 p-3 text-sm text-white font-mono-tabular focus:outline-none focus:border-[#00E5FF]"
+                  className="w-full rounded-xl bg-[#080614]/90 border border-purple-400/25 p-3 text-sm text-white font-mono-tabular focus:outline-none focus:border-[#D946EF]"
                 />
               </div>
             ) : (
-              <div className="h-64 overflow-y-auto rounded-xl bg-[#07090E]/80 border border-white/10 p-3 space-y-1.5">
+              <div className="h-64 overflow-y-auto rounded-xl bg-[#080614]/85 border border-purple-400/20 p-3 space-y-1.5">
                 {parsedLyrics.map((line, i) => {
                   const isActive = i === activeLyricIdx;
                   return (
@@ -1799,7 +1800,7 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
                       }}
                       className={`w-full text-left px-3 py-1.5 rounded-lg text-sm transition-all flex items-baseline gap-2.5 cursor-pointer ${
                         isActive
-                          ? 'bg-[#00E5FF]/15 text-[#00E5FF] font-semibold'
+                          ? 'bg-[#A855F7]/20 text-[#E9D5FF] font-semibold'
                           : 'text-slate-300 hover:bg-white/[0.04]'
                       }`}
                     >

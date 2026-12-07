@@ -51,31 +51,31 @@ export const SharedTrackLibraryBar: React.FC<SharedTrackLibraryBarProps> = React
   };
 
   return (
-    <section className="relative z-10 border-b border-white/10 bg-white/[0.02] backdrop-blur-xl px-3 sm:px-4 lg:px-6 py-3 w-full max-w-full overflow-x-hidden">
+    <section className="relative z-10 border-b border-purple-400/15 bg-[#0D091D]/70 md:backdrop-blur-xl px-3 sm:px-4 lg:px-6 py-2.5 sm:py-3 w-full max-w-full overflow-x-clip">
       <div className="max-w-[1440px] mx-auto w-full space-y-2.5">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2 min-w-0">
-            <Library className="w-4 h-4 text-[#00E5FF] shrink-0 drop-shadow-[0_0_8px_rgba(0,229,255,0.45)]" />
+            <Library className="w-4 h-4 text-[#C084FC] shrink-0 drop-shadow-[0_0_8px_rgba(192,132,252,0.5)]" />
             <span className="font-display text-xs sm:text-sm font-bold text-white truncate">
-              Shared Track Library
+              Artist Audio Crate
             </span>
-            <span className="font-mono-tabular text-[11px] text-slate-300 bg-white/[0.04] border border-white/10 rounded-full px-2.5 py-0.5 shrink-0">
-              {tracks.length} {tracks.length === 1 ? 'track' : 'tracks'}
+            <span className="font-mono-tabular text-[11px] text-purple-200/80 shrink-0">
+              · {tracks.length} {tracks.length === 1 ? 'track' : 'tracks'}
             </span>
             <span className="hidden lg:inline text-[11px] text-slate-400">
-              Saved across sessions · Drag any song card into Studio Lanes, Stem Waveform, or DJ Decks A/B
+              · Drag any song card into Studio Lanes, Stem Waveform, or DJ Decks A/B
             </span>
           </div>
 
           <div className="flex items-center gap-2 flex-wrap">
-            <div className="inline-flex items-center rounded-full bg-[#07090E]/75 border border-white/10 p-0.5 text-[11px]">
+            <div className="inline-flex items-center rounded-full bg-[#06050D]/80 border border-purple-400/20 p-0.5 text-[11px]">
               <span className="px-2 text-slate-400 font-mono-tabular">Target:</span>
               <button
                 type="button"
                 onClick={() => setTargetDeck('A')}
                 className={`px-2.5 py-0.5 rounded-full font-mono-tabular font-bold transition-all duration-200 cursor-pointer ${
                   targetDeck === 'A'
-                    ? 'bg-[#00E5FF] text-[#07090E] shadow-[0_0_12px_rgba(0,229,255,0.4)]'
+                    ? 'bg-[#00E5FF] text-[#06050D] shadow-[0_0_12px_rgba(0,229,255,0.4)]'
                     : 'text-slate-300 hover:text-white'
                 }`}
               >
@@ -86,7 +86,7 @@ export const SharedTrackLibraryBar: React.FC<SharedTrackLibraryBarProps> = React
                 onClick={() => setTargetDeck('B')}
                 className={`px-2.5 py-0.5 rounded-full font-mono-tabular font-bold transition-all duration-200 cursor-pointer ${
                   targetDeck === 'B'
-                    ? 'bg-[#FF2A5F] text-white shadow-[0_0_12px_rgba(255,42,95,0.4)]'
+                    ? 'bg-[#FF2A7A] text-white shadow-[0_0_12px_rgba(255,42,122,0.45)]'
                     : 'text-slate-300 hover:text-white'
                 }`}
               >
@@ -98,7 +98,7 @@ export const SharedTrackLibraryBar: React.FC<SharedTrackLibraryBarProps> = React
               type="button"
               disabled={isUploading}
               onClick={() => fileRef.current?.click()}
-              className="px-3.5 py-1.5 rounded-full bg-gradient-to-r from-[#00E5FF] to-[#38BDF8] hover:brightness-110 disabled:opacity-50 text-[#07090E] text-xs font-bold inline-flex items-center gap-1.5 transition-all duration-200 active:scale-95 cursor-pointer shadow-[0_0_18px_rgba(0,229,255,0.28)]"
+              className="px-3.5 py-1.5 rounded-full artist-cta-gradient hover:brightness-110 disabled:opacity-50 text-white text-xs font-bold inline-flex items-center gap-1.5 transition-all duration-200 active:scale-95 cursor-pointer shadow-[0_0_18px_rgba(217,70,239,0.35)]"
             >
               <Upload className="w-3.5 h-3.5" />
               <span>{isUploading ? 'Importing...' : 'Import to Library'}</span>
@@ -121,7 +121,7 @@ export const SharedTrackLibraryBar: React.FC<SharedTrackLibraryBarProps> = React
                   type="button"
                   onClick={onClearAll}
                   title="Clear all imported tracks from session memory"
-                  className="px-3 py-1.5 rounded-full bg-[#FF2A5F]/15 hover:bg-[#FF2A5F]/30 border border-[#FF2A5F]/45 text-xs font-semibold text-[#FDA4AF] hover:text-white inline-flex items-center gap-1 cursor-pointer transition-all duration-200 active:scale-95"
+                  className="px-3 py-1.5 rounded-full bg-[#FF2A7A]/15 hover:bg-[#FF2A7A]/30 border border-[#FF2A7A]/45 text-xs font-semibold text-[#FBCFE8] hover:text-white inline-flex items-center gap-1 cursor-pointer transition-all duration-200 active:scale-95"
                 >
                   <Trash2 className="w-3.5 h-3.5" />
                   <span>Clear All</span>
@@ -130,7 +130,7 @@ export const SharedTrackLibraryBar: React.FC<SharedTrackLibraryBarProps> = React
                   type="button"
                   onClick={() => setCollapsed((v) => !v)}
                   aria-label={collapsed ? 'Expand shared track library' : 'Collapse shared track library'}
-                  className="h-8 w-8 rounded-full bg-white/[0.04] border border-white/10 text-slate-300 hover:text-white flex items-center justify-center cursor-pointer transition-all duration-200"
+                  className="h-8 w-8 rounded-full bg-[#15102A] border border-purple-400/20 text-slate-300 hover:text-white flex items-center justify-center cursor-pointer transition-all duration-200"
                 >
                   {collapsed ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronUp className="w-3.5 h-3.5" />}
                 </button>
@@ -159,15 +159,15 @@ export const SharedTrackLibraryBar: React.FC<SharedTrackLibraryBarProps> = React
                   setDraggingSharedTrack(null);
                 }}
                 title="Drag card into Studio Track Lane, 6-Stem Isolator, or DJ Deck A / B"
-                className={`bg-white/[0.03] backdrop-blur-xl border rounded-2xl p-3 flex flex-col justify-between gap-2.5 min-w-0 cursor-grab active:cursor-grabbing transition-colors duration-150 select-none ${
+                className={`bg-[#141028]/90 border rounded-2xl p-3 flex flex-col justify-between gap-2.5 min-w-0 cursor-grab active:cursor-grabbing transition-colors duration-150 select-none ${
                   isBeingDragged
                     ? 'border-[#00E5FF] opacity-65 ring-1 ring-[#00E5FF]/60 shadow-[0_0_20px_rgba(0,229,255,0.3)]'
-                    : 'border-white/10 hover:border-white/25 hover:bg-white/[0.05] shadow-[0_8px_24px_rgba(0,0,0,0.35)]'
+                    : 'border-purple-400/20 hover:border-purple-400/45 shadow-[0_8px_24px_rgba(4,2,12,0.45)]'
                 }`}
               >
                 <div className="flex items-start justify-between gap-2 min-w-0">
                   <div className="flex items-start gap-2 min-w-0">
-                    <GripVertical className="w-3.5 h-3.5 text-slate-500 shrink-0 mt-0.5" />
+                    <GripVertical className="w-3.5 h-3.5 text-purple-300/60 shrink-0 mt-0.5" />
                     <div className="min-w-0">
                       <div className="text-xs font-semibold text-white truncate">{entry.name}</div>
                       <div className="font-mono-tabular text-[10px] text-slate-400 mt-0.5 flex items-center gap-1.5 flex-wrap">
@@ -186,7 +186,7 @@ export const SharedTrackLibraryBar: React.FC<SharedTrackLibraryBarProps> = React
                     onClick={() => onRemoveTrack(entry.id)}
                     title="Remove from Shared Library"
                     aria-label={`Remove ${entry.name}`}
-                    className="h-7 w-7 rounded-full flex items-center justify-center text-slate-500 hover:text-[#FF2A5F] hover:bg-[#FF2A5F]/10 shrink-0 cursor-pointer transition-colors"
+                    className="h-7 w-7 rounded-full flex items-center justify-center text-slate-500 hover:text-[#FF2A7A] hover:bg-[#FF2A7A]/10 shrink-0 cursor-pointer transition-colors"
                   >
                     <Trash2 className="w-3.5 h-3.5" />
                   </button>
@@ -198,11 +198,11 @@ export const SharedTrackLibraryBar: React.FC<SharedTrackLibraryBarProps> = React
                     onClick={() => void onAddToStudio(entry)}
                     className={`px-2.5 py-1 rounded-full text-[11px] font-semibold inline-flex items-center gap-1 border transition-all duration-200 active:scale-95 cursor-pointer ${
                       activeMode === 'studio'
-                        ? 'bg-[#FF2A5F]/15 border-[#FF2A5F]/50 text-white hover:bg-[#FF2A5F]/30'
-                        : 'bg-[#07090E]/70 border-white/10 text-slate-200 hover:border-[#FF2A5F]/50'
+                        ? 'bg-[#A855F7]/20 border-[#A855F7]/55 text-white hover:bg-[#A855F7]/30'
+                        : 'bg-[#080614]/80 border-white/10 text-slate-200 hover:border-[#A855F7]/50'
                     }`}
                   >
-                    <AudioLines className="w-3 h-3 text-[#FF2A5F]" />
+                    <AudioLines className="w-3 h-3 text-[#C084FC]" />
                     <span>Add to Studio</span>
                   </button>
 
@@ -212,7 +212,7 @@ export const SharedTrackLibraryBar: React.FC<SharedTrackLibraryBarProps> = React
                     className={`px-2.5 py-1 rounded-full text-[11px] font-semibold inline-flex items-center gap-1 border transition-all duration-200 active:scale-95 cursor-pointer ${
                       activeMode === 'stems'
                         ? 'bg-[#00E5FF]/15 border-[#00E5FF]/50 text-[#00E5FF] hover:bg-[#00E5FF]/25'
-                        : 'bg-[#07090E]/70 border-white/10 text-slate-200 hover:border-[#00E5FF]/50'
+                        : 'bg-[#080614]/80 border-white/10 text-slate-200 hover:border-[#00E5FF]/50'
                     }`}
                   >
                     <Layers className="w-3 h-3 text-[#00E5FF]" />
@@ -224,11 +224,11 @@ export const SharedTrackLibraryBar: React.FC<SharedTrackLibraryBarProps> = React
                     onClick={() => void onLoadToDjDeck(entry, targetDeck)}
                     className={`px-2.5 py-1 rounded-full text-[11px] font-semibold inline-flex items-center gap-1 border transition-all duration-200 active:scale-95 cursor-pointer ${
                       activeMode === 'master-dj'
-                        ? 'bg-amber-500/15 border-amber-400/50 text-amber-300 hover:bg-amber-500/25'
-                        : 'bg-[#07090E]/70 border-white/10 text-slate-200 hover:border-amber-400/50'
+                        ? 'bg-[#FF2A7A]/20 border-[#FF2A7A]/55 text-[#FBCFE8] hover:bg-[#FF2A7A]/30'
+                        : 'bg-[#080614]/80 border-white/10 text-slate-200 hover:border-[#FF2A7A]/50'
                     }`}
                   >
-                    <Disc3 className="w-3 h-3 text-amber-400" />
+                    <Disc3 className="w-3 h-3 text-[#FF2A7A]" />
                     <span>Load to DJ Deck {targetDeck}</span>
                   </button>
                 </div>

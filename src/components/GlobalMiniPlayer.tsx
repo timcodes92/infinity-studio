@@ -72,7 +72,7 @@ export const GlobalMiniPlayer: React.FC<GlobalMiniPlayerProps> = ({
   };
 
   return (
-    <div className="fixed bottom-0 left-0 right-0 z-40 border-t border-white/10 rounded-t-2xl bg-[#0D111A]/90 backdrop-blur-2xl px-3 sm:px-5 py-2.5 shadow-[0_-12px_36px_rgba(0,0,0,0.65)] w-full max-w-full">
+    <div className="fixed bottom-16 md:bottom-0 left-0 right-0 z-40 border-t border-slate-700/50 rounded-t-2xl bg-[#0D131F]/96 md:bg-[#0D131F]/92 backdrop-blur-2xl px-3 sm:px-5 py-2.5 shadow-[0_-12px_32px_rgba(2,4,10,0.75)] w-full max-w-full">
       <div className="max-w-[1440px] mx-auto flex flex-col sm:flex-row sm:items-center gap-2 sm:gap-4 min-w-0">
         {/* Left: Active Engine & Title + Mobile Quick Controls */}
         <div className="flex items-center justify-between gap-2.5 min-w-0 sm:w-64 lg:w-72 shrink-0">
@@ -81,7 +81,7 @@ export const GlobalMiniPlayer: React.FC<GlobalMiniPlayerProps> = ({
               type="button"
               onClick={() => snapshot.onTogglePlay?.()}
               aria-label={snapshot.isPlaying ? 'Pause background audio' : 'Play background audio'}
-              className="h-9 w-9 rounded-full bg-gradient-to-r from-[#00E5FF] to-[#38BDF8] hover:brightness-110 text-[#07090E] flex items-center justify-center shrink-0 cursor-pointer transition-all duration-200 active:scale-95 shadow-[0_0_16px_rgba(0,229,255,0.4)]"
+              className="h-9 w-9 rounded-full artist-cta-gradient hover:brightness-110 text-white flex items-center justify-center shrink-0 cursor-pointer transition-all duration-200 active:scale-95 shadow-sm"
             >
               {snapshot.isPlaying ? (
                 <Pause className="w-4 h-4" />
@@ -91,11 +91,11 @@ export const GlobalMiniPlayer: React.FC<GlobalMiniPlayerProps> = ({
             </button>
 
             <div className="min-w-0 flex-1">
-              <div className="flex items-center gap-1.5 text-[10px] font-mono-tabular uppercase tracking-wider text-[#00E5FF]">
-                <Radio className={`w-3 h-3 shrink-0 ${snapshot.isPlaying ? 'animate-pulse text-[#FF2A5F]' : ''}`} />
+              <div className="flex items-center gap-1.5 text-[10px] font-mono-tabular uppercase tracking-wider text-sky-400">
+                <Radio className={`w-3 h-3 shrink-0 ${snapshot.isPlaying ? 'animate-pulse text-amber-400' : ''}`} />
                 <span className="truncate">{snapshot.subtitle}</span>
               </div>
-              <div className="text-xs font-semibold text-white truncate">
+              <div className="text-xs font-semibold text-slate-100 truncate">
                 {snapshot.title || 'Active Session Audio'}
               </div>
             </div>
@@ -106,7 +106,7 @@ export const GlobalMiniPlayer: React.FC<GlobalMiniPlayerProps> = ({
             <button
               type="button"
               onClick={() => onReturnToMode(targetMode)}
-              className="px-3 py-1.5 rounded-full bg-[#07090E]/80 border border-[#00E5FF]/45 text-[11px] font-semibold text-[#00E5FF] inline-flex items-center gap-1 cursor-pointer transition-all duration-200 active:scale-95"
+              className="px-3 py-1.5 rounded-full bg-[#090D16]/90 border border-slate-700/60 text-[11px] font-semibold text-sky-400 inline-flex items-center gap-1 cursor-pointer transition-all duration-200 active:scale-95"
             >
               <span>{snapshot.returnLabel}</span>
               <ArrowUpRight className="w-3 h-3" />
@@ -115,7 +115,7 @@ export const GlobalMiniPlayer: React.FC<GlobalMiniPlayerProps> = ({
               type="button"
               onClick={() => globalAudio.stopAll()}
               aria-label="Stop and close mini player"
-              className="h-8 w-8 rounded-full bg-[#07090E]/80 border border-white/10 text-slate-400 hover:text-white flex items-center justify-center cursor-pointer transition-colors"
+              className="h-8 w-8 rounded-full bg-[#090D16]/90 border border-slate-700/50 text-slate-400 hover:text-white flex items-center justify-center cursor-pointer transition-colors"
             >
               <X className="w-3.5 h-3.5" />
             </button>
@@ -140,14 +140,14 @@ export const GlobalMiniPlayer: React.FC<GlobalMiniPlayerProps> = ({
             }}
             className="flex-1 h-4 flex items-center cursor-ew-resize touch-none select-none group"
           >
-            <div className="w-full h-1.5 rounded-full bg-[#07090E] border border-white/10 relative overflow-visible">
+            <div className="w-full h-1.5 rounded-full bg-[#07090E] border border-slate-700/50 relative overflow-visible">
               <div
                 style={{ width: `${pct}%` }}
-                className="h-full rounded-full bg-gradient-to-r from-[#00E5FF] to-[#FF2A5F] shadow-[0_0_12px_rgba(0,229,255,0.45)] pointer-events-none"
+                className="h-full rounded-full bg-gradient-to-r from-[#2563EB] via-[#0EA5E9] to-[#10B981] pointer-events-none"
               />
               <div
                 style={{ left: `${pct}%` }}
-                className="absolute top-1/2 -translate-y-1/2 -ml-1.5 w-3.5 h-3.5 rounded-full bg-white ring-2 ring-[#00E5FF] shadow-[0_0_10px_rgba(0,229,255,0.75)] pointer-events-none"
+                className="absolute top-1/2 -translate-y-1/2 -ml-1.5 w-3.5 h-3.5 rounded-full bg-slate-100 ring-2 ring-sky-400 shadow-sm pointer-events-none"
               />
             </div>
           </div>
@@ -161,7 +161,7 @@ export const GlobalMiniPlayer: React.FC<GlobalMiniPlayerProps> = ({
           <button
             type="button"
             onClick={() => onReturnToMode(targetMode)}
-            className="px-3.5 py-1.5 rounded-full bg-[#07090E]/80 border border-[#00E5FF]/45 hover:bg-[#00E5FF]/15 text-xs font-semibold text-[#00E5FF] inline-flex items-center gap-1.5 cursor-pointer transition-all duration-200 active:scale-95"
+            className="px-3.5 py-1.5 rounded-full bg-[#090D16]/90 border border-slate-700/60 hover:bg-slate-800/80 text-xs font-semibold text-sky-400 inline-flex items-center gap-1.5 cursor-pointer transition-all duration-200 active:scale-95"
           >
             <span>{snapshot.returnLabel}</span>
             <ArrowUpRight className="w-3.5 h-3.5" />
@@ -171,7 +171,7 @@ export const GlobalMiniPlayer: React.FC<GlobalMiniPlayerProps> = ({
             onClick={() => globalAudio.stopAll()}
             title="Stop Background Audio"
             aria-label="Stop and close mini player"
-            className="h-8 w-8 rounded-full bg-[#07090E]/80 border border-white/10 text-slate-400 hover:text-white flex items-center justify-center cursor-pointer transition-colors"
+            className="h-8 w-8 rounded-full bg-[#090D16]/90 border border-slate-700/50 text-slate-400 hover:text-white flex items-center justify-center cursor-pointer transition-colors"
           >
             <X className="w-4 h-4" />
           </button>

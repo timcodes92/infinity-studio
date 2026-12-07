@@ -13,6 +13,7 @@ import { encodeAudioBufferToWav, renderProjectMixdown, triggerBlobDownload } fro
 import { GlobalMiniPlayer } from './components/GlobalMiniPlayer';
 import { Header } from './components/Header';
 import { MasteringDjView } from './components/masterdj/MasteringDjView';
+import { MobileBottomNav } from './components/MobileBottomNav';
 import { ProjectsView } from './components/ProjectsView';
 import { SaveProjectModal } from './components/SaveProjectModal';
 import { SharedTrackLibraryBar } from './components/SharedTrackLibraryBar';
@@ -46,12 +47,12 @@ import {
 import { sendStudioNotification, useStudioNotifications } from './utils/studioNotifications';
 
 const EXPLODED_STEM_DEFS: { id: SixStemId; label: string; color: string }[] = [
-  { id: 'vocals', label: 'Lead Vocals (Stem)', color: '#00E5FF' },
-  { id: 'melody', label: 'Guitar / Keys (Stem)', color: '#10B981' },
-  { id: 'bass', label: 'Sub & Bass (Stem)', color: '#F59E0B' },
-  { id: 'drums', label: 'Kick & Snare (Stem)', color: '#FF2A5F' },
-  { id: 'percussion', label: 'Hi-Hats & Perc (Stem)', color: '#A855F7' },
-  { id: 'backing', label: 'Strings & Pads (Stem)', color: '#3B82F6' },
+  { id: 'vocals', label: 'Lead Vocals (Stem)', color: '#3B82F6' },
+  { id: 'drums', label: 'Kick & Snare (Stem)', color: '#38BDF8' },
+  { id: 'bass', label: 'Sub & Bass (Stem)', color: '#14B8A6' },
+  { id: 'melody', label: 'Guitar / Keys (Stem)', color: '#F59E0B' },
+  { id: 'percussion', label: 'Hi-Hats & Perc (Stem)', color: '#EF4444' },
+  { id: 'backing', label: 'Strings & Pads (Stem)', color: '#10B981' },
 ];
 
 export default function App() {
@@ -682,16 +683,35 @@ export default function App() {
   const isActiveInVault = vaultProjects.some((p) => p.id === activeProject.id);
 
   return (
-    <div className="min-h-screen w-full max-w-full overflow-x-hidden bg-gradient-to-br from-[#07090E] via-[#0A0E16] to-[#0D111A] text-[#F1F5F9] flex flex-col relative">
-      {/* Lightweight Ambient Neon Depth (zero expensive GPU Gaussian blur filter) */}
-      <div
+    <div className="min-h-screen w-full max-w-full overflow-x-clip bg-gradient-to-br from-[#07090E] via-[#0B0F17] to-[#080B12] text-slate-100 flex flex-col relative">
+      {/* Matte Slate Ambient Wave Mesh (desktop-only zero-lag decorative curves) */}
+      <svg
         aria-hidden="true"
-        className="pointer-events-none fixed inset-0 z-0 hidden md:block"
-        style={{
-          backgroundImage:
-            'radial-gradient(circle at 26% 0%, rgba(0, 229, 255, 0.065) 0%, transparent 45%), radial-gradient(circle at 86% 35%, rgba(255, 42, 95, 0.055) 0%, transparent 42%)',
-        }}
-      />
+        viewBox="0 0 1440 900"
+        preserveAspectRatio="none"
+        className="pointer-events-none fixed inset-0 z-0 w-full h-full hidden md:block opacity-45"
+      >
+        <defs>
+          <linearGradient id="silk-wave-1" x1="0%" y1="0%" x2="100%" y2="0%">
+            <stop offset="0%" stopColor="#1E3A8A" stopOpacity="0.14" />
+            <stop offset="50%" stopColor="#0369A1" stopOpacity="0.1" />
+            <stop offset="100%" stopColor="#0F766E" stopOpacity="0.08" />
+          </linearGradient>
+          <linearGradient id="silk-wave-2" x1="100%" y1="0%" x2="0%" y2="100%">
+            <stop offset="0%" stopColor="#0284C7" stopOpacity="0.06" />
+            <stop offset="55%" stopColor="#1D4ED8" stopOpacity="0.09" />
+            <stop offset="100%" stopColor="#334155" stopOpacity="0.08" />
+          </linearGradient>
+        </defs>
+        <path
+          d="M0,180 C340,60 660,310 1040,140 C1230,55 1350,115 1440,165 L1440,0 L0,0 Z"
+          fill="url(#silk-wave-1)"
+        />
+        <path
+          d="M0,740 C280,620 620,830 980,680 C1200,590 1340,690 1440,730 L1440,900 L0,900 Z"
+          fill="url(#silk-wave-2)"
+        />
+      </svg>
       <Header
         activeMode={activeMode}
         vaultCount={vaultProjects.length}
@@ -733,8 +753,8 @@ export default function App() {
       />
 
       <main
-        className={`flex-1 flex flex-col w-full max-w-full overflow-x-hidden ${
-          showMiniPlayer ? 'pb-24 sm:pb-20' : ''
+        className={`flex-1 flex flex-col w-full max-w-full overflow-x-clip ${
+          showMiniPlayer ? 'pb-40 md:pb-20' : 'pb-20 md:pb-0'
         }`}
       >
         <div className={activeMode === 'studio' ? 'flex-1 flex flex-col min-w-0' : 'hidden'}>
@@ -824,6 +844,13 @@ export default function App() {
 
       <GlobalMiniPlayer activeMode={activeMode} onReturnToMode={handleChangeMode} />
 
+      <MobileBottomNav
+        activeMode={activeMode}
+        vaultCount={vaultProjects.length}
+        onChangeMode={handleChangeMode}
+        onImportAudioClick={() => quickImportInputRef.current?.click()}
+      />
+
       <SaveProjectModal
         isOpen={saveModalOpen}
         project={activeProject}
@@ -835,8 +862,8 @@ export default function App() {
       {vaultToast && (
         <div
           className={`fixed ${
-            showMiniPlayer ? 'bottom-24 sm:bottom-20' : 'bottom-4'
-          } right-4 z-50 rounded-2xl bg-[#0D111A]/90 backdrop-blur-xl border border-[#00E5FF]/50 px-4 py-2.5 text-xs font-semibold text-white shadow-[0_12px_32px_rgba(0,0,0,0.6),0_0_20px_rgba(0,229,255,0.22)] transition-all duration-200`}
+            showMiniPlayer ? 'bottom-36 md:bottom-20' : 'bottom-20 md:bottom-4'
+          } right-4 z-50 rounded-2xl bg-[#0F1522]/95 md:backdrop-blur-xl border border-sky-500/35 px-4 py-2.5 text-xs font-semibold text-slate-100 shadow-[0_12px_28px_rgba(2,4,10,0.75)] transition-all duration-200`}
         >
           {vaultToast}
         </div>
@@ -845,8 +872,8 @@ export default function App() {
       {!isOnline && (
         <div
           className={`fixed ${
-            showMiniPlayer ? 'bottom-24 sm:bottom-20' : 'bottom-4'
-          } left-4 z-50 rounded-full bg-amber-400/95 backdrop-blur-md px-3.5 py-1.5 text-xs font-bold text-[#07090E] shadow-lg`}
+            showMiniPlayer ? 'bottom-36 md:bottom-20' : 'bottom-20 md:bottom-4'
+          } left-4 z-50 rounded-full bg-amber-500/95 px-3.5 py-1.5 text-xs font-bold text-[#07090E] shadow-lg`}
         >
           Offline Mode — Session audio engine active
         </div>

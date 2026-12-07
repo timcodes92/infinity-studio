@@ -8,12 +8,12 @@ import {
 import { StudioProject, StudioTrack, TrackType } from '../types/studio';
 
 export const TRACK_COLORS = [
-  '#00E5FF',
-  '#E12B38',
-  '#F59E0B',
+  '#3B82F6',
+  '#38BDF8',
   '#10B981',
-  '#8B5CF6',
-  '#EC4899',
+  '#F59E0B',
+  '#EF4444',
+  '#14B8A6',
 ];
 
 export function makeId(prefix = 'id'): string {

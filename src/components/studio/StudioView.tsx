@@ -1989,7 +1989,7 @@ export const StudioView: React.FC<StudioViewProps> = ({
   const timelineWidthPx = totalBars * barSec * PIXELS_PER_SEC;
 
   return (
-    <div className="relative z-10 flex flex-col min-h-[calc(100vh-3.5rem)] w-full max-w-full overflow-x-hidden">
+    <div className="relative z-10 flex flex-col min-h-[calc(100vh-3.5rem)] w-full max-w-full overflow-x-clip">
       <TransportBar
         project={project}
         isPlaying={isPlaying}
@@ -2011,22 +2011,22 @@ export const StudioView: React.FC<StudioViewProps> = ({
       />
 
       {/* Track Add & Clip Edit Toolbar */}
-      <div className="px-3 sm:px-4 lg:px-6 py-2.5 border-b border-white/10 bg-white/[0.02] backdrop-blur-xl flex flex-wrap items-center justify-between gap-2 w-full max-w-full">
+      <div className="px-3 sm:px-4 lg:px-6 py-2.5 border-b border-purple-400/15 bg-[#0B0818]/75 md:backdrop-blur-xl flex flex-wrap items-center justify-between gap-2 w-full max-w-full">
         <div className="flex items-center gap-1.5 flex-wrap">
           <span className="text-[11px] font-medium text-slate-400 mr-1">Add Track:</span>
           <button
             type="button"
             onClick={() => handleAddTrack('mic')}
-            className="px-3 py-1 rounded-full bg-white/[0.04] hover:bg-white/[0.09] border border-white/10 text-xs font-medium text-white inline-flex items-center gap-1.5 transition-all duration-200 active:scale-95 cursor-pointer"
+            className="px-3 py-1 rounded-full bg-purple-500/10 hover:bg-purple-500/20 border border-purple-400/20 text-xs font-medium text-white inline-flex items-center gap-1.5 transition-all duration-200 active:scale-95 cursor-pointer"
           >
-            <Plus className="w-3 h-3 text-[#FF2A5F]" />
-            <Mic className="w-3.5 h-3.5 text-[#FF2A5F]" />
+            <Plus className="w-3 h-3 text-[#FF2A7A]" />
+            <Mic className="w-3.5 h-3.5 text-[#FF2A7A]" />
             <span>Voice / Mic</span>
           </button>
           <button
             type="button"
             onClick={() => handleAddTrack('drums')}
-            className="px-3 py-1 rounded-full bg-white/[0.04] hover:bg-white/[0.09] border border-white/10 text-xs font-medium text-white inline-flex items-center gap-1.5 transition-all duration-200 active:scale-95 cursor-pointer"
+            className="px-3 py-1 rounded-full bg-purple-500/10 hover:bg-purple-500/20 border border-purple-400/20 text-xs font-medium text-white inline-flex items-center gap-1.5 transition-all duration-200 active:scale-95 cursor-pointer"
           >
             <Plus className="w-3 h-3 text-[#00E5FF]" />
             <Drum className="w-3.5 h-3.5 text-[#00E5FF]" />
@@ -2035,7 +2035,7 @@ export const StudioView: React.FC<StudioViewProps> = ({
           <button
             type="button"
             onClick={() => handleAddTrack('synth')}
-            className="px-3 py-1 rounded-full bg-white/[0.04] hover:bg-white/[0.09] border border-white/10 text-xs font-medium text-white inline-flex items-center gap-1.5 transition-all duration-200 active:scale-95 cursor-pointer"
+            className="px-3 py-1 rounded-full bg-purple-500/10 hover:bg-purple-500/20 border border-purple-400/20 text-xs font-medium text-white inline-flex items-center gap-1.5 transition-all duration-200 active:scale-95 cursor-pointer"
           >
             <Plus className="w-3 h-3 text-amber-400" />
             <Piano className="w-3.5 h-3.5 text-amber-400" />
@@ -2044,7 +2044,7 @@ export const StudioView: React.FC<StudioViewProps> = ({
           <button
             type="button"
             onClick={() => fileInputRef.current?.click()}
-            className="px-3 py-1 rounded-full bg-white/[0.04] hover:bg-white/[0.09] border border-white/10 text-xs font-medium text-white inline-flex items-center gap-1.5 transition-all duration-200 active:scale-95 cursor-pointer"
+            className="px-3 py-1 rounded-full bg-purple-500/10 hover:bg-purple-500/20 border border-purple-400/20 text-xs font-medium text-white inline-flex items-center gap-1.5 transition-all duration-200 active:scale-95 cursor-pointer"
           >
             <FileAudio className="w-3.5 h-3.5 text-emerald-400" />
             <span>Import Audio (.mp3/.wav)</span>
@@ -2071,7 +2071,7 @@ export const StudioView: React.FC<StudioViewProps> = ({
             className={`px-3 py-1 rounded-full border text-[11px] font-semibold inline-flex items-center gap-1.5 transition-all duration-200 active:scale-95 cursor-pointer ${
               snapToGrid
                 ? 'bg-[#00E5FF]/15 border-[#00E5FF]/55 text-[#00E5FF] shadow-[0_0_14px_rgba(0,229,255,0.2)]'
-                : 'bg-white/[0.04] border-white/10 text-slate-400 hover:text-white'
+                : 'bg-white/[0.04] border-purple-400/20 text-slate-400 hover:text-white'
             }`}
           >
             <Magnet className="w-3 h-3" />
@@ -2079,7 +2079,7 @@ export const StudioView: React.FC<StudioViewProps> = ({
           </button>
 
           {selectedClipObj ? (
-            <div className="flex items-center gap-1.5 bg-[#07090E]/80 backdrop-blur-md border border-[#00E5FF]/35 rounded-2xl sm:rounded-full px-2.5 sm:px-3 py-1.5 sm:py-1 flex-wrap max-w-full shadow-[0_0_16px_rgba(0,229,255,0.12)]">
+            <div className="flex items-center gap-1.5 bg-[#080614]/85 border border-purple-400/35 rounded-2xl sm:rounded-full px-2.5 sm:px-3 py-1.5 sm:py-1 flex-wrap max-w-full shadow-[0_0_16px_rgba(168,85,247,0.18)]">
               <span className="text-[11px] font-medium text-[#00E5FF] mr-0.5 truncate max-w-[130px]">
                 {selectedClipObj.name}
               </span>
@@ -2088,7 +2088,7 @@ export const StudioView: React.FC<StudioViewProps> = ({
                   clipPositionTooltip &&
                   clipPositionTooltip.trackId === selectedClipRef?.trackId &&
                   clipPositionTooltip.clipId === selectedClipObj.id
-                    ? 'bg-[#00E5FF] text-[#07090E]'
+                    ? 'bg-[#00E5FF] text-[#06050D]'
                     : 'bg-white/[0.06] text-slate-300 border border-white/10'
                 }`}
               >
@@ -2127,8 +2127,8 @@ export const StudioView: React.FC<StudioViewProps> = ({
                   title="Split clip at Playhead or exact timestamp"
                   className={`px-2.5 py-0.5 rounded-full text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer transition-all duration-200 active:scale-95 disabled:opacity-40 ${
                     splitPopoverOpen
-                      ? 'bg-[#00E5FF] text-[#07090E] shadow-[0_0_12px_rgba(0,229,255,0.45)]'
-                      : 'bg-white/[0.06] hover:bg-white/15 text-white border border-white/10'
+                      ? 'bg-[#00E5FF] text-[#06050D] shadow-[0_0_12px_rgba(0,229,255,0.45)]'
+                      : 'bg-white/[0.06] hover:bg-purple-500/20 text-white border border-white/10'
                   }`}
                 >
                   <Scissors className="w-3 h-3" />
@@ -2150,11 +2150,11 @@ export const StudioView: React.FC<StudioViewProps> = ({
                     <div
                       onPointerDown={(e) => e.stopPropagation()}
                       onClick={() => setSplitPopoverOpen(false)}
-                      className="fixed inset-0 z-50 bg-[#05070B]/70 flex items-center justify-center p-4"
+                      className="fixed inset-0 z-50 bg-[#05030B]/75 flex items-center justify-center p-4"
                     >
                       <div
                         onClick={(e) => e.stopPropagation()}
-                        className="w-[min(360px,100%)] rounded-2xl bg-[#0D111A] border border-[#00E5FF]/50 shadow-[0_18px_48px_rgba(0,0,0,0.85),0_0_24px_rgba(0,229,255,0.18)] p-4 space-y-3"
+                        className="w-[min(360px,100%)] rounded-2xl bg-[#110D24] border border-purple-400/40 shadow-[0_18px_48px_rgba(4,2,12,0.9),0_0_24px_rgba(168,85,247,0.22)] p-4 space-y-3"
                       >
                       <div className="flex items-center justify-between gap-2">
                         <div className="flex items-center gap-1.5 min-w-0">
@@ -2178,7 +2178,7 @@ export const StudioView: React.FC<StudioViewProps> = ({
                         type="button"
                         disabled={!playheadInRange}
                         onClick={() => splitClipAtTimestamp(playheadSec)}
-                        className="w-full px-3.5 py-2 rounded-full bg-[#07090E]/80 border border-white/15 hover:border-[#00E5FF]/60 disabled:opacity-40 text-[11px] font-semibold text-slate-200 flex items-center justify-between gap-2 cursor-pointer transition-colors"
+                        className="w-full px-3.5 py-2 rounded-full bg-[#080614]/85 border border-purple-400/25 hover:border-[#00E5FF]/60 disabled:opacity-40 text-[11px] font-semibold text-slate-200 flex items-center justify-between gap-2 cursor-pointer transition-colors"
                       >
                         <span>Split at Current Playhead</span>
                         <span className="font-mono-tabular text-[#00E5FF]">
@@ -2187,7 +2187,7 @@ export const StudioView: React.FC<StudioViewProps> = ({
                       </button>
 
                       {/* Interactive Timestamp Scrubber & Input */}
-                      <div className="space-y-2 bg-[#07090E]/80 border border-white/10 rounded-xl p-3">
+                      <div className="space-y-2 bg-[#080614]/85 border border-purple-400/20 rounded-xl p-3">
                         <div className="flex items-center justify-between gap-2">
                           <span className="text-[11px] text-slate-400">Exact Split Time</span>
                           <span className="font-mono-tabular text-xs font-bold text-[#00E5FF]">
@@ -2217,7 +2217,7 @@ export const StudioView: React.FC<StudioViewProps> = ({
                             max={Number(maxSplit.toFixed(1))}
                             value={splitInputSec}
                             onChange={(e) => setSplitInputSec(e.target.value)}
-                            className="flex-1 min-w-0 bg-white/[0.04] border border-white/15 focus:border-[#00E5FF] rounded-xl px-2.5 py-1 text-xs font-mono-tabular text-white focus:outline-none"
+                            className="flex-1 min-w-0 bg-white/[0.04] border border-purple-400/25 focus:border-[#00E5FF] rounded-xl px-2.5 py-1 text-xs font-mono-tabular text-white focus:outline-none"
                           />
                           <button
                             type="button"
@@ -2226,7 +2226,7 @@ export const StudioView: React.FC<StudioViewProps> = ({
                                 (selectedClipObj.startSec + selectedClipObj.durationSec / 2).toFixed(1)
                               )
                             }
-                            className="px-2.5 py-1 rounded-full bg-white/[0.06] hover:bg-white/15 border border-white/10 text-[10px] font-mono-tabular text-slate-300 cursor-pointer"
+                            className="px-2.5 py-1 rounded-full bg-white/[0.06] hover:bg-purple-500/20 border border-white/10 text-[10px] font-mono-tabular text-slate-300 cursor-pointer"
                           >
                             1/2 Mid
                           </button>
@@ -2235,13 +2235,13 @@ export const StudioView: React.FC<StudioViewProps> = ({
 
                       {/* Part A & Part B Slice Preview */}
                       <div className="grid grid-cols-2 gap-2 text-[10px] font-mono-tabular">
-                        <div className="rounded-xl bg-[#07090E]/80 border border-white/10 px-2.5 py-2">
+                        <div className="rounded-xl bg-[#080614]/85 border border-purple-400/20 px-2.5 py-2">
                           <div className="text-slate-400">Part A</div>
                           <div className="text-white font-semibold mt-0.5">
                             {partADur.toFixed(1)}s len
                           </div>
                         </div>
-                        <div className="rounded-xl bg-[#07090E]/80 border border-white/10 px-2.5 py-2">
+                        <div className="rounded-xl bg-[#080614]/85 border border-purple-400/20 px-2.5 py-2">
                           <div className="text-slate-400">Part B</div>
                           <div className="text-[#00E5FF] font-semibold mt-0.5">
                             {partBDur.toFixed(1)}s len
@@ -2252,7 +2252,7 @@ export const StudioView: React.FC<StudioViewProps> = ({
                       <button
                         type="button"
                         onClick={() => splitClipAtTimestamp(clampedSplit)}
-                        className="w-full py-2 px-3 rounded-full bg-gradient-to-r from-[#00E5FF] to-[#38BDF8] hover:brightness-110 text-[#07090E] text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer transition-all duration-200 active:scale-95 shadow-[0_0_16px_rgba(0,229,255,0.35)]"
+                        className="w-full py-2 px-3 rounded-full artist-cta-gradient hover:brightness-110 text-white text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer transition-all duration-200 active:scale-95 shadow-[0_0_16px_rgba(217,70,239,0.35)]"
                       >
                         <Scissors className="w-3.5 h-3.5" />
                         <span>Slice into Part A &amp; Part B</span>
@@ -2303,7 +2303,7 @@ export const StudioView: React.FC<StudioViewProps> = ({
                 type="button"
                 onClick={handleDeleteClip}
                 title="Delete Clip"
-                className="h-6 w-6 rounded-full bg-white/[0.06] hover:bg-[#FF2A5F]/25 text-slate-300 hover:text-[#FF2A5F] flex items-center justify-center cursor-pointer transition-colors"
+                className="h-6 w-6 rounded-full bg-white/[0.06] hover:bg-[#FF2A7A]/25 text-slate-300 hover:text-[#FF2A7A] flex items-center justify-center cursor-pointer transition-colors"
               >
                 <Trash2 className="w-3 h-3" />
               </button>
@@ -2317,10 +2317,10 @@ export const StudioView: React.FC<StudioViewProps> = ({
       </div>
 
       {/* Multi-Track Timeline */}
-      <div className="flex-1 flex flex-col overflow-hidden mx-2 sm:mx-3 lg:mx-4 my-2.5 rounded-2xl border border-white/10 bg-white/[0.02] backdrop-blur-xl shadow-[0_12px_36px_rgba(0,0,0,0.45)] min-w-0">
+      <div className="flex-1 flex flex-col overflow-clip mx-2 sm:mx-3 lg:mx-4 my-2.5 rounded-2xl border border-purple-400/20 bg-[#0D091D]/85 md:backdrop-blur-xl shadow-[0_12px_36px_rgba(4,2,12,0.55)] min-w-0">
         {emptyTimelineNotice && !hasAnyClips && (
-          <div className="px-3 sm:px-4 lg:px-6 py-2 bg-[#FF2A5F]/15 border-b border-[#FF2A5F]/40 flex items-center justify-between gap-2 text-xs text-white">
-            <span className="font-medium text-[#FDA4AF]">
+          <div className="px-3 sm:px-4 lg:px-6 py-2 bg-[#FF2A7A]/15 border-b border-[#FF2A7A]/40 flex items-center justify-between gap-2 text-xs text-white">
+            <span className="font-medium text-[#FBCFE8]">
               Import or drag a track into the Studio Lanes first.
             </span>
             <button
@@ -2334,7 +2334,7 @@ export const StudioView: React.FC<StudioViewProps> = ({
           </div>
         )}
         {/* Mobile Stacked Track Lanes (< 768px) */}
-        <div className="md:hidden w-full max-w-full divide-y divide-white/10">
+        <div className="md:hidden w-full max-w-full divide-y divide-purple-400/15">
           {/* Mobile Bar Ruler */}
           <div
             ref={mobileRulerScrollRef}
@@ -2345,7 +2345,7 @@ export const StudioView: React.FC<StudioViewProps> = ({
               manualTimelineScrollUntilRef.current = performance.now() + 2500;
             }}
             onScroll={(e) => syncMobileTimelineScrollLeft(e.currentTarget)}
-            className="w-full overflow-x-auto no-scrollbar bg-[#07090E]/75 border-b border-white/10"
+            className="w-full overflow-x-auto no-scrollbar bg-[#070512]/90 border-b border-purple-400/15"
           >
             <div
               ref={mobileRulerInnerRef}
@@ -2395,10 +2395,10 @@ export const StudioView: React.FC<StudioViewProps> = ({
               <div
                 key={`mob_${track.id}`}
                 onClick={() => handleSelectTrack(track)}
-                className={`w-full max-w-full transition-colors ${isSelected ? 'bg-white/[0.05]' : 'bg-transparent'}`}
+                className={`w-full max-w-full transition-colors ${isSelected ? 'bg-purple-500/[0.09]' : 'bg-transparent'}`}
               >
                 {/* Mobile Full-Width Track Header */}
-                <div className="px-3 py-2.5 space-y-2 border-b border-white/[0.06]">
+                <div className="px-3 py-2.5 space-y-2 border-b border-purple-400/10">
                   <div className="flex items-center justify-between gap-2">
                     <div className="flex items-center gap-2 min-w-0 flex-1">
                       <button
@@ -2418,7 +2418,7 @@ export const StudioView: React.FC<StudioViewProps> = ({
                         value={track.name}
                         onClick={(e) => e.stopPropagation()}
                         onChange={(e) => updateTrack(track.id, { name: e.target.value })}
-                        className="bg-transparent text-xs font-semibold text-white truncate flex-1 min-w-0 focus:outline-none focus:bg-[#07090E]/80 rounded-lg px-1.5"
+                        className="bg-transparent text-xs font-semibold text-white truncate flex-1 min-w-0 focus:outline-none focus:bg-[#080614]/85 rounded-lg px-1.5"
                       />
                     </div>
 
@@ -2428,8 +2428,8 @@ export const StudioView: React.FC<StudioViewProps> = ({
                         onClick={() => updateTrack(track.id, { muted: !track.muted })}
                         className={`w-7 h-7 rounded-full text-xs font-bold transition-all duration-200 active:scale-95 cursor-pointer ${
                           track.muted
-                            ? 'bg-amber-400 text-[#07090E] shadow-[0_0_12px_rgba(251,191,36,0.4)]'
-                            : 'bg-[#07090E]/75 text-slate-400 border border-white/10'
+                            ? 'bg-amber-400 text-[#06050D] shadow-[0_0_12px_rgba(251,191,36,0.4)]'
+                            : 'bg-[#080614]/85 text-slate-400 border border-purple-400/20'
                         }`}
                       >
                         M
@@ -2439,8 +2439,8 @@ export const StudioView: React.FC<StudioViewProps> = ({
                         onClick={() => updateTrack(track.id, { solo: !track.solo })}
                         className={`w-7 h-7 rounded-full text-xs font-bold transition-all duration-200 active:scale-95 cursor-pointer ${
                           track.solo
-                            ? 'bg-[#00E5FF] text-[#07090E] shadow-[0_0_12px_rgba(0,229,255,0.45)]'
-                            : 'bg-[#07090E]/75 text-slate-400 border border-white/10'
+                            ? 'bg-[#00E5FF] text-[#06050D] shadow-[0_0_12px_rgba(0,229,255,0.45)]'
+                            : 'bg-[#080614]/85 text-slate-400 border border-purple-400/20'
                         }`}
                       >
                         S
@@ -2458,8 +2458,8 @@ export const StudioView: React.FC<StudioViewProps> = ({
                         }}
                         className={`w-7 h-7 rounded-full flex items-center justify-center transition-all duration-200 active:scale-95 cursor-pointer ${
                           track.armed
-                            ? 'bg-[#FF2A5F] text-white shadow-[0_0_12px_rgba(255,42,95,0.45)]'
-                            : 'bg-[#07090E]/75 text-slate-400 border border-white/10'
+                            ? 'bg-[#FF2A7A] text-white shadow-[0_0_12px_rgba(255,42,122,0.45)]'
+                            : 'bg-[#080614]/85 text-slate-400 border border-purple-400/20'
                         }`}
                         aria-label="Arm track"
                       >
@@ -2474,7 +2474,7 @@ export const StudioView: React.FC<StudioViewProps> = ({
                               tracks: prev.tracks.filter((t) => t.id !== track.id),
                             }))
                           }
-                          className="w-7 h-7 rounded-full text-slate-500 hover:text-[#FF2A5F] flex items-center justify-center cursor-pointer transition-colors"
+                          className="w-7 h-7 rounded-full text-slate-500 hover:text-[#FF2A7A] flex items-center justify-center cursor-pointer transition-colors"
                           aria-label="Delete track"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
@@ -2538,7 +2538,7 @@ export const StudioView: React.FC<StudioViewProps> = ({
                     manualTimelineScrollUntilRef.current = performance.now() + 2500;
                   }}
                   onScroll={(e) => syncMobileTimelineScrollLeft(e.currentTarget)}
-                  className="w-full overflow-x-auto bg-[#07090E]/55"
+                  className="w-full overflow-x-auto overflow-y-hidden [touch-action:pan-x_pan-y] bg-[#070512]/80"
                 >
                   <div
                     style={{ width: timelineWidthPx }}
@@ -2568,7 +2568,7 @@ export const StudioView: React.FC<StudioViewProps> = ({
                       dropLanePreview?.trackId === track.id
                         ? 'ring-2 ring-inset ring-[#00E5FF] bg-[#00E5FF]/12 shadow-[inset_0_0_24px_rgba(0,229,255,0.22)]'
                         : draggingLibraryTrack
-                          ? 'ring-1 ring-inset ring-white/15'
+                          ? 'ring-1 ring-inset ring-purple-400/20'
                           : ''
                     }`}
                   >
@@ -2576,15 +2576,15 @@ export const StudioView: React.FC<StudioViewProps> = ({
                       <div
                         key={barIdx}
                         style={{ left: barIdx * barSec * PIXELS_PER_SEC }}
-                        className="absolute top-0 bottom-0 border-l border-white/[0.04] pointer-events-none"
+                        className="absolute top-0 bottom-0 border-l border-purple-300/[0.06] pointer-events-none"
                       />
                     ))}
                     {dropLanePreview?.trackId === track.id && (
                       <div
                         style={{ left: dropLanePreview.startSec * PIXELS_PER_SEC }}
-                        className="absolute top-0 bottom-0 w-[2px] bg-[#FF2A5F] z-30 pointer-events-none shadow-[0_0_12px_#FF2A5F]"
+                        className="absolute top-0 bottom-0 w-[2px] bg-[#FF2A7A] z-30 pointer-events-none shadow-[0_0_12px_#FF2A7A]"
                       >
-                        <div className="ml-1.5 mt-1 px-2.5 py-0.5 rounded-full bg-[#07090E]/95 border border-[#00E5FF] text-[10px] font-mono-tabular font-semibold text-[#00E5FF] whitespace-nowrap shadow-lg">
+                        <div className="ml-1.5 mt-1 px-2.5 py-0.5 rounded-full bg-[#080614]/95 border border-[#00E5FF] text-[10px] font-mono-tabular font-semibold text-[#00E5FF] whitespace-nowrap shadow-lg">
                           Drop here to load &amp; play ({formatMmSsTenths(dropLanePreview.startSec)})
                         </div>
                       </div>
@@ -2622,8 +2622,8 @@ export const StudioView: React.FC<StudioViewProps> = ({
                             style={{
                               left: leftPx,
                               width: widthPx,
-                              borderColor: isClipSelected ? '#00E5FF' : `${track.color}75`,
-                              background: `linear-gradient(180deg, ${track.color}2A 0%, ${track.color}12 100%)`,
+                              borderColor: isClipSelected ? '#00E5FF' : `${track.color}88`,
+                              background: `linear-gradient(180deg, ${track.color}32 0%, ${track.color}14 100%)`,
                             }}
                             className={`absolute top-1.5 bottom-1.5 rounded-xl border overflow-hidden cursor-grab active:cursor-grabbing touch-pan-y select-none flex flex-col justify-between ${
                               isClipSelected ? 'ring-1 ring-[#00E5FF] shadow-[0_0_14px_rgba(0,229,255,0.28)]' : ''
@@ -2631,7 +2631,7 @@ export const StudioView: React.FC<StudioViewProps> = ({
                           >
                             <div
                               className="px-2 py-0.5 text-[9px] font-semibold text-white truncate pointer-events-none border-b border-white/10"
-                              style={{ backgroundColor: `${track.color}36` }}
+                              style={{ backgroundColor: `${track.color}40` }}
                             >
                               {clip.name}
                             </div>
@@ -2640,7 +2640,7 @@ export const StudioView: React.FC<StudioViewProps> = ({
                           {isShowingTooltip && (
                             <div
                               style={{ left: leftPx }}
-                              className="absolute top-0.5 z-30 px-2.5 py-0.5 rounded-full bg-[#07090E]/95 border border-[#00E5FF] text-[10px] font-mono-tabular font-semibold text-[#00E5FF] whitespace-nowrap shadow-[0_2px_10px_rgba(0,229,255,0.35)] pointer-events-none"
+                              className="absolute top-0.5 z-30 px-2.5 py-0.5 rounded-full bg-[#080614]/95 border border-[#00E5FF] text-[10px] font-mono-tabular font-semibold text-[#00E5FF] whitespace-nowrap shadow-[0_2px_10px_rgba(0,229,255,0.35)] pointer-events-none"
                             >
                               {formatClipStartTooltip(displayStartSec, project.bpm)}
                             </div>
@@ -2653,12 +2653,12 @@ export const StudioView: React.FC<StudioViewProps> = ({
                         <div
                           className={`sticky left-4 ml-4 px-2.5 py-1 rounded-lg border text-[10px] font-medium truncate max-w-[calc(100vw-48px)] ${
                             track.type === 'mic' && isRecording && track.armed
-                              ? 'bg-[#FF2A5F]/15 border-[#FF2A5F]/50 text-[#FDA4AF]'
+                              ? 'bg-[#FF2A7A]/18 border-[#FF2A7A]/55 text-[#FBCFE8]'
                               : track.type === 'mic' && micError && track.armed
-                                ? 'bg-[#FF2A5F]/15 border-[#FF2A5F]/50 text-[#FDA4AF]'
+                                ? 'bg-[#FF2A7A]/18 border-[#FF2A7A]/55 text-[#FBCFE8]'
                                 : track.type === 'mic' && track.armed
-                                  ? 'bg-[#00E5FF]/10 border-[#00E5FF]/35 text-[#BAE6FD]'
-                                  : 'bg-[#0D111A]/80 border-white/10 text-slate-400'
+                                  ? 'bg-[#A855F7]/15 border-[#A855F7]/45 text-[#E9D5FF]'
+                                  : 'bg-[#120E24]/90 border-purple-400/20 text-slate-400'
                           }`}
                         >
                           {track.type === 'mic'
@@ -2683,7 +2683,7 @@ export const StudioView: React.FC<StudioViewProps> = ({
                         else mobileLanePlayheadRefs.current.delete(track.id);
                       }}
                       style={{ transform: `translateX(${playheadSec * PIXELS_PER_SEC}px)` }}
-                      className="absolute top-0 bottom-0 left-0 w-[2px] bg-gradient-to-b from-white via-[#00E5FF] to-[#00E5FF] pointer-events-none z-10 shadow-[0_0_10px_#00E5FF]"
+                      className="absolute top-0 bottom-0 left-0 w-[2px] bg-gradient-to-b from-white via-[#00E5FF] to-[#FF2A7A] pointer-events-none z-10 shadow-[0_0_10px_#00E5FF]"
                     >
                       <div className="w-2 h-2 -ml-[3px] mt-0.5 rounded-full bg-white ring-1 ring-[#00E5FF] shadow-[0_0_8px_#00E5FF]" />
                       <div
@@ -2714,10 +2714,10 @@ export const StudioView: React.FC<StudioViewProps> = ({
         >
           <div className="min-w-max flex flex-col">
             {/* Sticky Ruler Header Row */}
-            <div className="sticky top-0 z-30 flex border-b border-white/10 bg-[#0D111A]">
+            <div className="sticky top-0 z-30 flex border-b border-purple-400/20 bg-[#110D24]">
               <div
                 ref={desktopStickyHeaderRef}
-                className="w-72 lg:w-80 shrink-0 sticky left-0 z-40 h-8 border-r border-white/10 bg-[#0D111A] px-3 flex items-center justify-between text-[10px] font-mono-tabular text-slate-400"
+                className="w-72 lg:w-80 shrink-0 sticky left-0 z-40 h-8 border-r border-purple-400/20 bg-[#110D24] px-3 flex items-center justify-between text-[10px] font-mono-tabular text-slate-400"
               >
                 <span>TRACKS ({project.tracks.length})</span>
                 <span>M / S / ARM</span>
@@ -2731,7 +2731,7 @@ export const StudioView: React.FC<StudioViewProps> = ({
                   e.preventDefault();
                   beginScrub(e.clientX, desktopTimelineInnerRef.current);
                 }}
-                className="shrink-0 h-8 bg-[#0A0E16] relative cursor-ew-resize touch-none select-none"
+                className="shrink-0 h-8 bg-[#090616] relative cursor-ew-resize touch-none select-none"
               >
                 {/* Loop Region Highlight */}
                 {project.loopEnabled && (
@@ -2751,7 +2751,7 @@ export const StudioView: React.FC<StudioViewProps> = ({
                       left: barIdx * barSec * PIXELS_PER_SEC,
                       width: barSec * PIXELS_PER_SEC,
                     }}
-                    className="absolute top-0 bottom-0 border-l border-white/10 pl-1.5 flex items-center text-[10px] font-mono-tabular text-slate-400 pointer-events-none"
+                    className="absolute top-0 bottom-0 border-l border-purple-300/10 pl-1.5 flex items-center text-[10px] font-mono-tabular text-slate-400 pointer-events-none"
                   >
                     {barIdx + 1}
                   </div>
@@ -2774,12 +2774,12 @@ export const StudioView: React.FC<StudioViewProps> = ({
                 const isSelected = track.id === selectedTrack?.id;
                 const isDropTarget = dropLanePreview?.trackId === track.id;
                 return (
-                  <div key={track.id} className="flex h-24 shrink-0 border-b border-white/[0.06]">
+                  <div key={track.id} className="flex h-24 shrink-0 border-b border-purple-400/10">
                     {/* Left Sticky Track Control Header (locked 1:1 to its lane) */}
                     <div
                       onClick={() => handleSelectTrack(track)}
-                      className={`w-72 lg:w-80 shrink-0 sticky left-0 z-30 border-r border-white/10 px-3 py-2 flex flex-col justify-between cursor-pointer transition-colors ${
-                        isSelected ? 'bg-[#131B2A]' : 'bg-[#0D111A] hover:bg-[#111827]'
+                      className={`w-72 lg:w-80 shrink-0 sticky left-0 z-30 border-r border-purple-400/20 px-3 py-2 flex flex-col justify-between cursor-pointer transition-colors ${
+                        isSelected ? 'bg-[#1A1336]' : 'bg-[#100C22] hover:bg-[#15102C]'
                       }`}
                     >
                       {/* Top Row: Color, Name, M / S / Arm / Delete */}
@@ -2802,7 +2802,7 @@ export const StudioView: React.FC<StudioViewProps> = ({
                             value={track.name}
                             onClick={(e) => e.stopPropagation()}
                             onChange={(e) => updateTrack(track.id, { name: e.target.value })}
-                            className="bg-transparent text-xs font-semibold text-white truncate flex-1 min-w-0 focus:outline-none focus:bg-[#07090E]/80 rounded-lg px-1.5"
+                            className="bg-transparent text-xs font-semibold text-white truncate flex-1 min-w-0 focus:outline-none focus:bg-[#080614]/85 rounded-lg px-1.5"
                           />
                         </div>
 
@@ -2813,8 +2813,8 @@ export const StudioView: React.FC<StudioViewProps> = ({
                             title="Mute Track"
                             className={`w-6 h-6 rounded-full text-[11px] font-bold transition-all duration-200 active:scale-95 cursor-pointer ${
                               track.muted
-                                ? 'bg-amber-400 text-[#07090E] shadow-[0_0_10px_rgba(251,191,36,0.4)]'
-                                : 'bg-[#07090E]/80 text-slate-400 hover:text-white border border-white/10'
+                                ? 'bg-amber-400 text-[#06050D] shadow-[0_0_10px_rgba(251,191,36,0.4)]'
+                                : 'bg-[#080614]/85 text-slate-400 hover:text-white border border-purple-400/20'
                             }`}
                           >
                             M
@@ -2825,8 +2825,8 @@ export const StudioView: React.FC<StudioViewProps> = ({
                             title="Solo Track"
                             className={`w-6 h-6 rounded-full text-[11px] font-bold transition-all duration-200 active:scale-95 cursor-pointer ${
                               track.solo
-                                ? 'bg-[#00E5FF] text-[#07090E] shadow-[0_0_10px_rgba(0,229,255,0.45)]'
-                                : 'bg-[#07090E]/80 text-slate-400 hover:text-white border border-white/10'
+                                ? 'bg-[#00E5FF] text-[#06050D] shadow-[0_0_10px_rgba(0,229,255,0.45)]'
+                                : 'bg-[#080614]/85 text-slate-400 hover:text-white border border-purple-400/20'
                             }`}
                           >
                             S
@@ -2845,8 +2845,8 @@ export const StudioView: React.FC<StudioViewProps> = ({
                             title="Arm for Recording"
                             className={`w-6 h-6 rounded-full text-[11px] font-bold flex items-center justify-center transition-all duration-200 active:scale-95 cursor-pointer ${
                               track.armed
-                                ? 'bg-[#FF2A5F] text-white shadow-[0_0_10px_rgba(255,42,95,0.45)]'
-                                : 'bg-[#07090E]/80 text-slate-400 hover:text-white border border-white/10'
+                                ? 'bg-[#FF2A7A] text-white shadow-[0_0_10px_rgba(255,42,122,0.45)]'
+                                : 'bg-[#080614]/85 text-slate-400 hover:text-white border border-purple-400/20'
                             }`}
                           >
                             <Disc className="w-3 h-3" />
@@ -2930,11 +2930,11 @@ export const StudioView: React.FC<StudioViewProps> = ({
                           seekToSec(Math.max(0, (e.clientX - rect.left) / PIXELS_PER_SEC));
                         }
                       }}
-                      className={`shrink-0 h-24 relative cursor-pointer transition-colors bg-[#07090E]/55 ${
+                      className={`shrink-0 h-24 relative cursor-pointer transition-colors bg-[#070512]/80 ${
                         isDropTarget
                           ? 'ring-2 ring-inset ring-[#00E5FF] bg-[#00E5FF]/12 shadow-[inset_0_0_24px_rgba(0,229,255,0.22)]'
                           : draggingLibraryTrack
-                            ? 'ring-1 ring-inset ring-white/10 hover:ring-[#00E5FF]/40'
+                            ? 'ring-1 ring-inset ring-purple-400/20 hover:ring-[#00E5FF]/40'
                             : ''
                       }`}
                     >
@@ -2943,7 +2943,7 @@ export const StudioView: React.FC<StudioViewProps> = ({
                         <div
                           key={barIdx}
                           style={{ left: barIdx * barSec * PIXELS_PER_SEC }}
-                          className="absolute top-0 bottom-0 border-l border-white/[0.04] pointer-events-none"
+                          className="absolute top-0 bottom-0 border-l border-purple-300/[0.06] pointer-events-none"
                         />
                       ))}
 
@@ -2951,9 +2951,9 @@ export const StudioView: React.FC<StudioViewProps> = ({
                       {isDropTarget && (
                         <div
                           style={{ left: dropLanePreview.startSec * PIXELS_PER_SEC }}
-                          className="absolute top-0 bottom-0 w-[2px] bg-[#FF2A5F] z-20 pointer-events-none shadow-[0_0_12px_#FF2A5F]"
+                          className="absolute top-0 bottom-0 w-[2px] bg-[#FF2A7A] z-20 pointer-events-none shadow-[0_0_12px_#FF2A7A]"
                         >
-                          <div className="ml-2 mt-1.5 px-3 py-1 rounded-full bg-[#07090E]/95 border border-[#00E5FF] text-[10px] font-mono-tabular font-bold text-[#00E5FF] whitespace-nowrap shadow-[0_0_14px_rgba(0,229,255,0.35)]">
+                          <div className="ml-2 mt-1.5 px-3 py-1 rounded-full bg-[#080614]/95 border border-[#00E5FF] text-[10px] font-mono-tabular font-bold text-[#00E5FF] whitespace-nowrap shadow-[0_0_14px_rgba(0,229,255,0.35)]">
                             Drop here to load &amp; play · {formatMmSsTenths(dropLanePreview.startSec)}
                           </div>
                         </div>
@@ -2993,8 +2993,8 @@ export const StudioView: React.FC<StudioViewProps> = ({
                               style={{
                                 left: leftPx,
                                 width: widthPx,
-                                borderColor: isClipSelected ? '#00E5FF' : `${track.color}75`,
-                                background: `linear-gradient(180deg, ${track.color}2A 0%, ${track.color}12 100%)`,
+                                borderColor: isClipSelected ? '#00E5FF' : `${track.color}88`,
+                                background: `linear-gradient(180deg, ${track.color}32 0%, ${track.color}14 100%)`,
                               }}
                               className={`absolute top-2 bottom-2 rounded-xl border overflow-hidden cursor-grab active:cursor-grabbing touch-pan-y select-none flex flex-col justify-between transition-shadow ${
                                 isClipSelected ? 'ring-1 ring-[#00E5FF] shadow-[0_0_18px_rgba(0,229,255,0.3)]' : ''
@@ -3002,7 +3002,7 @@ export const StudioView: React.FC<StudioViewProps> = ({
                             >
                               <div
                                 className="px-2.5 py-0.5 text-[10px] font-semibold text-white truncate pointer-events-none border-b border-white/10"
-                                style={{ backgroundColor: `${track.color}36` }}
+                                style={{ backgroundColor: `${track.color}40` }}
                               >
                                 {clip.name}
                               </div>
@@ -3013,7 +3013,7 @@ export const StudioView: React.FC<StudioViewProps> = ({
                             {isShowingTooltip && (
                               <div
                                 style={{ left: leftPx }}
-                                className="absolute top-0.5 z-20 px-2.5 py-0.5 rounded-full bg-[#07090E]/95 border border-[#00E5FF] text-[10px] font-mono-tabular font-semibold text-[#00E5FF] whitespace-nowrap shadow-[0_2px_10px_rgba(0,229,255,0.35)] pointer-events-none"
+                                className="absolute top-0.5 z-20 px-2.5 py-0.5 rounded-full bg-[#080614]/95 border border-[#00E5FF] text-[10px] font-mono-tabular font-semibold text-[#00E5FF] whitespace-nowrap shadow-[0_2px_10px_rgba(0,229,255,0.35)] pointer-events-none"
                               >
                                 {formatClipStartTooltip(displayStartSec, project.bpm)}
                               </div>
@@ -3028,12 +3028,12 @@ export const StudioView: React.FC<StudioViewProps> = ({
                           <div
                             className={`sticky left-[304px] lg:left-[336px] ml-4 px-3 py-1 rounded-lg border text-[11px] font-medium whitespace-nowrap ${
                               track.type === 'mic' && isRecording && track.armed
-                                ? 'bg-[#FF2A5F]/15 border-[#FF2A5F]/50 text-[#FDA4AF]'
+                                ? 'bg-[#FF2A7A]/18 border-[#FF2A7A]/55 text-[#FBCFE8]'
                                 : track.type === 'mic' && micError && track.armed
-                                  ? 'bg-[#FF2A5F]/15 border-[#FF2A5F]/50 text-[#FDA4AF]'
+                                  ? 'bg-[#FF2A7A]/18 border-[#FF2A7A]/55 text-[#FBCFE8]'
                                   : track.type === 'mic' && track.armed
-                                    ? 'bg-[#00E5FF]/10 border-[#00E5FF]/35 text-[#BAE6FD]'
-                                    : 'bg-[#0D111A]/80 border-white/10 text-slate-400'
+                                    ? 'bg-[#A855F7]/15 border-[#A855F7]/45 text-[#E9D5FF]'
+                                    : 'bg-[#120E24]/90 border-purple-400/20 text-slate-400'
                             }`}
                           >
                             {track.type === 'mic'
@@ -3065,7 +3065,7 @@ export const StudioView: React.FC<StudioViewProps> = ({
                 <div
                   ref={desktopPlayheadRef}
                   style={{ transform: `translateX(${playheadSec * PIXELS_PER_SEC}px)` }}
-                  className="absolute top-0 bottom-0 left-0 w-[2px] bg-gradient-to-b from-white via-[#00E5FF] to-[#00E5FF] pointer-events-none shadow-[0_0_12px_rgba(0,229,255,0.85)]"
+                  className="absolute top-0 bottom-0 left-0 w-[2px] bg-gradient-to-b from-white via-[#00E5FF] to-[#FF2A7A] pointer-events-none shadow-[0_0_12px_rgba(0,229,255,0.85)]"
                 >
                   <div
                     role="slider"
@@ -3089,15 +3089,15 @@ export const StudioView: React.FC<StudioViewProps> = ({
       </div>
 
       {/* Bottom Docked Instrument & Vocal FX Rack */}
-      <div className="mx-2 sm:mx-3 lg:mx-4 mb-3 rounded-2xl border border-white/10 bg-white/[0.03] backdrop-blur-xl shadow-[0_12px_36px_rgba(0,0,0,0.45)] min-w-0 overflow-hidden">
-        <div className="px-3 sm:px-4 py-2 border-b border-white/10 flex items-center gap-1.5 overflow-x-auto no-scrollbar bg-[#07090E]/45">
+      <div className="mx-2 sm:mx-3 lg:mx-4 mb-3 rounded-2xl border border-purple-400/20 bg-[#100C22]/90 md:backdrop-blur-xl shadow-[0_12px_36px_rgba(4,2,12,0.55)] min-w-0 overflow-clip">
+        <div className="px-3 sm:px-4 py-2 border-b border-purple-400/15 flex items-center gap-1.5 overflow-x-auto no-scrollbar bg-[#070512]/70">
           <button
             type="button"
             onClick={() => setRackTab('drums')}
             className={`px-4 py-1.5 rounded-full text-xs font-semibold border transition-all duration-200 active:scale-95 whitespace-nowrap cursor-pointer ${
               rackTab === 'drums'
-                ? 'bg-[#00E5FF]/15 border-[#00E5FF]/50 text-white shadow-[0_0_14px_rgba(0,229,255,0.2)]'
-                : 'border-transparent text-slate-400 hover:text-white hover:bg-white/[0.04]'
+                ? 'bg-[#00E5FF]/15 border-[#00E5FF]/55 text-white shadow-[0_0_14px_rgba(0,229,255,0.22)]'
+                : 'border-transparent text-slate-400 hover:text-white hover:bg-purple-500/10'
             }`}
           >
             16-Step Beat Maker
@@ -3107,8 +3107,8 @@ export const StudioView: React.FC<StudioViewProps> = ({
             onClick={() => setRackTab('synth')}
             className={`px-4 py-1.5 rounded-full text-xs font-semibold border transition-all duration-200 active:scale-95 whitespace-nowrap cursor-pointer ${
               rackTab === 'synth'
-                ? 'bg-[#00E5FF]/15 border-[#00E5FF]/50 text-white shadow-[0_0_14px_rgba(0,229,255,0.2)]'
-                : 'border-transparent text-slate-400 hover:text-white hover:bg-white/[0.04]'
+                ? 'bg-[#A855F7]/20 border-[#A855F7]/60 text-white shadow-[0_0_14px_rgba(168,85,247,0.25)]'
+                : 'border-transparent text-slate-400 hover:text-white hover:bg-purple-500/10'
             }`}
           >
             Virtual MIDI Piano &amp; Synth
@@ -3118,8 +3118,8 @@ export const StudioView: React.FC<StudioViewProps> = ({
             onClick={() => setRackTab('vocal')}
             className={`px-4 py-1.5 rounded-full text-xs font-semibold border transition-all duration-200 active:scale-95 whitespace-nowrap cursor-pointer ${
               rackTab === 'vocal'
-                ? 'bg-[#FF2A5F]/15 border-[#FF2A5F]/50 text-white shadow-[0_0_14px_rgba(255,42,95,0.22)]'
-                : 'border-transparent text-slate-400 hover:text-white hover:bg-white/[0.04]'
+                ? 'bg-[#FF2A7A]/20 border-[#FF2A7A]/60 text-white shadow-[0_0_14px_rgba(255,42,122,0.25)]'
+                : 'border-transparent text-slate-400 hover:text-white hover:bg-purple-500/10'
             }`}
           >
             AutoPitch &amp; Vocal FX Rack
@@ -3129,8 +3129,8 @@ export const StudioView: React.FC<StudioViewProps> = ({
             onClick={() => setRackTab('livefx')}
             className={`px-4 py-1.5 rounded-full text-xs font-semibold border transition-all duration-200 active:scale-95 whitespace-nowrap inline-flex items-center gap-1.5 cursor-pointer ${
               rackTab === 'livefx'
-                ? 'bg-gradient-to-r from-[#00E5FF]/20 to-[#FF2A5F]/20 border-[#00E5FF]/55 text-white shadow-[0_0_16px_rgba(0,229,255,0.25)]'
-                : 'border-transparent text-slate-300 hover:text-white hover:bg-white/[0.04]'
+                ? 'bg-gradient-to-r from-[#8B5CF6]/25 via-[#D946EF]/25 to-[#00E5FF]/20 border-[#D946EF]/60 text-white shadow-[0_0_16px_rgba(217,70,239,0.28)]'
+                : 'border-transparent text-slate-300 hover:text-white hover:bg-purple-500/10'
             }`}
           >
             <Zap className="w-3.5 h-3.5 text-[#00E5FF]" />

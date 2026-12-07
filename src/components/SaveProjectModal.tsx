@@ -37,14 +37,14 @@ export const SaveProjectModal: React.FC<SaveProjectModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#05070B]/75 backdrop-blur-md p-4">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#05030B]/80 backdrop-blur-md p-4">
       <form
         onSubmit={handleSubmit}
-        className="w-full max-w-md rounded-2xl bg-[#0D111A]/95 backdrop-blur-2xl border border-white/10 shadow-[0_24px_64px_rgba(0,0,0,0.8)] overflow-hidden"
+        className="w-full max-w-md rounded-2xl bg-[#110D24]/95 border border-purple-400/30 shadow-[0_24px_64px_rgba(4,2,12,0.85)] overflow-hidden"
       >
-        <div className="px-5 py-4 border-b border-white/10 flex items-center justify-between bg-white/[0.03]">
+        <div className="px-5 py-4 border-b border-purple-400/20 flex items-center justify-between bg-[#161030]/60">
           <div className="flex items-center gap-2.5">
-            <div className="h-9 w-9 rounded-xl bg-[#00E5FF]/15 border border-[#00E5FF]/40 flex items-center justify-center text-[#00E5FF] shadow-[0_0_14px_rgba(0,229,255,0.2)]">
+            <div className="h-9 w-9 rounded-xl bg-gradient-to-br from-[#2B1B54] to-[#110C24] border border-purple-400/35 flex items-center justify-center text-[#00E5FF] shadow-[0_0_14px_rgba(168,85,247,0.28)]">
               <BookmarkPlus className="w-4 h-4" />
             </div>
             <div>
@@ -58,7 +58,7 @@ export const SaveProjectModal: React.FC<SaveProjectModalProps> = ({
             type="button"
             onClick={onClose}
             aria-label="Close save dialog"
-            className="h-8 w-8 rounded-full bg-white/[0.05] border border-white/10 text-slate-400 hover:text-white flex items-center justify-center cursor-pointer transition-colors"
+            className="h-8 w-8 rounded-full bg-[#181232] border border-purple-400/20 text-slate-400 hover:text-white flex items-center justify-center cursor-pointer transition-colors"
           >
             <X className="w-4 h-4" />
           </button>
@@ -79,11 +79,11 @@ export const SaveProjectModal: React.FC<SaveProjectModalProps> = ({
               value={name}
               onChange={(e) => setName(e.target.value)}
               placeholder="e.g. Lagos Midnight Beat v2"
-              className="w-full px-3.5 py-2.5 rounded-xl bg-[#07090E]/80 border border-white/15 focus:border-[#00E5FF] outline-none text-sm text-white placeholder:text-slate-500 transition-colors"
+              className="w-full px-3.5 py-2.5 rounded-xl bg-[#080614]/90 border border-purple-400/25 focus:border-[#D946EF] outline-none text-sm text-white placeholder:text-slate-500 transition-colors"
             />
           </div>
 
-          <div className="grid grid-cols-3 gap-2 rounded-xl bg-[#07090E]/80 border border-white/10 p-3 text-center">
+          <div className="grid grid-cols-3 gap-2 rounded-xl bg-[#080614]/85 border border-purple-400/15 p-3 text-center">
             <div>
               <div className="text-[10px] font-mono-tabular uppercase text-slate-500">Tempo</div>
               <div className="text-xs font-mono-tabular font-bold text-[#00E5FF] mt-0.5">
@@ -104,8 +104,8 @@ export const SaveProjectModal: React.FC<SaveProjectModalProps> = ({
             </div>
           </div>
 
-          <div className="rounded-xl bg-[#07090E]/70 border border-white/[0.08] px-3 py-2.5 text-[11px] text-slate-400 flex items-start gap-2">
-            <Music2 className="w-3.5 h-3.5 text-[#FF2A5F] shrink-0 mt-0.5" />
+          <div className="rounded-xl bg-[#080614]/75 border border-purple-400/15 px-3 py-2.5 text-[11px] text-slate-400 flex items-start gap-2">
+            <Music2 className="w-3.5 h-3.5 text-[#FF2A7A] shrink-0 mt-0.5" />
             <span>
               Saves track arrangement, Beat Maker step patterns, Vocal FX chains, Mastering rack ({project.mastering.preset}), and key/BPM.
             </span>
@@ -117,24 +117,24 @@ export const SaveProjectModal: React.FC<SaveProjectModalProps> = ({
                 type="checkbox"
                 checked={saveAsNewCopy}
                 onChange={(e) => setSaveAsNewCopy(e.target.checked)}
-                className="rounded border-white/20 bg-[#07090E] accent-[#00E5FF]"
+                className="rounded border-purple-400/30 bg-[#080614] accent-[#D946EF]"
               />
               <span>Save as a new separate project copy</span>
             </label>
           )}
         </div>
 
-        <div className="px-5 py-3.5 border-t border-white/10 bg-white/[0.02] flex items-center justify-end gap-2.5">
+        <div className="px-5 py-3.5 border-t border-purple-400/20 bg-[#161030]/40 flex items-center justify-end gap-2.5">
           <button
             type="button"
             onClick={onClose}
-            className="px-4 py-2 rounded-full bg-white/[0.04] border border-white/10 text-xs font-semibold text-slate-300 hover:text-white cursor-pointer transition-colors"
+            className="px-4 py-2 rounded-full bg-[#140F2B] border border-purple-400/20 text-xs font-semibold text-slate-300 hover:text-white cursor-pointer transition-colors"
           >
             Cancel
           </button>
           <button
             type="submit"
-            className="px-5 py-2 rounded-full bg-gradient-to-r from-[#00E5FF] to-[#38BDF8] hover:brightness-110 text-[#07090E] text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition-all duration-200 active:scale-95 shadow-[0_0_18px_rgba(0,229,255,0.3)]"
+            className="px-5 py-2 rounded-full artist-cta-gradient hover:brightness-110 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition-all duration-200 active:scale-95"
           >
             <Sparkles className="w-3.5 h-3.5" />
             <span>Save to Projects Vault</span>

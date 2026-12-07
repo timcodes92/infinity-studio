@@ -148,15 +148,15 @@ export const LiveFxPerformanceRack: React.FC<LiveFxPerformanceRackProps> = ({
   return (
     <div className="p-3 sm:p-4 grid grid-cols-1 lg:grid-cols-12 gap-4">
       {/* Left 7 Cols: Interactive XY Performance Remix Pad */}
-      <div className="lg:col-span-7 bg-[#07090E]/80 border border-white/10 rounded-2xl p-3.5 sm:p-4 space-y-3 min-w-0">
+      <div className="lg:col-span-7 bg-[#080614]/85 border border-purple-400/20 rounded-2xl p-3.5 sm:p-4 space-y-3 min-w-0">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2 flex-wrap min-w-0">
             <Zap className="w-4 h-4 text-[#00E5FF] shrink-0" />
             <span className="font-display text-xs sm:text-sm font-bold text-white">
               Infinity Live FX Performance XY Pad
             </span>
-            <span className="font-mono-tabular text-[10px] px-2.5 py-0.5 rounded-full bg-white/[0.05] border border-white/10 text-[#00E5FF] whitespace-nowrap">
-              {filterBadgeText} · ECHO {Math.round(padPos.y * 100)}%
+            <span className="font-mono-tabular text-[10px] text-[#00E5FF] whitespace-nowrap">
+              · {filterBadgeText} · ECHO {Math.round(padPos.y * 100)}%
             </span>
           </div>
 
@@ -167,7 +167,7 @@ export const LiveFxPerformanceRack: React.FC<LiveFxPerformanceRackProps> = ({
               className={`px-3 py-1 rounded-full text-[11px] font-semibold inline-flex items-center gap-1 border transition-all cursor-pointer ${
                 holdLatch
                   ? 'bg-amber-400/20 border-amber-400/60 text-amber-300'
-                  : 'bg-white/[0.04] border-white/10 text-slate-300 hover:text-white'
+                  : 'bg-white/[0.04] border-purple-400/20 text-slate-300 hover:text-white'
               }`}
               title="Keep XY FX latched after releasing pointer"
             >
@@ -177,7 +177,7 @@ export const LiveFxPerformanceRack: React.FC<LiveFxPerformanceRackProps> = ({
             <button
               type="button"
               onClick={resetFlat}
-              className="px-3 py-1 rounded-full bg-white/[0.04] hover:bg-white/[0.09] border border-white/10 text-[11px] font-semibold text-slate-200 inline-flex items-center gap-1 cursor-pointer transition-all"
+              className="px-3 py-1 rounded-full bg-white/[0.04] hover:bg-purple-500/15 border border-purple-400/20 text-[11px] font-semibold text-slate-200 inline-flex items-center gap-1 cursor-pointer transition-all"
             >
               <RotateCcw className="w-3 h-3" />
               <span>Reset Clean</span>
@@ -209,18 +209,18 @@ export const LiveFxPerformanceRack: React.FC<LiveFxPerformanceRackProps> = ({
             }}
             className={`sm:col-span-8 relative h-44 rounded-2xl border overflow-hidden cursor-crosshair touch-none select-none transition-colors ${
               isDragging
-                ? 'border-[#00E5FF] bg-gradient-to-br from-[#00E5FF]/15 via-[#07090E] to-[#FF2A5F]/15 shadow-[0_0_24px_rgba(0,229,255,0.22)]'
-                : 'border-white/15 bg-gradient-to-br from-[#0D111A] via-[#07090E] to-[#110C18]'
+                ? 'border-[#D946EF] bg-gradient-to-br from-[#00E5FF]/15 via-[#0B0718] to-[#FF2A7A]/20 shadow-[0_0_24px_rgba(217,70,239,0.28)]'
+                : 'border-purple-400/25 bg-gradient-to-br from-[#161030] via-[#090616] to-[#1A0D28]'
             }`}
           >
             {/* Grid crosshairs */}
-            <div className="absolute inset-y-0 left-1/2 w-px bg-white/10 pointer-events-none" />
-            <div className="absolute inset-x-0 top-1/2 h-px bg-white/10 pointer-events-none" />
-            <div className="absolute top-2 left-2.5 sm:left-3 text-[9px] sm:text-[10px] font-mono-tabular text-[#00E5FF]/75 pointer-events-none max-w-[46%] truncate">
+            <div className="absolute inset-y-0 left-1/2 w-px bg-purple-300/15 pointer-events-none" />
+            <div className="absolute inset-x-0 top-1/2 h-px bg-purple-300/15 pointer-events-none" />
+            <div className="absolute top-2 left-2.5 sm:left-3 text-[9px] sm:text-[10px] font-mono-tabular text-[#00E5FF]/80 pointer-events-none max-w-[46%] truncate">
               <span className="sm:hidden">← LPF + ECHO ↑</span>
               <span className="hidden sm:inline">← WARM LOWPASS + ECHO ↑</span>
             </div>
-            <div className="absolute top-2 right-2.5 sm:right-3 text-[9px] sm:text-[10px] font-mono-tabular text-[#FF2A5F]/75 pointer-events-none max-w-[46%] truncate text-right">
+            <div className="absolute top-2 right-2.5 sm:right-3 text-[9px] sm:text-[10px] font-mono-tabular text-[#FF2A7A]/80 pointer-events-none max-w-[46%] truncate text-right">
               <span className="sm:hidden">HPF SWEEP →</span>
               <span className="hidden sm:inline">HIGHPASS SWEEP →</span>
             </div>
@@ -236,7 +236,7 @@ export const LiveFxPerformanceRack: React.FC<LiveFxPerformanceRackProps> = ({
               }}
               className="absolute -translate-x-1/2 -translate-y-1/2 pointer-events-none transition-transform duration-75"
             >
-              <div className="w-6 h-6 rounded-full bg-[#00E5FF]/25 border-2 border-[#00E5FF] shadow-[0_0_18px_#00E5FF] flex items-center justify-center">
+              <div className="w-6 h-6 rounded-full bg-[#D946EF]/30 border-2 border-[#00E5FF] shadow-[0_0_18px_#D946EF] flex items-center justify-center">
                 <div className="w-2 h-2 rounded-full bg-white" />
               </div>
             </div>
@@ -245,10 +245,10 @@ export const LiveFxPerformanceRack: React.FC<LiveFxPerformanceRackProps> = ({
           {/* 4 Instant Scene Triggers */}
           <div className="sm:col-span-4 grid grid-cols-2 sm:grid-cols-1 gap-2">
             {[
-              { id: 'subdrop' as const, label: 'Deep Sub Filter', color: 'border-[#00E5FF]/45 text-[#00E5FF]' },
-              { id: 'radio' as const, label: 'Phone Vocal Cut', color: 'border-[#FF2A5F]/45 text-[#FF2A5F]' },
-              { id: 'dubecho' as const, label: 'BPM Space Echo', color: 'border-amber-400/45 text-amber-300' },
-              { id: 'flat' as const, label: 'Pure Bypass (Flat)', color: 'border-emerald-400/45 text-emerald-300' },
+              { id: 'subdrop' as const, label: 'Deep Sub Filter', color: 'border-[#00E5FF]/50 text-[#00E5FF]' },
+              { id: 'radio' as const, label: 'Phone Vocal Cut', color: 'border-[#FF2A7A]/50 text-[#FF2A7A]' },
+              { id: 'dubecho' as const, label: 'BPM Space Echo', color: 'border-amber-400/50 text-amber-300' },
+              { id: 'flat' as const, label: 'Pure Bypass (Flat)', color: 'border-emerald-400/50 text-emerald-300' },
             ].map((sc) => (
               <button
                 key={sc.id}
@@ -256,8 +256,8 @@ export const LiveFxPerformanceRack: React.FC<LiveFxPerformanceRackProps> = ({
                 onClick={() => triggerScene(sc.id)}
                 className={`px-3 py-2 rounded-xl border text-xs font-semibold text-left transition-all active:scale-95 cursor-pointer ${
                   activeScene === sc.id
-                    ? `bg-white/[0.1] ${sc.color} shadow-lg`
-                    : 'bg-white/[0.03] border-white/10 text-slate-300 hover:bg-white/[0.07]'
+                    ? `bg-purple-500/15 ${sc.color} shadow-lg`
+                    : 'bg-white/[0.03] border-purple-400/15 text-slate-300 hover:bg-purple-500/10'
                 }`}
               >
                 {sc.label}
@@ -268,11 +268,11 @@ export const LiveFxPerformanceRack: React.FC<LiveFxPerformanceRackProps> = ({
       </div>
 
       {/* Right 5 Cols: Smart Harmonic Groove Match + Stem-to-Studio Exploder */}
-      <div className="lg:col-span-5 bg-[#07090E]/80 border border-white/10 rounded-2xl p-3.5 sm:p-4 flex flex-col justify-between gap-3 min-w-0">
+      <div className="lg:col-span-5 bg-[#080614]/85 border border-purple-400/20 rounded-2xl p-3.5 sm:p-4 flex flex-col justify-between gap-3 min-w-0">
         <div className="space-y-2">
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2">
-              <Wand2 className="w-4 h-4 text-[#FF2A5F]" />
+              <Wand2 className="w-4 h-4 text-[#FF2A7A]" />
               <span className="font-display text-xs sm:text-sm font-bold text-white">
                 AI Song Remix &amp; Groove Engine
               </span>
@@ -294,10 +294,10 @@ export const LiveFxPerformanceRack: React.FC<LiveFxPerformanceRackProps> = ({
               <select
                 value={selectedLibraryEntry?.id || ''}
                 onChange={(e) => setSelectedLibraryId(e.target.value)}
-                className="w-full rounded-xl bg-white/[0.04] border border-white/15 px-3 py-1.5 text-xs text-white focus:outline-none focus:border-[#00E5FF]"
+                className="w-full rounded-xl bg-[#120D26] border border-purple-400/25 px-3 py-1.5 text-xs text-white focus:outline-none focus:border-[#00E5FF]"
               >
                 {sharedTracks.map((t) => (
-                  <option key={t.id} value={t.id} className="bg-[#0D111A] text-white">
+                  <option key={t.id} value={t.id} className="bg-[#110D24] text-white">
                     {t.name} ({t.bpm} BPM · {t.musicalKey} {t.musicalScale})
                   </option>
                 ))}
@@ -310,7 +310,7 @@ export const LiveFxPerformanceRack: React.FC<LiveFxPerformanceRackProps> = ({
           <button
             type="button"
             onClick={() => onGenerateHarmonicGroove(selectedLibraryEntry)}
-            className="w-full py-2.5 px-4 rounded-full bg-gradient-to-r from-[#FF2A5F] to-[#FB7185] hover:brightness-110 text-white text-xs font-bold inline-flex items-center justify-center gap-2 shadow-[0_0_18px_rgba(255,42,95,0.3)] transition-all active:scale-95 cursor-pointer"
+            className="w-full py-2.5 px-4 rounded-full artist-cta-gradient hover:brightness-110 text-white text-xs font-bold inline-flex items-center justify-center gap-2 shadow-[0_0_18px_rgba(217,70,239,0.35)] transition-all active:scale-95 cursor-pointer"
           >
             <Sparkles className="w-3.5 h-3.5" />
             <span>
@@ -325,7 +325,7 @@ export const LiveFxPerformanceRack: React.FC<LiveFxPerformanceRackProps> = ({
               type="button"
               disabled={isExploding}
               onClick={() => void handleExplodeClick()}
-              className="w-full py-2.5 px-4 rounded-full bg-gradient-to-r from-[#00E5FF] to-[#38BDF8] hover:brightness-110 disabled:opacity-60 text-[#07090E] text-xs font-bold inline-flex items-center justify-center gap-2 shadow-[0_0_18px_rgba(0,229,255,0.3)] transition-all active:scale-95 cursor-pointer"
+              className="w-full py-2.5 px-4 rounded-full bg-gradient-to-r from-[#00E5FF] to-[#38BDF8] hover:brightness-110 disabled:opacity-60 text-[#06050D] text-xs font-bold inline-flex items-center justify-center gap-2 shadow-[0_0_18px_rgba(0,229,255,0.3)] transition-all active:scale-95 cursor-pointer"
             >
               <Layers className="w-3.5 h-3.5" />
               <span>{isExploding ? 'Splitting 6 Stems...' : 'Explode Song → 6 Studio Stem Tracks'}</span>

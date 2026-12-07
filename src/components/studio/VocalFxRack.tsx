@@ -63,7 +63,7 @@ export const VocalFxRack: React.FC<VocalFxRackProps> = ({
   return (
     <div className="p-3 sm:p-4 grid grid-cols-1 lg:grid-cols-12 gap-4 w-full max-w-full min-w-0">
       {/* Mic Input & Latency Sync */}
-      <div className="lg:col-span-3 min-w-0 bg-[#07090E]/75 backdrop-blur-md border border-white/10 rounded-2xl p-4 space-y-3">
+      <div className="lg:col-span-3 min-w-0 bg-[#080614]/85 border border-purple-400/20 rounded-2xl p-4 space-y-3">
         <div className="flex items-center justify-between">
           <span className="text-xs font-display font-bold text-white">Live Mic Input</span>
           <span className="font-mono-tabular text-[11px] text-[#00E5FF]">
@@ -77,8 +77,8 @@ export const VocalFxRack: React.FC<VocalFxRackProps> = ({
             onClick={micActive ? onDisableMic : onEnableMic}
             className={`flex-1 py-2 px-3 rounded-full text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-all duration-200 active:scale-95 cursor-pointer ${
               micActive
-                ? 'bg-gradient-to-r from-[#FF2A5F] to-[#E11D48] text-white shadow-[0_0_16px_rgba(255,42,95,0.4)]'
-                : 'bg-white/10 hover:bg-white/15 text-white'
+                ? 'artist-cta-gradient text-white shadow-[0_0_16px_rgba(255,42,122,0.45)]'
+                : 'bg-purple-500/15 hover:bg-purple-500/25 border border-purple-400/30 text-white'
             }`}
           >
             {micActive ? <Mic className="w-3.5 h-3.5" /> : <MicOff className="w-3.5 h-3.5" />}
@@ -100,7 +100,7 @@ export const VocalFxRack: React.FC<VocalFxRackProps> = ({
           </button>
         </div>
 
-        {micError && <p className="text-[11px] text-[#FF2A5F]">{micError}</p>}
+        {micError && <p className="text-[11px] text-[#FF2A7A]">{micError}</p>}
 
         {/* Input Level Meter */}
         <div className="space-y-1">
@@ -108,10 +108,10 @@ export const VocalFxRack: React.FC<VocalFxRackProps> = ({
             <span>Input Level</span>
             <span className="font-mono-tabular">{Math.round(micLevel * 100)}%</span>
           </div>
-          <div className="h-2.5 w-full bg-white/[0.06] rounded-full overflow-hidden border border-white/10">
+          <div className="h-2.5 w-full bg-white/[0.06] rounded-full overflow-hidden border border-purple-400/20">
             <div
               className={`h-full rounded-full transition-all duration-75 ${
-                micLevel > 0.85 ? 'bg-[#FF2A5F] shadow-[0_0_10px_#FF2A5F]' : 'bg-[#00E5FF] shadow-[0_0_10px_#00E5FF]'
+                micLevel > 0.85 ? 'bg-[#FF2A7A] shadow-[0_0_10px_#FF2A7A]' : 'bg-gradient-to-r from-[#A855F7] to-[#00E5FF] shadow-[0_0_10px_#00E5FF]'
               }`}
               style={{ width: `${Math.min(100, Math.round(micLevel * 100))}%` }}
             />
@@ -137,7 +137,7 @@ export const VocalFxRack: React.FC<VocalFxRackProps> = ({
       </div>
 
       {/* AutoPitch Pro Unlocked */}
-      <div className="lg:col-span-5 min-w-0 bg-[#07090E]/75 backdrop-blur-md border border-white/10 rounded-2xl p-4 space-y-3">
+      <div className="lg:col-span-5 min-w-0 bg-[#080614]/85 border border-purple-400/20 rounded-2xl p-4 space-y-3">
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <span className="text-xs font-display font-bold text-white">AutoPitch</span>
@@ -148,7 +148,7 @@ export const VocalFxRack: React.FC<VocalFxRackProps> = ({
             onClick={() => updateAp({ enabled: !ap.enabled })}
             className={`px-3 py-1 rounded-full text-[11px] font-bold transition-all duration-200 active:scale-95 cursor-pointer ${
               ap.enabled
-                ? 'bg-gradient-to-r from-[#00E5FF] to-[#38BDF8] text-[#07090E] shadow-[0_0_14px_rgba(0,229,255,0.35)]'
+                ? 'bg-gradient-to-r from-[#00E5FF] to-[#38BDF8] text-[#06050D] shadow-[0_0_14px_rgba(0,229,255,0.35)]'
                 : 'bg-white/10 text-slate-300 hover:text-white'
             }`}
           >
@@ -173,10 +173,10 @@ export const VocalFxRack: React.FC<VocalFxRackProps> = ({
                 disabled={ap.lockToProjectKey}
                 value={ap.lockToProjectKey ? project.musicalKey : ap.key}
                 onChange={(e) => updateAp({ key: e.target.value as MusicalKey })}
-                className="w-16 shrink-0 bg-white/[0.05] border border-white/10 rounded-xl px-2 py-1 text-xs text-white disabled:opacity-60"
+                className="w-16 shrink-0 bg-[#120D26] border border-purple-400/25 rounded-xl px-2 py-1 text-xs text-white disabled:opacity-60"
               >
                 {MUSICAL_KEYS.map((k) => (
-                  <option key={k} value={k} className="bg-[#0D111A]">
+                  <option key={k} value={k} className="bg-[#110D24]">
                     {k}
                   </option>
                 ))}
@@ -185,10 +185,10 @@ export const VocalFxRack: React.FC<VocalFxRackProps> = ({
                 disabled={ap.lockToProjectKey}
                 value={ap.lockToProjectKey ? project.musicalScale : ap.scale}
                 onChange={(e) => updateAp({ scale: e.target.value as MusicalScale })}
-                className="flex-1 min-w-0 bg-white/[0.05] border border-white/10 rounded-xl px-2 py-1 text-xs text-white disabled:opacity-60"
+                className="flex-1 min-w-0 bg-[#120D26] border border-purple-400/25 rounded-xl px-2 py-1 text-xs text-white disabled:opacity-60"
               >
                 {MUSICAL_SCALES.map((s) => (
-                  <option key={s} value={s} className="bg-[#0D111A]">
+                  <option key={s} value={s} className="bg-[#110D24]">
                     {s}
                   </option>
                 ))}
@@ -223,7 +223,7 @@ export const VocalFxRack: React.FC<VocalFxRackProps> = ({
                 className={`py-1.5 px-2.5 rounded-full border text-xs font-medium transition-all duration-200 active:scale-95 whitespace-nowrap cursor-pointer ${
                   ap.style === st.id
                     ? 'bg-[#00E5FF]/15 border-[#00E5FF] text-[#00E5FF] shadow-[0_0_12px_rgba(0,229,255,0.22)]'
-                    : 'bg-white/[0.04] border-white/10 text-slate-300 hover:border-white/25'
+                    : 'bg-white/[0.04] border-white/10 text-slate-300 hover:border-purple-400/35'
                 }`}
               >
                 {st.label}
@@ -234,7 +234,7 @@ export const VocalFxRack: React.FC<VocalFxRackProps> = ({
       </div>
 
       {/* Pro Vocal FX Chains */}
-      <div className="lg:col-span-4 min-w-0 bg-[#07090E]/75 backdrop-blur-md border border-white/10 rounded-2xl p-4 space-y-2.5">
+      <div className="lg:col-span-4 min-w-0 bg-[#080614]/85 border border-purple-400/20 rounded-2xl p-4 space-y-2.5">
         <div className="flex items-center justify-between">
           <span className="text-xs font-display font-bold text-white">Pro Vocal FX Chains</span>
           <ProUnlockedBadge label="6 FX CHAINS" />
@@ -250,8 +250,8 @@ export const VocalFxRack: React.FC<VocalFxRackProps> = ({
                 title={fx.desc}
                 className={`p-2.5 rounded-xl border text-left transition-all duration-200 active:scale-[0.98] cursor-pointer ${
                   active
-                    ? 'bg-[#FF2A5F]/15 border-[#FF2A5F] text-white shadow-[0_0_14px_rgba(255,42,95,0.22)]'
-                    : 'bg-white/[0.03] border-white/10 text-slate-300 hover:border-white/25'
+                    ? 'bg-gradient-to-br from-[#A855F7]/25 to-[#FF2A7A]/20 border-[#D946EF] text-white shadow-[0_0_14px_rgba(217,70,239,0.28)]'
+                    : 'bg-white/[0.03] border-white/10 text-slate-300 hover:border-purple-400/35'
                 }`}
               >
                 <div className="text-xs font-semibold truncate">{fx.label}</div>
