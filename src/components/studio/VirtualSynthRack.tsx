@@ -4,6 +4,7 @@ import { audioHub } from '../../audio/audioContext';
 import { midiToNoteName } from '../../audio/musicTheory';
 import { ActiveSynthVoice, SYNTH_PRESETS, triggerSynthNote } from '../../audio/synthAndDrums';
 import { StudioTrack, SynthPresetId } from '../../types/studio';
+import { PianoKeysIcon } from '../BandLabIcons';
 import { ProUnlockedBadge } from '../ProUnlockedBadge';
 
 interface VirtualSynthRackProps {
@@ -184,7 +185,12 @@ export const VirtualSynthRack: React.FC<VirtualSynthRackProps> = ({
     <div className="p-3 sm:p-4 space-y-3 w-full max-w-full min-w-0">
       <div className="flex flex-wrap items-center justify-between gap-2.5 sm:gap-3">
         <div className="flex items-center gap-2 sm:gap-3 flex-wrap">
-          <h3 className="font-display text-sm font-bold text-white">Virtual MIDI Piano &amp; Synth</h3>
+          <div className="flex items-center gap-2">
+            <span className="w-7 h-7 rounded-lg bg-[#A855F7]/20 border border-[#A855F7]/45 text-[#C084FC] inline-flex items-center justify-center shrink-0">
+              <PianoKeysIcon className="w-4 h-4" />
+            </span>
+            <h3 className="font-display text-sm font-bold text-white">Virtual MIDI Piano &amp; Synth</h3>
+          </div>
           <ProUnlockedBadge label="PRO SYNTHS UNLOCKED" />
           <select
             value={preset}

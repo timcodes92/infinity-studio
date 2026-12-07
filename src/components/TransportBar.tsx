@@ -4,6 +4,8 @@ import {
   Circle,
   Download,
   FastForward,
+  Gauge,
+  Music2,
   Pause,
   Play,
   Repeat,
@@ -14,6 +16,7 @@ import {
 } from 'lucide-react';
 import { formatBarsBeatsTime, MUSICAL_KEYS, MUSICAL_SCALES } from '../audio/musicTheory';
 import { MusicalKey, MusicalScale, StudioProject } from '../types/studio';
+import { MetronomeIcon } from './BandLabIcons';
 
 interface TransportBarProps {
   project: StudioProject;
@@ -232,6 +235,7 @@ export const TransportBar: React.FC<TransportBarProps> = React.memo(({
       {/* Right: BPM, Key/Scale, Metronome, Export WAV */}
       <div className="flex items-center gap-2 flex-wrap w-full sm:w-auto max-w-full">
         <div className="flex items-center gap-1.5 bg-[#070512]/85 border border-purple-400/20 rounded-full px-3 py-1">
+          <Gauge className="w-3.5 h-3.5 text-[#A855F7] shrink-0" />
           <span className="text-[11px] text-slate-400">BPM</span>
           <input
             type="number"
@@ -248,7 +252,8 @@ export const TransportBar: React.FC<TransportBarProps> = React.memo(({
           />
         </div>
 
-        <div className="flex items-center gap-1 bg-[#070512]/85 border border-purple-400/20 rounded-full px-3 py-1">
+        <div className="flex items-center gap-1.5 bg-[#070512]/85 border border-purple-400/20 rounded-full px-3 py-1">
+          <Music2 className="w-3.5 h-3.5 text-[#00E5FF] shrink-0" />
           <select
             value={project.musicalKey}
             onChange={(e) => onUpdateProject({ musicalKey: e.target.value as MusicalKey })}
@@ -278,13 +283,14 @@ export const TransportBar: React.FC<TransportBarProps> = React.memo(({
         <button
           type="button"
           onClick={() => onUpdateProject({ metronomeEnabled: !project.metronomeEnabled })}
-          className={`h-8 px-3 rounded-full border text-xs font-medium transition-all duration-200 active:scale-95 whitespace-nowrap shrink-0 cursor-pointer ${
+          className={`h-8 px-3 rounded-full border text-xs font-medium inline-flex items-center gap-1.5 transition-all duration-200 active:scale-95 whitespace-nowrap shrink-0 cursor-pointer ${
             project.metronomeEnabled
               ? 'bg-[#00E5FF]/15 border-[#00E5FF]/45 text-[#00E5FF] shadow-[0_0_14px_rgba(0,229,255,0.2)]'
               : 'bg-[#070512]/85 border-purple-400/20 text-slate-400 hover:text-white'
           }`}
         >
-          Metronome
+          <MetronomeIcon className="w-3.5 h-3.5" />
+          <span>Metronome</span>
         </button>
 
         <button

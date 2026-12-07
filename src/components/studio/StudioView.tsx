@@ -1,5 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  ArrowLeftToLine,
+  ArrowRightToLine,
   ChevronLeft,
   ChevronRight,
   Copy,
@@ -12,9 +14,17 @@ import {
   Plus,
   Scissors,
   Trash2,
+  Volume2,
   X,
   Zap,
 } from 'lucide-react';
+import {
+  AutoPitchWaveIcon,
+  DrumPadsGridIcon,
+  MultiTrackIcon,
+  PianoKeysIcon,
+  StudioTrackBadge,
+} from '../BandLabIcons';
 import { audioHub } from '../../audio/audioContext';
 import { createTrack, makeId, TRACK_COLORS } from '../../audio/defaultProject';
 import {
@@ -2274,9 +2284,10 @@ export const StudioView: React.FC<StudioViewProps> = ({
                     });
                   }
                 }}
-                className="px-2.5 py-0.5 rounded-full bg-white/[0.06] hover:bg-white/15 text-[11px] text-slate-300 transition-colors cursor-pointer"
+                className="px-2.5 py-0.5 rounded-full bg-white/[0.06] hover:bg-white/15 text-[11px] text-slate-300 inline-flex items-center gap-1 transition-colors cursor-pointer"
               >
-                Trim In
+                <ArrowRightToLine className="w-3 h-3 text-[#00E5FF]" />
+                <span>Trim In</span>
               </button>
               <button
                 type="button"
@@ -2287,9 +2298,10 @@ export const StudioView: React.FC<StudioViewProps> = ({
                     });
                   }
                 }}
-                className="px-2.5 py-0.5 rounded-full bg-white/[0.06] hover:bg-white/15 text-[11px] text-slate-300 transition-colors cursor-pointer"
+                className="px-2.5 py-0.5 rounded-full bg-white/[0.06] hover:bg-white/15 text-[11px] text-slate-300 inline-flex items-center gap-1 transition-colors cursor-pointer"
               >
-                Trim Out
+                <span>Trim Out</span>
+                <ArrowLeftToLine className="w-3 h-3 text-[#FF2A7A]" />
               </button>
               <button
                 type="button"
@@ -2409,10 +2421,11 @@ export const StudioView: React.FC<StudioViewProps> = ({
                             TRACK_COLORS[(TRACK_COLORS.indexOf(track.color) + 1) % TRACK_COLORS.length];
                           updateTrack(track.id, { color: nextColor });
                         }}
-                        className="w-2.5 h-5 rounded-full shrink-0 cursor-pointer"
+                        className="w-2 h-6 rounded-full shrink-0 cursor-pointer"
                         style={{ backgroundColor: track.color }}
                         aria-label="Cycle track color"
                       />
+                      <StudioTrackBadge type={track.type} color={track.color} size="sm" />
                       <input
                         type="text"
                         value={track.name}
@@ -2488,6 +2501,7 @@ export const StudioView: React.FC<StudioViewProps> = ({
                     onClick={(e) => e.stopPropagation()}
                   >
                     <div className="flex items-center gap-1.5 flex-1 min-w-[140px]">
+                      <Volume2 className="w-3 h-3 text-slate-400 shrink-0" />
                       <span className="font-mono-tabular shrink-0">VOL</span>
                       <input
                         type="range"
@@ -2719,7 +2733,10 @@ export const StudioView: React.FC<StudioViewProps> = ({
                 ref={desktopStickyHeaderRef}
                 className="w-72 lg:w-80 shrink-0 sticky left-0 z-40 h-8 border-r border-purple-400/20 bg-[#110D24] px-3 flex items-center justify-between text-[10px] font-mono-tabular text-slate-400"
               >
-                <span>TRACKS ({project.tracks.length})</span>
+                <span className="inline-flex items-center gap-1.5">
+                  <MultiTrackIcon className="w-3.5 h-3.5 text-[#C084FC]" />
+                  <span>TRACKS ({project.tracks.length})</span>
+                </span>
                 <span>M / S / ARM</span>
               </div>
 
@@ -2794,9 +2811,10 @@ export const StudioView: React.FC<StudioViewProps> = ({
                               updateTrack(track.id, { color: nextColor });
                             }}
                             title="Cycle Track Color"
-                            className="w-2.5 h-5 rounded-full shrink-0 cursor-pointer"
+                            className="w-2 h-6 rounded-full shrink-0 cursor-pointer"
                             style={{ backgroundColor: track.color }}
                           />
+                          <StudioTrackBadge type={track.type} color={track.color} size="md" />
                           <input
                             type="text"
                             value={track.name}
@@ -2875,6 +2893,7 @@ export const StudioView: React.FC<StudioViewProps> = ({
                         onClick={(e) => e.stopPropagation()}
                       >
                         <div className="flex items-center gap-1.5 flex-1 min-w-0">
+                          <Volume2 className="w-3 h-3 text-slate-400 shrink-0" />
                           <span className="font-mono-tabular shrink-0">VOL</span>
                           <input
                             type="range"
@@ -3094,35 +3113,38 @@ export const StudioView: React.FC<StudioViewProps> = ({
           <button
             type="button"
             onClick={() => setRackTab('drums')}
-            className={`px-4 py-1.5 rounded-full text-xs font-semibold border transition-all duration-200 active:scale-95 whitespace-nowrap cursor-pointer ${
+            className={`px-4 py-1.5 rounded-full text-xs font-semibold border transition-all duration-200 active:scale-95 whitespace-nowrap inline-flex items-center gap-1.5 cursor-pointer ${
               rackTab === 'drums'
                 ? 'bg-[#00E5FF]/15 border-[#00E5FF]/55 text-white shadow-[0_0_14px_rgba(0,229,255,0.22)]'
                 : 'border-transparent text-slate-400 hover:text-white hover:bg-purple-500/10'
             }`}
           >
-            16-Step Beat Maker
+            <DrumPadsGridIcon className="w-3.5 h-3.5 text-[#00E5FF]" />
+            <span>16-Step Beat Maker</span>
           </button>
           <button
             type="button"
             onClick={() => setRackTab('synth')}
-            className={`px-4 py-1.5 rounded-full text-xs font-semibold border transition-all duration-200 active:scale-95 whitespace-nowrap cursor-pointer ${
+            className={`px-4 py-1.5 rounded-full text-xs font-semibold border transition-all duration-200 active:scale-95 whitespace-nowrap inline-flex items-center gap-1.5 cursor-pointer ${
               rackTab === 'synth'
                 ? 'bg-[#A855F7]/20 border-[#A855F7]/60 text-white shadow-[0_0_14px_rgba(168,85,247,0.25)]'
                 : 'border-transparent text-slate-400 hover:text-white hover:bg-purple-500/10'
             }`}
           >
-            Virtual MIDI Piano &amp; Synth
+            <PianoKeysIcon className="w-3.5 h-3.5 text-[#C084FC]" />
+            <span>Virtual MIDI Piano &amp; Synth</span>
           </button>
           <button
             type="button"
             onClick={() => setRackTab('vocal')}
-            className={`px-4 py-1.5 rounded-full text-xs font-semibold border transition-all duration-200 active:scale-95 whitespace-nowrap cursor-pointer ${
+            className={`px-4 py-1.5 rounded-full text-xs font-semibold border transition-all duration-200 active:scale-95 whitespace-nowrap inline-flex items-center gap-1.5 cursor-pointer ${
               rackTab === 'vocal'
                 ? 'bg-[#FF2A7A]/20 border-[#FF2A7A]/60 text-white shadow-[0_0_14px_rgba(255,42,122,0.25)]'
                 : 'border-transparent text-slate-400 hover:text-white hover:bg-purple-500/10'
             }`}
           >
-            AutoPitch &amp; Vocal FX Rack
+            <AutoPitchWaveIcon className="w-3.5 h-3.5 text-[#FF2A7A]" />
+            <span>AutoPitch &amp; Vocal FX Rack</span>
           </button>
           <button
             type="button"

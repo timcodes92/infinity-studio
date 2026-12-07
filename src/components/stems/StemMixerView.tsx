@@ -1,18 +1,24 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlignLeft,
+  Disc3,
   Download,
   FastForward,
   FileAudio,
+  Gauge,
+  Music2,
   Pause,
   Play,
   Repeat,
   Rewind,
   RotateCcw,
   SkipBack,
+  SlidersHorizontal,
   Sparkles,
   Square,
   Upload,
 } from 'lucide-react';
+import { StemChannelBadge, StemLayersIcon } from '../BandLabIcons';
 import { audioHub } from '../../audio/audioContext';
 import {
   extractDroppedTrackEntry,
@@ -135,15 +141,12 @@ const StemChannelCard = React.memo<StemChannelCardProps>(
       }`}
     >
       <div className="flex items-center justify-between gap-2">
-        <div className="min-w-0">
-          <div className="text-sm font-semibold text-white flex items-center gap-2">
-            <span
-              className="w-2.5 h-2.5 rounded-full shrink-0"
-              style={{ backgroundColor: stem.color, boxShadow: `0 0 8px ${stem.color}66` }}
-            />
-            <span className="truncate">{stem.label}</span>
+        <div className="flex items-center gap-2.5 min-w-0">
+          <StemChannelBadge stemId={stem.id} color={stem.color} />
+          <div className="min-w-0">
+            <div className="text-sm font-semibold text-white truncate">{stem.label}</div>
+            <div className="text-[11px] text-slate-400 truncate">{stem.desc}</div>
           </div>
-          <div className="text-[11px] text-slate-400 truncate">{stem.desc}</div>
         </div>
         <div className="flex items-center gap-1.5 shrink-0">
           <button
@@ -1297,9 +1300,10 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
                     project.stemData.audioBlobId
                   )
                 }
-                className="px-3.5 py-2 rounded-full bg-[#120E28]/90 hover:bg-[#1B143B] border border-purple-400/20 text-xs font-medium text-slate-200 transition-all duration-200 active:scale-95 cursor-pointer"
+                className="px-3.5 py-2 rounded-full bg-[#120E28]/90 hover:bg-[#1B143B] border border-purple-400/20 text-xs font-medium text-slate-200 inline-flex items-center gap-1.5 transition-all duration-200 active:scale-95 cursor-pointer"
               >
-                Send to DJ Deck
+                <Disc3 className="w-3.5 h-3.5 text-[#00E5FF]" />
+                <span>Send to DJ Deck</span>
               </button>
               <button
                 type="button"
@@ -1554,6 +1558,9 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
             )}
             <div className="flex flex-wrap items-center justify-between gap-2.5">
               <div className="flex items-center gap-2 flex-wrap">
+                <span className="w-7 h-7 rounded-lg bg-[#00E5FF]/15 border border-[#00E5FF]/40 text-[#00E5FF] inline-flex items-center justify-center shrink-0">
+                  <StemLayersIcon className="w-4 h-4" />
+                </span>
                 <h2 className="font-display text-sm font-bold text-white">6-Channel AI Stem Isolator</h2>
                 <ProUnlockedBadge label="6 STEMS UNLOCKED" />
               </div>
@@ -1621,6 +1628,9 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
           <div className="studio-panel rounded-2xl p-4 sm:p-5 space-y-4 min-w-0">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2 flex-wrap">
+                <span className="w-7 h-7 rounded-lg bg-[#A855F7]/20 border border-[#A855F7]/45 text-[#C084FC] inline-flex items-center justify-center shrink-0">
+                  <SlidersHorizontal className="w-4 h-4" />
+                </span>
                 <h2 className="font-display text-sm font-bold text-white">
                   Real-Time Pitch &amp; Speed Shifter
                 </h2>
@@ -1642,7 +1652,10 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
               {/* Pitch Shifter */}
               <div className="bg-[#080614]/85 border border-purple-400/20 rounded-xl p-4 space-y-2.5 min-w-0">
                 <div className="flex flex-wrap items-center justify-between gap-1">
-                  <span className="text-xs font-medium text-slate-300">Key / Pitch Shift</span>
+                  <span className="text-xs font-medium text-slate-300 inline-flex items-center gap-1.5">
+                    <Music2 className="w-3.5 h-3.5 text-[#00E5FF]" />
+                    <span>Key / Pitch Shift</span>
+                  </span>
                   <span className="font-mono-tabular text-xs font-bold text-[#00E5FF]">
                     {pitchSemitones > 0 ? `+${pitchSemitones}` : pitchSemitones} st · {shiftedKey}{' '}
                     {project.stemData.detectedScale}
@@ -1673,7 +1686,10 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
               {/* Speed Shifter (Slow Motion & Faster Speed) */}
               <div className="bg-[#080614]/85 border border-purple-400/20 rounded-xl p-4 space-y-2.5 min-w-0">
                 <div className="flex flex-wrap items-center justify-between gap-1">
-                  <span className="text-xs font-medium text-slate-300">Playback Speed (Tempo)</span>
+                  <span className="text-xs font-medium text-slate-300 inline-flex items-center gap-1.5">
+                    <Gauge className="w-3.5 h-3.5 text-[#FF2A7A]" />
+                    <span>Playback Speed (Tempo)</span>
+                  </span>
                   <span className="font-mono-tabular text-xs font-bold text-[#FF2A7A]">
                     {playbackSpeed.toFixed(2)}x · {effectiveBpm} BPM
                   </span>
@@ -1725,9 +1741,14 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
           {/* Live Chord Progression Timeline */}
           <div className="studio-panel rounded-2xl p-4 sm:p-5 space-y-3 min-w-0">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <h2 className="font-display text-sm font-bold text-white">
-                Detected Chord Progression
-              </h2>
+              <div className="flex items-center gap-2">
+                <span className="w-6 h-6 rounded-lg bg-[#00E5FF]/15 border border-[#00E5FF]/40 text-[#00E5FF] inline-flex items-center justify-center shrink-0">
+                  <Music2 className="w-3.5 h-3.5" />
+                </span>
+                <h2 className="font-display text-sm font-bold text-white">
+                  Detected Chord Progression
+                </h2>
+              </div>
               <span className="font-mono-tabular text-xs text-[#00E5FF]">
                 {project.stemData.detectedBpm} BPM · {shiftedKey} {project.stemData.detectedScale}
               </span>
@@ -1760,7 +1781,12 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
           {/* Synced Lyrics Pad */}
           <div className="studio-panel rounded-2xl p-4 sm:p-5 space-y-3 min-w-0">
             <div className="flex items-center justify-between">
-              <h2 className="font-display text-sm font-bold text-white">Synced Lyrics Pad</h2>
+              <div className="flex items-center gap-2">
+                <span className="w-6 h-6 rounded-lg bg-[#FF2A7A]/15 border border-[#FF2A7A]/40 text-[#FF2A7A] inline-flex items-center justify-center shrink-0">
+                  <AlignLeft className="w-3.5 h-3.5" />
+                </span>
+                <h2 className="font-display text-sm font-bold text-white">Synced Lyrics Pad</h2>
+              </div>
               <button
                 type="button"
                 onClick={() => setEditingLyrics((v) => !v)}

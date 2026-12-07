@@ -1,6 +1,5 @@
 import React, { useEffect, useState } from 'react';
 import {
-  AudioLines,
   Bell,
   BellRing,
   BookmarkPlus,
@@ -8,7 +7,6 @@ import {
   Disc3,
   Download,
   FolderOpen,
-  Layers,
   Menu,
   Send,
   Sliders,
@@ -19,6 +17,7 @@ import {
 import { StudioMode } from '../types/studio';
 import { usePWAInstall } from '../hooks/usePWAInstall';
 import { StudioNotificationPermission } from '../utils/studioNotifications';
+import { MultiTrackIcon, StemLayersIcon } from './BandLabIcons';
 import { InfinityLogo } from './InfinityLogo';
 
 interface HeaderProps {
@@ -102,35 +101,38 @@ export const Header: React.FC<HeaderProps> = ({
           <button
             type="button"
             onClick={() => onChangeMode('studio')}
-            className={`px-3.5 py-1.5 rounded-full text-xs lg:text-sm font-medium whitespace-nowrap shrink-0 border transition-all duration-200 active:scale-95 cursor-pointer ${
+            className={`px-3.5 py-1.5 rounded-full text-xs lg:text-sm font-medium whitespace-nowrap shrink-0 border transition-all duration-200 active:scale-95 inline-flex items-center gap-1.5 cursor-pointer ${
               activeMode === 'studio'
                 ? 'bg-gradient-to-r from-[#8B5CF6]/25 to-[#FF2A7A]/20 border-[#D946EF]/60 text-white shadow-[0_0_18px_rgba(217,70,239,0.28)]'
                 : 'border-transparent text-slate-400 hover:text-white hover:bg-purple-500/10'
             }`}
           >
-            Multi-Track Studio
+            <MultiTrackIcon className="w-3.5 h-3.5 text-[#D946EF]" />
+            <span>Multi-Track Studio</span>
           </button>
           <button
             type="button"
             onClick={() => onChangeMode('stems')}
-            className={`px-3.5 py-1.5 rounded-full text-xs lg:text-sm font-medium whitespace-nowrap shrink-0 border transition-all duration-200 active:scale-95 cursor-pointer ${
+            className={`px-3.5 py-1.5 rounded-full text-xs lg:text-sm font-medium whitespace-nowrap shrink-0 border transition-all duration-200 active:scale-95 inline-flex items-center gap-1.5 cursor-pointer ${
               activeMode === 'stems'
                 ? 'bg-[#00E5FF]/15 border-[#00E5FF]/55 text-white shadow-[0_0_18px_rgba(0,229,255,0.25)]'
                 : 'border-transparent text-slate-400 hover:text-white hover:bg-purple-500/10'
             }`}
           >
-            AI Stem Mixer
+            <StemLayersIcon className="w-3.5 h-3.5 text-[#00E5FF]" />
+            <span>AI Stem Mixer</span>
           </button>
           <button
             type="button"
             onClick={() => onChangeMode('master-dj')}
-            className={`px-3.5 py-1.5 rounded-full text-xs lg:text-sm font-medium whitespace-nowrap shrink-0 border transition-all duration-200 active:scale-95 cursor-pointer ${
+            className={`px-3.5 py-1.5 rounded-full text-xs lg:text-sm font-medium whitespace-nowrap shrink-0 border transition-all duration-200 active:scale-95 inline-flex items-center gap-1.5 cursor-pointer ${
               activeMode === 'master-dj'
                 ? 'bg-[#FF2A7A]/18 border-[#FF2A7A]/55 text-white shadow-[0_0_18px_rgba(255,42,122,0.28)]'
                 : 'border-transparent text-slate-400 hover:text-white hover:bg-purple-500/10'
             }`}
           >
-            Mastering &amp; DJ
+            <Disc3 className="w-3.5 h-3.5 text-[#FF2A7A]" />
+            <span>Mastering &amp; DJ</span>
           </button>
           <button
             type="button"
@@ -319,7 +321,7 @@ export const Header: React.FC<HeaderProps> = ({
                     : 'bg-[#080614]/75 border-purple-400/15 text-slate-200 hover:border-purple-300/35'
                 }`}
               >
-                <AudioLines className="w-5 h-5 text-[#FF2A7A] shrink-0" />
+                <MultiTrackIcon className="w-5 h-5 text-[#D946EF] shrink-0" />
                 <span>Multi-Track Studio</span>
               </button>
 
@@ -332,7 +334,7 @@ export const Header: React.FC<HeaderProps> = ({
                     : 'bg-[#080614]/75 border-purple-400/15 text-slate-200 hover:border-purple-300/35'
                 }`}
               >
-                <Layers className="w-5 h-5 text-[#00E5FF] shrink-0" />
+                <StemLayersIcon className="w-5 h-5 text-[#00E5FF] shrink-0" />
                 <span>AI Stem Mixer (6-Stem)</span>
               </button>
 

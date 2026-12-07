@@ -9,6 +9,7 @@ import {
 } from '../../audio/synthAndDrums';
 import { audioHub } from '../../audio/audioContext';
 import { DrumKitId, DrumRowId, StudioTrack } from '../../types/studio';
+import { DrumPadsGridIcon } from '../BandLabIcons';
 import { ProUnlockedBadge } from '../ProUnlockedBadge';
 
 interface DrumMachineRackProps {
@@ -234,7 +235,12 @@ export const DrumMachineRack: React.FC<DrumMachineRackProps> = React.memo(
       <div className="p-3 sm:p-4 space-y-3 w-full max-w-full min-w-0">
         <div className="flex flex-wrap items-center justify-between gap-2.5 sm:gap-3">
           <div className="flex items-center gap-2 sm:gap-3 flex-wrap min-w-0">
-            <h3 className="font-display text-sm font-bold text-white">16-Step Beat Maker</h3>
+            <div className="flex items-center gap-2">
+              <span className="w-7 h-7 rounded-lg bg-[#00E5FF]/15 border border-[#00E5FF]/40 text-[#00E5FF] inline-flex items-center justify-center shrink-0">
+                <DrumPadsGridIcon className="w-4 h-4" />
+              </span>
+              <h3 className="font-display text-sm font-bold text-white">16-Step Beat Maker</h3>
+            </div>
             <ProUnlockedBadge label="PRO KITS UNLOCKED" />
             <select
               value={track.drumKit}

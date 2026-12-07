@@ -1,15 +1,22 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  Activity,
+  BarChart3,
+  Disc,
   Disc3,
   Download,
   FastForward,
+  Gauge,
+  Maximize2,
   Pause,
   Play,
   Radio,
   Rewind,
   RotateCcw,
   SkipBack,
+  Sliders,
   Upload,
+  Waves,
   Zap,
 } from 'lucide-react';
 import { audioHub, MASTERING_PRESETS } from '../../audio/audioContext';
@@ -1386,20 +1393,22 @@ export const MasteringDjView: React.FC<MasteringDjViewProps> = ({
           <button
             type="button"
             onClick={() => handleVinylBrake(deckId)}
-            className="py-1.5 px-3 rounded-full bg-[#140F2B] border border-purple-400/20 hover:border-[#FF2A7A] text-xs font-semibold text-slate-200 transition-all duration-200 active:scale-95 cursor-pointer"
+            className="py-1.5 px-3 rounded-full bg-[#140F2B] border border-purple-400/20 hover:border-[#FF2A7A] text-xs font-semibold text-slate-200 inline-flex items-center justify-center gap-1.5 transition-all duration-200 active:scale-95 cursor-pointer"
           >
-            Vinyl Brake
+            <Disc className="w-3.5 h-3.5 text-[#FF2A7A]" />
+            <span>Vinyl Brake</span>
           </button>
           <button
             type="button"
             onClick={() => handleEchoOut(deckId)}
-            className={`py-1.5 px-3 rounded-full border text-xs font-semibold transition-all duration-200 active:scale-95 cursor-pointer ${
+            className={`py-1.5 px-3 rounded-full border text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-all duration-200 active:scale-95 cursor-pointer ${
               state.echoActive
                 ? 'bg-[#00E5FF] border-[#00E5FF] text-[#06050D] shadow-[0_0_14px_rgba(0,229,255,0.4)]'
                 : 'bg-[#140F2B] border-purple-400/20 hover:border-[#00E5FF] text-slate-200'
             }`}
           >
-            Echo Out
+            <Waves className={`w-3.5 h-3.5 ${state.echoActive ? 'text-[#06050D]' : 'text-[#00E5FF]'}`} />
+            <span>Echo Out</span>
           </button>
         </div>
       </div>
@@ -1415,6 +1424,9 @@ export const MasteringDjView: React.FC<MasteringDjViewProps> = ({
         <div className="flex flex-wrap items-center justify-between gap-3 sm:gap-4 border-b border-purple-400/15 pb-4">
           <div className="space-y-1 min-w-0">
             <div className="flex items-center gap-2.5 flex-wrap">
+              <span className="w-7 h-7 rounded-lg bg-[#00E5FF]/15 border border-[#00E5FF]/40 text-[#00E5FF] inline-flex items-center justify-center shrink-0">
+                <Sliders className="w-4 h-4" />
+              </span>
               <h1 className="font-display text-base sm:text-lg font-bold text-white">Pro Mastering Bus Rack</h1>
               <ProUnlockedBadge label="MASTERING PRO" />
             </div>
@@ -1466,7 +1478,10 @@ export const MasteringDjView: React.FC<MasteringDjViewProps> = ({
           {/* 3-Band Parametric EQ */}
           <div className="bg-[#080614]/85 border border-purple-400/20 rounded-2xl p-4 space-y-2.5 min-w-0">
             <div className="flex items-center justify-between">
-              <span className="text-xs font-display font-bold text-white">3-Band EQ</span>
+              <span className="text-xs font-display font-bold text-white inline-flex items-center gap-1.5">
+                <Sliders className="w-3.5 h-3.5 text-[#00E5FF]" />
+                <span>3-Band EQ</span>
+              </span>
               <button
                 type="button"
                 onClick={() =>
@@ -1505,7 +1520,10 @@ export const MasteringDjView: React.FC<MasteringDjViewProps> = ({
           {/* Dynamics Compressor */}
           <div className="bg-[#080614]/85 border border-purple-400/20 rounded-2xl p-4 space-y-2.5 min-w-0">
             <div className="flex items-center justify-between">
-              <span className="text-xs font-display font-bold text-white">Compressor</span>
+              <span className="text-xs font-display font-bold text-white inline-flex items-center gap-1.5">
+                <Gauge className="w-3.5 h-3.5 text-[#FF2A7A]" />
+                <span>Compressor</span>
+              </span>
               <span className="font-mono-tabular text-[11px] text-[#FF2A7A]">
                 GR {meters.grDb.toFixed(1)} dB
               </span>
@@ -1562,7 +1580,10 @@ export const MasteringDjView: React.FC<MasteringDjViewProps> = ({
           {/* Stereo Imager */}
           <div className="bg-[#080614]/85 border border-purple-400/20 rounded-2xl p-4 space-y-3 min-w-0">
             <div className="flex items-center justify-between">
-              <span className="text-xs font-display font-bold text-white">Stereo Imager</span>
+              <span className="text-xs font-display font-bold text-white inline-flex items-center gap-1.5">
+                <Maximize2 className="w-3.5 h-3.5 text-[#A855F7]" />
+                <span>Stereo Imager</span>
+              </span>
               <span className="font-mono-tabular text-xs text-[#00E5FF]">{m.stereoWidth}%</span>
             </div>
             <input
@@ -1590,7 +1611,10 @@ export const MasteringDjView: React.FC<MasteringDjViewProps> = ({
           {/* Brickwall Limiter */}
           <div className="bg-[#080614]/85 border border-purple-400/20 rounded-2xl p-4 space-y-3 min-w-0">
             <div className="flex items-center justify-between">
-              <span className="text-xs font-display font-bold text-white">Brickwall Limiter</span>
+              <span className="text-xs font-display font-bold text-white inline-flex items-center gap-1.5">
+                <Activity className="w-3.5 h-3.5 text-[#FF2A7A]" />
+                <span>Brickwall Limiter</span>
+              </span>
               <span className="font-mono-tabular text-[11px] text-[#FF2A7A]">
                 {m.limiterCeilingDb.toFixed(1)} dBTP
               </span>
@@ -1630,7 +1654,10 @@ export const MasteringDjView: React.FC<MasteringDjViewProps> = ({
           {/* Live Stereo LUFS / Peak Meters */}
           <div className="bg-[#080614]/85 border border-purple-400/20 rounded-2xl p-4 flex flex-col justify-between space-y-2.5 min-w-0">
             <div className="flex items-center justify-between">
-              <span className="text-xs font-display font-bold text-white">Master Meters</span>
+              <span className="text-xs font-display font-bold text-white inline-flex items-center gap-1.5">
+                <BarChart3 className="w-3.5 h-3.5 text-[#00E5FF]" />
+                <span>Master Meters</span>
+              </span>
               <span className="font-mono-tabular text-xs font-bold text-[#00E5FF]">
                 {meters.lufs.toFixed(1)} LUFS
               </span>
@@ -1688,6 +1715,9 @@ export const MasteringDjView: React.FC<MasteringDjViewProps> = ({
       <section className="studio-panel rounded-2xl p-4 sm:p-5 space-y-5 min-w-0">
         <div className="flex flex-wrap items-center justify-between gap-3 sm:gap-4">
           <div className="flex items-center gap-2.5 flex-wrap">
+            <span className="w-7 h-7 rounded-lg bg-[#FF2A7A]/15 border border-[#FF2A7A]/40 text-[#FF2A7A] inline-flex items-center justify-center shrink-0">
+              <Disc3 className="w-4 h-4" />
+            </span>
             <h2 className="font-display text-base sm:text-lg font-bold text-white">Dual-Deck DJ Performance Console</h2>
             <ProUnlockedBadge label="DJ PRO" />
           </div>

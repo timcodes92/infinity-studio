@@ -1,5 +1,5 @@
 import React from 'react';
-import { Mic, MicOff, Volume2 } from 'lucide-react';
+import { Mic, MicOff, Sliders, Volume2 } from 'lucide-react';
 import { MUSICAL_KEYS, MUSICAL_SCALES } from '../../audio/musicTheory';
 import { VOCAL_FX_CHAINS } from '../../audio/vocalFx';
 import {
@@ -9,6 +9,7 @@ import {
   StudioProject,
   StudioTrack,
 } from '../../types/studio';
+import { AutoPitchWaveIcon } from '../BandLabIcons';
 import { ProUnlockedBadge } from '../ProUnlockedBadge';
 
 interface VocalFxRackProps {
@@ -65,7 +66,12 @@ export const VocalFxRack: React.FC<VocalFxRackProps> = ({
       {/* Mic Input & Latency Sync */}
       <div className="lg:col-span-3 min-w-0 bg-[#080614]/85 border border-purple-400/20 rounded-2xl p-4 space-y-3">
         <div className="flex items-center justify-between">
-          <span className="text-xs font-display font-bold text-white">Live Mic Input</span>
+          <div className="flex items-center gap-2">
+            <span className="w-6 h-6 rounded-lg bg-[#FF2A7A]/15 border border-[#FF2A7A]/40 text-[#FF2A7A] inline-flex items-center justify-center shrink-0">
+              <Mic className="w-3.5 h-3.5" />
+            </span>
+            <span className="text-xs font-display font-bold text-white">Live Mic Input</span>
+          </div>
           <span className="font-mono-tabular text-[11px] text-[#00E5FF]">
             {detectedPitchLabel || '--'}
           </span>
@@ -140,6 +146,9 @@ export const VocalFxRack: React.FC<VocalFxRackProps> = ({
       <div className="lg:col-span-5 min-w-0 bg-[#080614]/85 border border-purple-400/20 rounded-2xl p-4 space-y-3">
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2">
+            <span className="w-6 h-6 rounded-lg bg-[#00E5FF]/15 border border-[#00E5FF]/40 text-[#00E5FF] inline-flex items-center justify-center shrink-0">
+              <AutoPitchWaveIcon className="w-3.5 h-3.5" />
+            </span>
             <span className="text-xs font-display font-bold text-white">AutoPitch</span>
             <ProUnlockedBadge />
           </div>
@@ -236,7 +245,12 @@ export const VocalFxRack: React.FC<VocalFxRackProps> = ({
       {/* Pro Vocal FX Chains */}
       <div className="lg:col-span-4 min-w-0 bg-[#080614]/85 border border-purple-400/20 rounded-2xl p-4 space-y-2.5">
         <div className="flex items-center justify-between">
-          <span className="text-xs font-display font-bold text-white">Pro Vocal FX Chains</span>
+          <div className="flex items-center gap-2">
+            <span className="w-6 h-6 rounded-lg bg-[#A855F7]/20 border border-[#A855F7]/45 text-[#C084FC] inline-flex items-center justify-center shrink-0">
+              <Sliders className="w-3.5 h-3.5" />
+            </span>
+            <span className="text-xs font-display font-bold text-white">Pro Vocal FX Chains</span>
+          </div>
           <ProUnlockedBadge label="6 FX CHAINS" />
         </div>
         <div className="grid grid-cols-2 gap-2">
