@@ -1,0 +1,165 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated artist profile stored privately under the user's own document.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID matching the document ID.",
+          "maxLength": 128
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "description": "Verified Google account email address.",
+          "maxLength": 256
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Artist or user display name.",
+          "maxLength": 120
+        },
+        "photoURL": {
+          "type": "string",
+          "description": "Profile avatar URL.",
+          "maxLength": 500
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server last-updated timestamp."
+        }
+      },
+      "required": ["uid", "email", "displayName", "photoURL", "createdAt", "updatedAt"]
+    },
+    "StudioProjectDoc": {
+      "title": "StudioProjectDoc",
+      "description": "Saved InfinityStudio DAW, 6-stem mixer, mastering, and DJ session owned by a user.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Project identifier matching the Firestore document ID.",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the owning artist.",
+          "maxLength": 128
+        },
+        "name": {
+          "type": "string",
+          "description": "Project title.",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "bpm": {
+          "type": "number",
+          "description": "Project tempo in beats per minute."
+        },
+        "musicalKey": {
+          "type": "string",
+          "description": "Root musical key.",
+          "maxLength": 8
+        },
+        "musicalScale": {
+          "type": "string",
+          "description": "Musical scale name.",
+          "maxLength": 32
+        },
+        "loopEnabled": {
+          "type": "boolean",
+          "description": "Whether timeline loop is enabled."
+        },
+        "loopStartBar": {
+          "type": "number",
+          "description": "Loop start bar index."
+        },
+        "loopEndBar": {
+          "type": "number",
+          "description": "Loop end bar index."
+        },
+        "metronomeEnabled": {
+          "type": "boolean",
+          "description": "Whether click metronome is enabled."
+        },
+        "micLatencyMs": {
+          "type": "number",
+          "description": "Microphone latency compensation in milliseconds."
+        },
+        "tracks": {
+          "type": "array",
+          "description": "Bounded list of multi-track studio tracks and clips (compact peaks)."
+        },
+        "mastering": {
+          "type": "object",
+          "description": "Mastering rack EQ, compressor, stereo width, and limiter settings."
+        },
+        "stemData": {
+          "type": "object",
+          "description": "AI 6-stem mixer levels, mutes, solos, detected chords, and lyrics."
+        },
+        "djDecks": {
+          "type": "object",
+          "description": "Dual-deck DJ metadata."
+        },
+        "trackCount": {
+          "type": "number",
+          "description": "Total number of tracks."
+        },
+        "clipCount": {
+          "type": "number",
+          "description": "Total number of clips."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server last-updated timestamp."
+        }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "name",
+        "bpm",
+        "musicalKey",
+        "musicalScale",
+        "loopEnabled",
+        "loopStartBar",
+        "loopEndBar",
+        "metronomeEnabled",
+        "micLatencyMs",
+        "tracks",
+        "mastering",
+        "stemData",
+        "trackCount",
+        "clipCount",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private artist profile document keyed by Firebase Auth UID."
+    },
+    "/users/{userId}/projects/{projectId}": {
+      "schema": { "$ref": "#/entities/StudioProjectDoc" },
+      "description": "Artist's saved studio projects subcollection."
+    }
+  }
+}

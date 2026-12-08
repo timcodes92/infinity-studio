@@ -1054,20 +1054,20 @@ export const MasteringDjView: React.FC<MasteringDjViewProps> = ({
           }
         }}
         onDrop={(e) => void handleDropTrackOnDeck(deckId, e)}
-        className={`bg-[#0D091D]/85 border rounded-2xl p-4 sm:p-5 space-y-4 min-w-0 relative transition-all duration-200 ${
+        className={`bg-[#111115] border rounded-2xl p-4 sm:p-5 space-y-4 min-w-0 relative transition-colors duration-150 ${
           isDropTarget
             ? deckId === 'A'
-              ? 'border-[#00E5FF] ring-2 ring-[#00E5FF]/70 bg-[#00E5FF]/[0.06] shadow-[0_0_24px_rgba(0,229,255,0.25)]'
-              : 'border-[#FF2A7A] ring-2 ring-[#FF2A7A]/70 bg-[#FF2A7A]/[0.06] shadow-[0_0_24px_rgba(255,42,122,0.25)]'
+              ? 'border-[#00E5FF] ring-2 ring-[#00E5FF]/70 bg-[#00E5FF]/[0.06]'
+              : 'border-[#F12C4C] ring-2 ring-[#F12C4C]/70 bg-[#F12C4C]/[0.06]'
             : draggingLibraryTrack
-              ? 'border-purple-300/35'
-              : 'border-purple-400/20'
+              ? 'border-white/25'
+              : 'border-[#26262E]'
         }`}
       >
         {isDropTarget && (
           <div
             style={{ borderColor: accent, color: accent }}
-            className="absolute top-3 right-3.5 z-30 px-3 py-1 rounded-full bg-[#080614]/95 border text-[11px] font-mono-tabular font-bold shadow-lg pointer-events-none"
+            className="absolute top-3 right-3.5 z-30 px-3 py-1 rounded-full bg-[#09090B]/95 border text-[11px] font-mono-tabular font-bold shadow-lg pointer-events-none"
           >
             Drop here to load to Deck {deckId}
           </div>
@@ -1077,15 +1077,15 @@ export const MasteringDjView: React.FC<MasteringDjViewProps> = ({
             <div className="flex items-center gap-2 min-w-0">
               <span
                 className={`font-mono-tabular text-[11px] font-bold px-2.5 py-0.5 rounded-full ${
-                  deckId === 'A' ? 'text-[#06050D]' : 'text-white'
+                  deckId === 'A' ? 'text-[#09090B]' : 'text-white'
                 }`}
-                style={{ backgroundColor: accent, boxShadow: `0 0 12px ${accent}55` }}
+                style={{ backgroundColor: accent }}
               >
                 DECK {deckId}
               </span>
               <span className="text-sm font-semibold text-white truncate">{state.name}</span>
             </div>
-            <div className="font-mono-tabular text-[11px] text-slate-400 mt-1">
+            <div className="font-mono-tabular text-[11px] text-zinc-400 mt-1">
               {effectiveBpm} BPM · {state.position.toFixed(1)}s / {state.duration.toFixed(1)}s
             </div>
           </div>
@@ -1094,7 +1094,7 @@ export const MasteringDjView: React.FC<MasteringDjViewProps> = ({
             <button
               type="button"
               onClick={() => fileRef.current?.click()}
-              className="px-3 py-1.5 rounded-full bg-[#140F2B] border border-purple-400/20 hover:border-purple-300/40 text-xs text-slate-200 inline-flex items-center gap-1 transition-all duration-200 active:scale-95 cursor-pointer"
+              className="px-3 py-1.5 rounded-full bg-[#18181D] border border-[#26262E] hover:border-white/25 text-xs text-zinc-200 inline-flex items-center gap-1 transition-colors duration-150 active:scale-95 cursor-pointer"
             >
               <Upload className="w-3 h-3" />
               <span>Load</span>
@@ -1113,7 +1113,7 @@ export const MasteringDjView: React.FC<MasteringDjViewProps> = ({
             <button
               type="button"
               onClick={() => void handleLoadStudioMixToDeck(deckId)}
-              className="px-3 py-1.5 rounded-full bg-[#140F2B] border border-purple-400/20 hover:border-[#00E5FF]/50 text-xs text-slate-200 transition-all duration-200 active:scale-95 cursor-pointer"
+              className="px-3 py-1.5 rounded-full bg-[#18181D] border border-[#26262E] hover:border-[#00E5FF]/50 text-xs text-zinc-200 transition-colors duration-150 active:scale-95 cursor-pointer"
             >
               Studio Mix
             </button>
@@ -1128,11 +1128,11 @@ export const MasteringDjView: React.FC<MasteringDjViewProps> = ({
             }}
             style={{
               transform: `rotate(${spinDeg}deg)`,
-              boxShadow: `inset 0 0 16px rgba(0,0,0,0.7), 0 0 22px ${accent}25`,
+              boxShadow: `inset 0 0 16px rgba(0,0,0,0.8), 0 0 16px ${accent}20`,
             }}
-            className="w-20 h-20 sm:w-24 sm:h-24 mx-auto sm:mx-0 rounded-full bg-gradient-to-b from-[#251A4A] to-[#080514] border-2 border-purple-400/25 flex items-center justify-center shrink-0 relative will-change-transform"
+            className="w-20 h-20 sm:w-24 sm:h-24 mx-auto sm:mx-0 rounded-full bg-gradient-to-b from-[#1E1E26] to-[#09090B] border-2 border-[#26262E] flex items-center justify-center shrink-0 relative will-change-transform"
           >
-            <Disc3 className="w-12 h-12 sm:w-16 sm:h-16 text-purple-300/45" />
+            <Disc3 className="w-12 h-12 sm:w-16 sm:h-16 text-zinc-600" />
             <div
               className="absolute top-1.5 sm:top-2 w-1.5 h-3 rounded-full"
               style={{ backgroundColor: accent, boxShadow: `0 0 8px ${accent}` }}
@@ -1154,19 +1154,19 @@ export const MasteringDjView: React.FC<MasteringDjViewProps> = ({
                 }
                 beginDeckScrub(deckId, e.clientX, e.clientY, e.pointerType, e.currentTarget);
               }}
-              className="h-14 rounded-xl bg-[#070512]/90 border border-purple-400/20 overflow-hidden relative cursor-ew-resize touch-pan-y select-none flex items-center"
+              className="h-14 rounded-xl bg-[#09090B] border border-[#26262E] overflow-hidden relative cursor-ew-resize touch-pan-y select-none flex items-center"
             >
               {state.peaks.length > 0 ? (
                 <>
                   <div className="absolute inset-0 px-1.5 py-1 pointer-events-none">
                     <OrganicWaveform
                       peaks={state.peaks}
-                      color="#7E6AA8"
+                      color="#52525B"
                       fillOpacity={0.36}
                       strokeOpacity={0.55}
                       strokeWidth={0.9}
-                      baselineColor="rgba(168,85,247,0.22)"
-                      targetPoints={280}
+                      baselineColor="rgba(255,255,255,0.12)"
+                      targetPoints={96}
                     />
                   </div>
                   <div
@@ -1191,7 +1191,7 @@ export const MasteringDjView: React.FC<MasteringDjViewProps> = ({
                       strokeOpacity={1}
                       strokeWidth={1.05}
                       baselineColor={accent}
-                      targetPoints={280}
+                      targetPoints={96}
                     />
                   </div>
                 </>
@@ -1227,7 +1227,7 @@ export const MasteringDjView: React.FC<MasteringDjViewProps> = ({
                 disabled={state.duration === 0}
                 title={`Rewind Deck ${deckId} to Start (0:00)`}
                 aria-label={`Rewind Deck ${deckId} to Start`}
-                className="px-2.5 py-1.5 rounded-full bg-[#140F2B] border border-purple-400/20 text-xs font-semibold text-slate-200 hover:text-white hover:border-purple-300/40 disabled:opacity-40 inline-flex items-center justify-center transition-all duration-200 active:scale-95 cursor-pointer"
+                className="px-2.5 py-1.5 rounded-full bg-[#18181D] border border-[#26262E] text-xs font-semibold text-zinc-200 hover:text-white hover:border-white/25 disabled:opacity-40 inline-flex items-center justify-center transition-colors duration-150 active:scale-95 cursor-pointer"
               >
                 <SkipBack className="w-3.5 h-3.5 fill-current" />
               </button>
@@ -1237,7 +1237,7 @@ export const MasteringDjView: React.FC<MasteringDjViewProps> = ({
                 disabled={state.duration === 0}
                 title={`Step Back Deck ${deckId} 5 Seconds (-5s)`}
                 aria-label={`Step Back Deck ${deckId} 5 Seconds`}
-                className="px-2.5 py-1.5 rounded-full bg-[#140F2B] border border-purple-400/20 text-[11px] font-mono-tabular font-semibold text-slate-200 hover:text-white hover:border-purple-300/40 disabled:opacity-40 inline-flex items-center gap-0.5 transition-all duration-200 active:scale-95 cursor-pointer"
+                className="px-2.5 py-1.5 rounded-full bg-[#18181D] border border-[#26262E] text-[11px] font-mono-tabular font-semibold text-zinc-200 hover:text-white hover:border-white/25 disabled:opacity-40 inline-flex items-center gap-0.5 transition-colors duration-150 active:scale-95 cursor-pointer"
               >
                 <Rewind className="w-3 h-3" />
                 <span>5s</span>
@@ -1246,10 +1246,10 @@ export const MasteringDjView: React.FC<MasteringDjViewProps> = ({
                 type="button"
                 onClick={() => void togglePlayDeck(deckId)}
                 disabled={state.duration === 0}
-                className={`flex-1 min-w-[76px] py-1.5 px-3 rounded-full text-xs font-bold inline-flex items-center justify-center gap-1.5 disabled:opacity-40 transition-all duration-200 active:scale-95 cursor-pointer ${
-                  deckId === 'A' ? 'text-[#06050D]' : 'text-white'
+                className={`flex-1 min-w-[76px] py-1.5 px-3 rounded-full text-xs font-bold inline-flex items-center justify-center gap-1.5 disabled:opacity-40 transition-all duration-150 active:scale-95 cursor-pointer ${
+                  deckId === 'A' ? 'text-[#09090B]' : 'text-white'
                 }`}
-                style={{ backgroundColor: accent, boxShadow: `0 0 14px ${accent}55` }}
+                style={{ backgroundColor: accent }}
               >
                 {state.isPlaying ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5 fill-current" />}
                 <span>{state.isPlaying ? 'Pause' : 'Play'}</span>
@@ -1260,7 +1260,7 @@ export const MasteringDjView: React.FC<MasteringDjViewProps> = ({
                 disabled={state.duration === 0}
                 title={`Step Forward Deck ${deckId} 5 Seconds (+5s)`}
                 aria-label={`Step Forward Deck ${deckId} 5 Seconds`}
-                className="px-2.5 py-1.5 rounded-full bg-[#140F2B] border border-purple-400/20 text-[11px] font-mono-tabular font-semibold text-slate-200 hover:text-white hover:border-purple-300/40 disabled:opacity-40 inline-flex items-center gap-0.5 transition-all duration-200 active:scale-95 cursor-pointer"
+                className="px-2.5 py-1.5 rounded-full bg-[#18181D] border border-[#26262E] text-[11px] font-mono-tabular font-semibold text-zinc-200 hover:text-white hover:border-white/25 disabled:opacity-40 inline-flex items-center gap-0.5 transition-colors duration-150 active:scale-95 cursor-pointer"
               >
                 <span>5s</span>
                 <FastForward className="w-3 h-3" />
@@ -1270,7 +1270,7 @@ export const MasteringDjView: React.FC<MasteringDjViewProps> = ({
                 onClick={() => cueDeck(deckId)}
                 disabled={state.duration === 0}
                 title={`Cue Deck ${deckId} (Stop & Return to 0:00)`}
-                className="px-3 py-1.5 rounded-full bg-[#140F2B] border border-purple-400/20 text-xs font-semibold text-white hover:border-purple-300/40 disabled:opacity-40 transition-all duration-200 active:scale-95 cursor-pointer"
+                className="px-3 py-1.5 rounded-full bg-[#18181D] border border-[#26262E] text-xs font-semibold text-white hover:border-white/25 disabled:opacity-40 transition-colors duration-150 active:scale-95 cursor-pointer"
               >
                 CUE
               </button>
@@ -1292,7 +1292,7 @@ export const MasteringDjView: React.FC<MasteringDjViewProps> = ({
                     schedulePersistDecks();
                   }
                 }}
-                className="px-3 py-1.5 rounded-full bg-[#140F2B] border border-purple-400/20 text-xs font-semibold text-slate-200 hover:border-[#00E5FF] transition-all duration-200 active:scale-95 cursor-pointer"
+                className="px-3 py-1.5 rounded-full bg-[#18181D] border border-[#26262E] text-xs font-semibold text-zinc-200 hover:border-[#00E5FF] transition-colors duration-150 active:scale-95 cursor-pointer"
               >
                 SYNC
               </button>
@@ -1301,7 +1301,7 @@ export const MasteringDjView: React.FC<MasteringDjViewProps> = ({
         </div>
 
         {/* Pitch / Tempo + 3-Band EQ & Kill Switches */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2.5 border-t border-purple-400/15">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2.5 border-t border-[#26262E]">
           <div className="space-y-2">
             <div className="flex justify-between text-[11px] text-slate-400">
               <span>Tempo / Pitch</span>
@@ -1375,10 +1375,10 @@ export const MasteringDjView: React.FC<MasteringDjViewProps> = ({
                   onClick={() =>
                     setState((prev) => ({ ...prev, [band.keyKill]: !prev[band.keyKill as keyof DeckUIState] }))
                   }
-                  className={`px-2 py-0.5 rounded-full text-[10px] font-bold shrink-0 transition-all duration-200 active:scale-95 cursor-pointer ${
+                  className={`px-2 py-0.5 rounded-full text-[10px] font-bold shrink-0 transition-colors duration-150 active:scale-95 cursor-pointer ${
                     band.kill
-                      ? 'bg-[#FF2A7A] text-white shadow-[0_0_10px_rgba(255,42,122,0.45)]'
-                      : 'bg-[#140F2B] border border-purple-400/20 text-slate-400 hover:text-white'
+                      ? 'bg-[#F12C4C] text-white'
+                      : 'bg-[#18181D] border border-[#26262E] text-zinc-400 hover:text-white'
                   }`}
                 >
                   KILL
@@ -1393,21 +1393,21 @@ export const MasteringDjView: React.FC<MasteringDjViewProps> = ({
           <button
             type="button"
             onClick={() => handleVinylBrake(deckId)}
-            className="py-1.5 px-3 rounded-full bg-[#140F2B] border border-purple-400/20 hover:border-[#FF2A7A] text-xs font-semibold text-slate-200 inline-flex items-center justify-center gap-1.5 transition-all duration-200 active:scale-95 cursor-pointer"
+            className="py-1.5 px-3 rounded-full bg-[#18181D] border border-[#26262E] hover:border-[#F12C4C] text-xs font-semibold text-zinc-200 inline-flex items-center justify-center gap-1.5 transition-colors duration-150 active:scale-95 cursor-pointer"
           >
-            <Disc className="w-3.5 h-3.5 text-[#FF2A7A]" />
+            <Disc className="w-3.5 h-3.5 text-[#F12C4C]" />
             <span>Vinyl Brake</span>
           </button>
           <button
             type="button"
             onClick={() => handleEchoOut(deckId)}
-            className={`py-1.5 px-3 rounded-full border text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-all duration-200 active:scale-95 cursor-pointer ${
+            className={`py-1.5 px-3 rounded-full border text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors duration-150 active:scale-95 cursor-pointer ${
               state.echoActive
-                ? 'bg-[#00E5FF] border-[#00E5FF] text-[#06050D] shadow-[0_0_14px_rgba(0,229,255,0.4)]'
-                : 'bg-[#140F2B] border-purple-400/20 hover:border-[#00E5FF] text-slate-200'
+                ? 'bg-[#00E5FF] border-[#00E5FF] text-[#09090B]'
+                : 'bg-[#18181D] border-[#26262E] hover:border-[#00E5FF] text-zinc-200'
             }`}
           >
-            <Waves className={`w-3.5 h-3.5 ${state.echoActive ? 'text-[#06050D]' : 'text-[#00E5FF]'}`} />
+            <Waves className={`w-3.5 h-3.5 ${state.echoActive ? 'text-[#09090B]' : 'text-[#00E5FF]'}`} />
             <span>Echo Out</span>
           </button>
         </div>
@@ -1421,7 +1421,7 @@ export const MasteringDjView: React.FC<MasteringDjViewProps> = ({
     <div className="p-3 sm:p-4 lg:p-6 max-w-[1440px] mx-auto w-full max-w-full overflow-x-clip space-y-4 sm:space-y-6">
       {/* Section 1: Pro Mastering Rack */}
       <section className="studio-panel rounded-2xl p-4 sm:p-5 space-y-5 min-w-0">
-        <div className="flex flex-wrap items-center justify-between gap-3 sm:gap-4 border-b border-purple-400/15 pb-4">
+        <div className="flex flex-wrap items-center justify-between gap-3 sm:gap-4 border-b border-[#26262E] pb-4">
           <div className="space-y-1 min-w-0">
             <div className="flex items-center gap-2.5 flex-wrap">
               <span className="w-7 h-7 rounded-lg bg-[#00E5FF]/15 border border-[#00E5FF]/40 text-[#00E5FF] inline-flex items-center justify-center shrink-0">
@@ -1430,7 +1430,7 @@ export const MasteringDjView: React.FC<MasteringDjViewProps> = ({
               <h1 className="font-display text-base sm:text-lg font-bold text-white">Pro Mastering Bus Rack</h1>
               <ProUnlockedBadge label="MASTERING PRO" />
             </div>
-            <p className="text-xs text-slate-400">
+            <p className="text-xs text-zinc-400">
               Real-time 3-band parametric EQ, dynamics compressor, mid-side stereo imager &amp; brickwall limiter
             </p>
           </div>
@@ -1441,10 +1441,10 @@ export const MasteringDjView: React.FC<MasteringDjViewProps> = ({
                 key={pid}
                 type="button"
                 onClick={() => applyMasteringPreset(pid)}
-                className={`px-3.5 py-1.5 rounded-full border text-xs font-semibold capitalize transition-all duration-200 active:scale-95 cursor-pointer ${
+                className={`px-3.5 py-1.5 rounded-full border text-xs font-semibold capitalize transition-colors duration-150 active:scale-95 cursor-pointer ${
                   m.preset === pid && !m.bypass
-                    ? 'bg-[#A855F7] border-[#C084FC] text-white shadow-[0_0_14px_rgba(168,85,247,0.4)]'
-                    : 'bg-[#120E28] border-purple-400/20 text-slate-300 hover:border-purple-300/40 hover:text-white'
+                    ? 'bg-[#F12C4C] border-[#F12C4C] text-white'
+                    : 'bg-[#18181D] border-[#26262E] text-zinc-300 hover:border-white/25 hover:text-white'
                 }`}
               >
                 {pid}
@@ -1453,10 +1453,10 @@ export const MasteringDjView: React.FC<MasteringDjViewProps> = ({
             <button
               type="button"
               onClick={() => updateMastering({ bypass: !m.bypass })}
-              className={`px-3.5 py-1.5 rounded-full border text-xs font-semibold transition-all duration-200 active:scale-95 cursor-pointer ${
+              className={`px-3.5 py-1.5 rounded-full border text-xs font-semibold transition-colors duration-150 active:scale-95 cursor-pointer ${
                 m.bypass
-                  ? 'bg-[#FF2A7A] border-[#FF2A7A] text-white shadow-[0_0_14px_rgba(255,42,122,0.4)]'
-                  : 'bg-[#120E28] border-purple-400/20 text-slate-300 hover:border-purple-300/40'
+                  ? 'bg-[#F12C4C] border-[#F12C4C] text-white'
+                  : 'bg-[#18181D] border-[#26262E] text-zinc-300 hover:border-white/25'
               }`}
             >
               {m.bypass ? 'Bypassed' : 'Bypass'}
@@ -1465,7 +1465,7 @@ export const MasteringDjView: React.FC<MasteringDjViewProps> = ({
               type="button"
               onClick={handleExportMasterWav}
               disabled={isExporting}
-              className="px-4 py-1.5 rounded-full artist-cta-gradient hover:brightness-110 text-white text-xs font-bold inline-flex items-center gap-1.5 disabled:opacity-50 transition-all duration-200 active:scale-95 cursor-pointer"
+              className="px-4 py-1.5 rounded-full artist-cta-gradient hover:brightness-110 text-white text-xs font-bold inline-flex items-center gap-1.5 disabled:opacity-50 transition-all duration-150 active:scale-95 cursor-pointer"
             >
               <Download className="w-3.5 h-3.5" />
               <span>{isExporting ? 'Rendering .WAV...' : 'Offline Mixdown (.WAV)'}</span>
@@ -1476,7 +1476,7 @@ export const MasteringDjView: React.FC<MasteringDjViewProps> = ({
         {/* 4 Mastering Modules + Live Stereo LUFS Meter */}
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-3 sm:gap-4">
           {/* 3-Band Parametric EQ */}
-          <div className="bg-[#080614]/85 border border-purple-400/20 rounded-2xl p-4 space-y-2.5 min-w-0">
+          <div className="bg-[#111115] border border-[#26262E] rounded-2xl p-4 space-y-2.5 min-w-0">
             <div className="flex items-center justify-between">
               <span className="text-xs font-display font-bold text-white inline-flex items-center gap-1.5">
                 <Sliders className="w-3.5 h-3.5 text-[#00E5FF]" />
@@ -1487,7 +1487,7 @@ export const MasteringDjView: React.FC<MasteringDjViewProps> = ({
                 onClick={() =>
                   updateMastering({ eqLowGainDb: 0, eqMidGainDb: 0, eqHighGainDb: 0 })
                 }
-                className="px-2 py-0.5 rounded-full bg-[#140F2B] text-[11px] text-slate-400 hover:text-white transition-colors cursor-pointer"
+                className="px-2 py-0.5 rounded-full bg-[#18181D] border border-[#26262E] text-[11px] text-zinc-400 hover:text-white transition-colors cursor-pointer"
               >
                 Flat
               </button>
@@ -1498,7 +1498,7 @@ export const MasteringDjView: React.FC<MasteringDjViewProps> = ({
               { label: `High (${(m.eqHighFreq / 1000).toFixed(1)}kHz)`, val: m.eqHighGainDb, key: 'eqHighGainDb' },
             ].map((b) => (
               <div key={b.key} className="space-y-1">
-                <div className="flex justify-between text-[11px] text-slate-400">
+                <div className="flex justify-between text-[11px] text-zinc-400">
                   <span>{b.label}</span>
                   <span className="font-mono-tabular text-[#00E5FF]">
                     {b.val > 0 ? `+${b.val.toFixed(1)}` : b.val.toFixed(1)} dB
@@ -1518,18 +1518,18 @@ export const MasteringDjView: React.FC<MasteringDjViewProps> = ({
           </div>
 
           {/* Dynamics Compressor */}
-          <div className="bg-[#080614]/85 border border-purple-400/20 rounded-2xl p-4 space-y-2.5 min-w-0">
+          <div className="bg-[#111115] border border-[#26262E] rounded-2xl p-4 space-y-2.5 min-w-0">
             <div className="flex items-center justify-between">
               <span className="text-xs font-display font-bold text-white inline-flex items-center gap-1.5">
-                <Gauge className="w-3.5 h-3.5 text-[#FF2A7A]" />
+                <Gauge className="w-3.5 h-3.5 text-[#F12C4C]" />
                 <span>Compressor</span>
               </span>
-              <span className="font-mono-tabular text-[11px] text-[#FF2A7A]">
+              <span className="font-mono-tabular text-[11px] text-[#F12C4C]">
                 GR {meters.grDb.toFixed(1)} dB
               </span>
             </div>
             <div className="space-y-1">
-              <div className="flex justify-between text-[11px] text-slate-400">
+              <div className="flex justify-between text-[11px] text-zinc-400">
                 <span>Threshold</span>
                 <span className="font-mono-tabular text-white">{m.compThresholdDb} dB</span>
               </div>
@@ -1544,7 +1544,7 @@ export const MasteringDjView: React.FC<MasteringDjViewProps> = ({
               />
             </div>
             <div className="space-y-1">
-              <div className="flex justify-between text-[11px] text-slate-400">
+              <div className="flex justify-between text-[11px] text-zinc-400">
                 <span>Ratio</span>
                 <span className="font-mono-tabular text-white">{m.compRatio.toFixed(1)}:1</span>
               </div>
@@ -1559,7 +1559,7 @@ export const MasteringDjView: React.FC<MasteringDjViewProps> = ({
               />
             </div>
             <div className="space-y-1">
-              <div className="flex justify-between text-[11px] text-slate-400">
+              <div className="flex justify-between text-[11px] text-zinc-400">
                 <span>Attack / Release</span>
                 <span className="font-mono-tabular text-white">
                   {m.compAttackMs} / {m.compReleaseMs}ms
@@ -1578,10 +1578,10 @@ export const MasteringDjView: React.FC<MasteringDjViewProps> = ({
           </div>
 
           {/* Stereo Imager */}
-          <div className="bg-[#080614]/85 border border-purple-400/20 rounded-2xl p-4 space-y-3 min-w-0">
+          <div className="bg-[#111115] border border-[#26262E] rounded-2xl p-4 space-y-3 min-w-0">
             <div className="flex items-center justify-between">
               <span className="text-xs font-display font-bold text-white inline-flex items-center gap-1.5">
-                <Maximize2 className="w-3.5 h-3.5 text-[#A855F7]" />
+                <Maximize2 className="w-3.5 h-3.5 text-[#00E5FF]" />
                 <span>Stereo Imager</span>
               </span>
               <span className="font-mono-tabular text-xs text-[#00E5FF]">{m.stereoWidth}%</span>
@@ -1595,12 +1595,12 @@ export const MasteringDjView: React.FC<MasteringDjViewProps> = ({
               onChange={(e) => updateMastering({ stereoWidth: Number(e.target.value) })}
               className="studio-slider w-full"
             />
-            <div className="flex justify-between text-[10px] font-mono-tabular text-slate-500">
+            <div className="flex justify-between text-[10px] font-mono-tabular text-zinc-500">
               <span>0% Mono</span>
               <button
                 type="button"
                 onClick={() => updateMastering({ stereoWidth: 100 })}
-                className="px-2 py-0.5 rounded-full bg-[#140F2B] hover:text-white transition-colors cursor-pointer"
+                className="px-2 py-0.5 rounded-full bg-[#18181D] border border-[#26262E] hover:text-white transition-colors cursor-pointer"
               >
                 100%
               </button>
@@ -1609,18 +1609,18 @@ export const MasteringDjView: React.FC<MasteringDjViewProps> = ({
           </div>
 
           {/* Brickwall Limiter */}
-          <div className="bg-[#080614]/85 border border-purple-400/20 rounded-2xl p-4 space-y-3 min-w-0">
+          <div className="bg-[#111115] border border-[#26262E] rounded-2xl p-4 space-y-3 min-w-0">
             <div className="flex items-center justify-between">
               <span className="text-xs font-display font-bold text-white inline-flex items-center gap-1.5">
-                <Activity className="w-3.5 h-3.5 text-[#FF2A7A]" />
+                <Activity className="w-3.5 h-3.5 text-[#F12C4C]" />
                 <span>Brickwall Limiter</span>
               </span>
-              <span className="font-mono-tabular text-[11px] text-[#FF2A7A]">
+              <span className="font-mono-tabular text-[11px] text-[#F12C4C]">
                 {m.limiterCeilingDb.toFixed(1)} dBTP
               </span>
             </div>
             <div className="space-y-1">
-              <div className="flex justify-between text-[11px] text-slate-400">
+              <div className="flex justify-between text-[11px] text-zinc-400">
                 <span>Input Drive</span>
                 <span className="font-mono-tabular text-white">+{m.limiterDriveDb.toFixed(1)} dB</span>
               </div>
@@ -1635,7 +1635,7 @@ export const MasteringDjView: React.FC<MasteringDjViewProps> = ({
               />
             </div>
             <div className="space-y-1">
-              <div className="flex justify-between text-[11px] text-slate-400">
+              <div className="flex justify-between text-[11px] text-zinc-400">
                 <span>Ceiling</span>
                 <span className="font-mono-tabular text-white">{m.limiterCeilingDb.toFixed(1)} dB</span>
               </div>
@@ -1652,7 +1652,7 @@ export const MasteringDjView: React.FC<MasteringDjViewProps> = ({
           </div>
 
           {/* Live Stereo LUFS / Peak Meters */}
-          <div className="bg-[#080614]/85 border border-purple-400/20 rounded-2xl p-4 flex flex-col justify-between space-y-2.5 min-w-0">
+          <div className="bg-[#111115] border border-[#26262E] rounded-2xl p-4 flex flex-col justify-between space-y-2.5 min-w-0">
             <div className="flex items-center justify-between">
               <span className="text-xs font-display font-bold text-white inline-flex items-center gap-1.5">
                 <BarChart3 className="w-3.5 h-3.5 text-[#00E5FF]" />
@@ -1665,14 +1665,14 @@ export const MasteringDjView: React.FC<MasteringDjViewProps> = ({
 
             <div className="space-y-2">
               <div className="space-y-1">
-                <div className="flex justify-between text-[10px] font-mono-tabular text-slate-400">
+                <div className="flex justify-between text-[10px] font-mono-tabular text-zinc-400">
                   <span>CH L</span>
                   <span>{(meters.peakL * 100).toFixed(0)}%</span>
                 </div>
                 <div className="h-2.5 bg-white/[0.06] rounded-full overflow-hidden">
                   <div
                     className={`h-full rounded-full transition-all duration-75 ${
-                      meters.peakL > 0.92 ? 'bg-[#FF2A7A]' : 'bg-gradient-to-r from-[#A855F7] to-[#00E5FF]'
+                      meters.peakL > 0.92 ? 'bg-[#F12C4C]' : 'bg-gradient-to-r from-[#00E5FF] to-[#10B981]'
                     }`}
                     style={{ width: `${Math.min(100, meters.peakL * 100)}%` }}
                   />
@@ -1680,14 +1680,14 @@ export const MasteringDjView: React.FC<MasteringDjViewProps> = ({
               </div>
 
               <div className="space-y-1">
-                <div className="flex justify-between text-[10px] font-mono-tabular text-slate-400">
+                <div className="flex justify-between text-[10px] font-mono-tabular text-zinc-400">
                   <span>CH R</span>
                   <span>{(meters.peakR * 100).toFixed(0)}%</span>
                 </div>
                 <div className="h-2.5 bg-white/[0.06] rounded-full overflow-hidden">
                   <div
                     className={`h-full rounded-full transition-all duration-75 ${
-                      meters.peakR > 0.92 ? 'bg-[#FF2A7A]' : 'bg-gradient-to-r from-[#A855F7] to-[#00E5FF]'
+                      meters.peakR > 0.92 ? 'bg-[#F12C4C]' : 'bg-gradient-to-r from-[#00E5FF] to-[#10B981]'
                     }`}
                     style={{ width: `${Math.min(100, meters.peakR * 100)}%` }}
                   />
@@ -1695,13 +1695,13 @@ export const MasteringDjView: React.FC<MasteringDjViewProps> = ({
               </div>
 
               <div className="space-y-1">
-                <div className="flex justify-between text-[10px] font-mono-tabular text-slate-400">
+                <div className="flex justify-between text-[10px] font-mono-tabular text-zinc-400">
                   <span>LOUDNESS</span>
                   <span>{meters.lufs > -9 ? 'HOT' : 'NOMINAL'}</span>
                 </div>
                 <div className="h-2 bg-white/[0.06] rounded-full overflow-hidden">
                   <div
-                    className="h-full rounded-full bg-gradient-to-r from-[#00E5FF] to-emerald-400 transition-all duration-75"
+                    className="h-full rounded-full bg-gradient-to-r from-[#00E5FF] to-[#10B981] transition-all duration-75"
                     style={{ width: `${lufsPct}%` }}
                   />
                 </div>
@@ -1715,7 +1715,7 @@ export const MasteringDjView: React.FC<MasteringDjViewProps> = ({
       <section className="studio-panel rounded-2xl p-4 sm:p-5 space-y-5 min-w-0">
         <div className="flex flex-wrap items-center justify-between gap-3 sm:gap-4">
           <div className="flex items-center gap-2.5 flex-wrap">
-            <span className="w-7 h-7 rounded-lg bg-[#FF2A7A]/15 border border-[#FF2A7A]/40 text-[#FF2A7A] inline-flex items-center justify-center shrink-0">
+            <span className="w-7 h-7 rounded-lg bg-[#F12C4C]/15 border border-[#F12C4C]/40 text-[#F12C4C] inline-flex items-center justify-center shrink-0">
               <Disc3 className="w-4 h-4" />
             </span>
             <h2 className="font-display text-base sm:text-lg font-bold text-white">Dual-Deck DJ Performance Console</h2>
@@ -1724,11 +1724,11 @@ export const MasteringDjView: React.FC<MasteringDjViewProps> = ({
 
           {/* Pad FX Bank */}
           <div className="flex items-center gap-2 flex-wrap">
-            <span className="text-[11px] font-medium text-slate-400 mr-1">Pad FX:</span>
+            <span className="text-[11px] font-medium text-zinc-400 mr-1">Pad FX:</span>
             <button
               type="button"
               onClick={triggerAirhornFX}
-              className="px-3.5 py-1.5 rounded-full bg-[#FF2A7A]/15 border border-[#FF2A7A]/50 hover:bg-[#FF2A7A] text-white text-xs font-bold inline-flex items-center gap-1.5 transition-all duration-200 active:scale-95 cursor-pointer"
+              className="px-3.5 py-1.5 rounded-full bg-[#F12C4C]/15 border border-[#F12C4C]/50 hover:bg-[#F12C4C] text-white text-xs font-bold inline-flex items-center gap-1.5 transition-colors duration-150 active:scale-95 cursor-pointer"
             >
               <Zap className="w-3.5 h-3.5" />
               <span>Airhorn</span>
@@ -1736,7 +1736,7 @@ export const MasteringDjView: React.FC<MasteringDjViewProps> = ({
             <button
               type="button"
               onClick={triggerSirenFX}
-              className="px-3.5 py-1.5 rounded-full bg-[#00E5FF]/15 border border-[#00E5FF]/50 hover:bg-[#00E5FF] hover:text-[#06050D] text-[#00E5FF] text-xs font-bold inline-flex items-center gap-1.5 transition-all duration-200 active:scale-95 cursor-pointer"
+              className="px-3.5 py-1.5 rounded-full bg-[#00E5FF]/15 border border-[#00E5FF]/50 hover:bg-[#00E5FF] hover:text-[#09090B] text-[#00E5FF] text-xs font-bold inline-flex items-center gap-1.5 transition-colors duration-150 active:scale-95 cursor-pointer"
             >
               <Radio className="w-3.5 h-3.5" />
               <span>Dub Siren</span>
@@ -1750,18 +1750,18 @@ export const MasteringDjView: React.FC<MasteringDjViewProps> = ({
         </div>
 
         {/* Center Crossfader */}
-        <div className="bg-[#080614]/85 border border-purple-400/20 rounded-2xl p-4 w-full max-w-xl mx-auto space-y-2.5">
+        <div className="bg-[#111115] border border-[#26262E] rounded-2xl p-4 w-full max-w-xl mx-auto space-y-2.5">
           <div className="flex items-center justify-between gap-1.5 flex-wrap text-[11px] sm:text-xs font-mono-tabular">
             <span className="text-[#00E5FF] font-bold">DECK A ({Math.round((1 - crossfader) * 100)}%)</span>
             <button
               type="button"
               onClick={() => setCrossfader(0.5)}
-              className="px-2.5 py-1 rounded-full bg-[#140F2B] border border-purple-400/20 text-slate-300 hover:text-white inline-flex items-center gap-1 text-[11px] transition-all cursor-pointer"
+              className="px-2.5 py-1 rounded-full bg-[#18181D] border border-[#26262E] text-zinc-300 hover:text-white inline-flex items-center gap-1 text-[11px] transition-colors cursor-pointer"
             >
               <RotateCcw className="w-3 h-3" />
               <span>Center</span>
             </button>
-            <span className="text-[#FF2A7A] font-bold">DECK B ({Math.round(crossfader * 100)}%)</span>
+            <span className="text-[#F12C4C] font-bold">DECK B ({Math.round(crossfader * 100)}%)</span>
           </div>
           <input
             type="range"

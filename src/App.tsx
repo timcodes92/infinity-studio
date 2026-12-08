@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
-import { audioHub } from './audio/audioContext';
+import { audioHub, createDefaultMastering } from './audio/audioContext';
 import { createStarterProject, createTrack, makeId } from './audio/defaultProject';
 import { globalAudio, PlaybackOwner } from './audio/globalAudioManager';
 import { computeWaveformPeaks } from './audio/musicTheory';
@@ -19,7 +19,15 @@ import { SaveProjectModal } from './components/SaveProjectModal';
 import { SharedTrackLibraryBar } from './components/SharedTrackLibraryBar';
 import { StemMixerView } from './components/stems/StemMixerView';
 import { StudioView } from './components/studio/StudioView';
+import { useAuth } from './context/AuthContext';
+import { testConnection } from './firebase';
 import { useOnlineStatus } from './hooks/usePWAInstall';
+import {
+  deleteCloudProject,
+  listCloudProjects,
+  renameCloudProject,
+  saveCloudProject,
+} from './storage/cloudProjects';
 import {
   clearAllAudioTracksDB,
   deleteAudioTrackFromDB,
@@ -47,22 +55,91 @@ import {
 import { sendStudioNotification, useStudioNotifications } from './utils/studioNotifications';
 
 const EXPLODED_STEM_DEFS: { id: SixStemId; label: string; color: string }[] = [
-  { id: 'vocals', label: 'Lead Vocals (Stem)', color: '#3B82F6' },
-  { id: 'drums', label: 'Kick & Snare (Stem)', color: '#38BDF8' },
-  { id: 'bass', label: 'Sub & Bass (Stem)', color: '#14B8A6' },
+  { id: 'vocals', label: 'Lead Vocals (Stem)', color: '#F12C4C' },
+  { id: 'drums', label: 'Kick & Snare (Stem)', color: '#00E5FF' },
+  { id: 'bass', label: 'Sub & Bass (Stem)', color: '#10B981' },
   { id: 'melody', label: 'Guitar / Keys (Stem)', color: '#F59E0B' },
-  { id: 'percussion', label: 'Hi-Hats & Perc (Stem)', color: '#EF4444' },
-  { id: 'backing', label: 'Strings & Pads (Stem)', color: '#10B981' },
+  { id: 'percussion', label: 'Hi-Hats & Perc (Stem)', color: '#EC4899' },
+  { id: 'backing', label: 'Strings & Pads (Stem)', color: '#3B82F6' },
 ];
 
+function createBlankUserProject(name: string): StudioProject {
+  const vocalTrack = createTrack('mic', 0, 'Lead Vocals');
+  vocalTrack.armed = true;
+  vocalTrack.autoPitch.enabled = true;
+  vocalTrack.vocalFx = 'warm-radio';
+
+  const drumTrack = createTrack('drums', 1, 'Beat Maker');
+  drumTrack.armed = false;
+
+  const synthTrack = createTrack('synth', 2, 'Keys & Chords');
+  synthTrack.armed = false;
+
+  return {
+    id: makeId('proj'),
+    name,
+    updatedAt: Date.now(),
+    bpm: 108,
+    musicalKey: 'A',
+    musicalScale: 'Minor',
+    loopEnabled: false,
+    loopStartBar: 1,
+    loopEndBar: 5,
+    metronomeEnabled: false,
+    micLatencyMs: 0,
+    tracks: [vocalTrack, drumTrack, synthTrack],
+    mastering: createDefaultMastering(),
+    stemData: {
+      trackName: 'No Track Loaded',
+      detectedBpm: 108,
+      detectedKey: 'A',
+      detectedScale: 'Minor',
+      chords: [],
+      lyrics: '',
+    },
+  };
+}
+
+function collectReferencedBlobIds(proj: StudioProject): Set<string> {
+  const ids = new Set<string>();
+  for (const tr of proj.tracks) {
+    for (const clip of tr.clips) {
+      if (!clip.audioBlobId) continue;
+      ids.add(clip.audioBlobId);
+      const m = clip.audioBlobId.match(/^stem_(.+)_(vocals|bass|drums|melody|percussion|backing)$/);
+      if (m) ids.add(m[1]);
+    }
+  }
+  if (proj.stemData?.audioBlobId) ids.add(proj.stemData.audioBlobId);
+  if (proj.djDecks?.deckA?.blobId) ids.add(proj.djDecks.deckA.blobId);
+  if (proj.djDecks?.deckB?.blobId) ids.add(proj.djDecks.deckB.blobId);
+  return ids;
+}
+
+function mergeProjects(local: StudioProject[], cloud: StudioProject[]): StudioProject[] {
+  const byId = new Map<string, StudioProject>();
+  for (const p of local) {
+    byId.set(p.id, p);
+  }
+  for (const cp of cloud) {
+    const existing = byId.get(cp.id);
+    if (!existing || (cp.updatedAt || 0) >= (existing.updatedAt || 0)) {
+      byId.set(cp.id, cp);
+    }
+  }
+  return Array.from(byId.values()).sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+}
+
 export default function App() {
-  const [activeMode, setActiveMode] = useState<StudioMode>('studio');
+  const { user, authReady } = useAuth();
+  const [activeMode, setActiveMode] = useState<StudioMode>('projects');
   const [vaultProjects, setVaultProjects] = useState<StudioProject[]>(() => loadVaultProjects());
   const [sharedTracks, setSharedTracks] = useState<SharedTrackEntry[]>([]);
   const [activeProject, setActiveProject] = useState<StudioProject>(
     () => loadActiveSessionSnapshot() || createStarterProject()
   );
   const [isAudioHydrating, setIsAudioHydrating] = useState<boolean>(true);
+  const [isSyncingCloud, setIsSyncingCloud] = useState<boolean>(false);
   const [audioHydrationTick, setAudioHydrationTick] = useState<number>(0);
   const [saveModalOpen, setSaveModalOpen] = useState(false);
   const [justSaved, setJustSaved] = useState(false);
@@ -112,6 +189,46 @@ export default function App() {
     }, 2600);
   }, []);
 
+  // Verify Firestore connection once on mount
+  useEffect(() => {
+    void testConnection();
+  }, []);
+
+  // Load & merge user's Google Cloud projects when signed in
+  useEffect(() => {
+    if (!authReady || !user || user.emailVerified === false) return;
+    let cancelled = false;
+    const syncOnSignIn = async () => {
+      setIsSyncingCloud(true);
+      try {
+        const cloudList = await listCloudProjects(user.uid);
+        if (cancelled) return;
+        const localList = loadVaultProjects();
+        const merged = mergeProjects(localList, cloudList);
+        setVaultProjects(merged);
+        // Backfill local-only projects up to cloud cleanly
+        const cloudIds = new Set(cloudList.map((c) => c.id));
+        for (const lp of localList.slice(0, 8)) {
+          if (!cloudIds.has(lp.id)) {
+            try {
+              await saveCloudProject(user.uid, lp);
+            } catch {
+              // ignore individual backfill error
+            }
+          }
+        }
+      } catch {
+        // Offline or unreachable — keep local vault working cleanly
+      } finally {
+        if (!cancelled) setIsSyncingCloud(false);
+      }
+    };
+    void syncOnSignIn();
+    return () => {
+      cancelled = true;
+    };
+  }, [authReady, user]);
+
   // Auto-save active working session snapshot across reloads/reopens
   useEffect(() => {
     const t = window.setTimeout(() => {
@@ -134,7 +251,19 @@ export default function App() {
     }
     if (needed.size === 0) return;
     for (const [clipBlobId, info] of needed.entries()) {
-      const srcBuf = audioBufferMap.current.get(info.sourceId);
+      let srcBuf = audioBufferMap.current.get(info.sourceId);
+      if (!srcBuf) {
+        const rec = await loadSingleAudioTrackFromDB(info.sourceId);
+        if (rec) {
+          try {
+            const ctx = audioHub.getContext();
+            srcBuf = await ctx.decodeAudioData(await rec.fileBlob.arrayBuffer());
+            audioBufferMap.current.set(info.sourceId, srcBuf);
+          } catch {
+            // ignore corrupted source
+          }
+        }
+      }
       if (!srcBuf) continue;
       try {
         const stemBuf = await renderSingleStemBuffer(srcBuf, info.stemId);
@@ -142,11 +271,11 @@ export default function App() {
       } catch {
         // ignore individual stem reconstruction error
       }
-      await new Promise((r) => window.setTimeout(r, 12));
+      await new Promise((r) => window.setTimeout(r, 8));
     }
   }, []);
 
-  // Hydrate persisted audio library from IndexedDB on startup & configure clean background suspension
+  // Hydrate ONLY referenced blobs on startup so the app opens fast and stays lightweight
   useEffect(() => {
     let cancelled = false;
 
@@ -156,15 +285,17 @@ export default function App() {
         const records = await loadAllAudioTracksFromDB();
         if (cancelled) return;
 
-        // Immediately surface imported songs in SharedTrackLibraryBar (filtering out internal mic take entries)
+        // Immediately surface imported songs in SharedTrackLibraryBar (without decoding every file upfront)
         const libraryEntries = records
           .map((r) => r.entry)
           .filter((e) => !e.id.startsWith('aud_'));
         setSharedTracks(libraryEntries);
 
+        const neededIds = collectReferencedBlobIds(activeProjectRef.current);
         const ctx = audioHub.getContext();
         for (const rec of records) {
           if (cancelled) return;
+          if (!neededIds.has(rec.id)) continue;
           if (!audioBufferMap.current.has(rec.id)) {
             try {
               const ab = await rec.fileBlob.arrayBuffer();
@@ -173,13 +304,12 @@ export default function App() {
             } catch {
               // ignore corrupted individual blob
             }
-            await new Promise((r) => window.setTimeout(r, 12));
+            await new Promise((r) => window.setTimeout(r, 8));
           }
         }
 
         if (!cancelled) {
-          await hydrateVirtualStemClips(activeProject);
-          // Refresh any missing clip waveforms cleanly once buffers are loaded
+          await hydrateVirtualStemClips(activeProjectRef.current);
           setActiveProject((prev) => ({
             ...prev,
             tracks: prev.tracks.map((tr) => ({
@@ -188,7 +318,7 @@ export default function App() {
                 if (c.peaks.length === 0 && c.audioBlobId) {
                   const buf = audioBufferMap.current.get(c.audioBlobId);
                   if (buf) {
-                    return { ...c, peaks: computeWaveformPeaks(buf, 280) };
+                    return { ...c, peaks: computeWaveformPeaks(buf, 120) };
                   }
                 }
                 return c;
@@ -261,9 +391,13 @@ export default function App() {
     audioHub.updateMastering(activeProject.mastering);
   }, [activeProject.mastering]);
 
-  // Fast In-Memory Project State Update
+  // Fast In-Memory Project State Update (keeps activeProjectRef immediately fresh for instant saves)
   const handleUpdateProject = useCallback((updater: (prev: StudioProject) => StudioProject) => {
-    setActiveProject((prev) => ({ ...updater(prev), updatedAt: Date.now() }));
+    setActiveProject((prev) => {
+      const next = { ...updater(prev), updatedAt: Date.now() };
+      activeProjectRef.current = next;
+      return next;
+    });
   }, []);
 
   const handleChangeMode = useCallback((mode: StudioMode) => {
@@ -271,118 +405,191 @@ export default function App() {
   }, []);
 
   const persistProjectToVault = useCallback(
-    (projectName?: string, saveAsNewCopy = false) => {
+    async (projectName?: string, saveAsNewCopy = false) => {
+      const latestProj = activeProjectRef.current;
       const { saved, projects, ok, trimmedOld } = saveProjectToVault(
-        activeProject,
-        projectName ?? activeProject.name,
+        latestProj,
+        projectName ?? latestProj.name,
         { saveAsNewCopy }
       );
       setVaultProjects(projects);
-      setActiveProject((prev) => ({
-        ...prev,
+      const nextActive = {
+        ...latestProj,
         id: saved.id,
         name: saved.name,
         updatedAt: saved.updatedAt,
-      }));
-      if (ok) {
+      };
+      activeProjectRef.current = nextActive;
+      setActiveProject(nextActive);
+      saveActiveSessionSnapshot(nextActive);
+
+      let syncedCloud = false;
+      if (user && user.emailVerified !== false) {
+        setIsSyncingCloud(true);
+        try {
+          await saveCloudProject(user.uid, nextActive);
+          syncedCloud = true;
+        } catch {
+          // Keep local vault success even if offline
+        } finally {
+          setIsSyncingCloud(false);
+        }
+      }
+
+      if (ok || syncedCloud) {
         triggerJustSavedBadge();
         showVaultToast(
-          trimmedOld
+          syncedCloud
+            ? `✓ Saved "${saved.name}" to Google Cloud & Projects.`
+            : trimmedOld
             ? `✓ Saved "${saved.name}" (trimmed older storage items for space).`
-            : `✓ Saved! "${saved.name}" is in Projects Vault.`
+            : `✓ Saved "${saved.name}" to My Projects.`
         );
         void sendStudioNotification(
           'Project Saved',
-          `Project Saved: ${saved.name} is safely stored in your vault.`,
+          `Project Saved: ${saved.name} is safely stored.`,
           `project-saved-${saved.id}`
         );
       } else {
-        showVaultToast('Could not write to browser storage — clear older projects to free space.');
+        showVaultToast('Could not write to storage — remove older projects to free space.');
       }
     },
-    [activeProject, showVaultToast, triggerJustSavedBadge]
+    [showVaultToast, triggerJustSavedBadge, user]
   );
 
   const handleQuickSaveProject = useCallback(() => {
-    persistProjectToVault(activeProject.name, false);
-  }, [activeProject.name, persistProjectToVault]);
+    void persistProjectToVault(activeProjectRef.current.name, false);
+  }, [persistProjectToVault]);
 
   const handleConfirmSaveProject = useCallback(
     (projectName: string, saveAsNewCopy: boolean) => {
-      persistProjectToVault(projectName, saveAsNewCopy);
+      void persistProjectToVault(projectName, saveAsNewCopy);
       setSaveModalOpen(false);
     },
     [persistProjectToVault]
   );
 
-  const handleNewBlankSession = useCallback(() => {
+  const handleNewProject = useCallback(() => {
     globalAudio.stopAll();
     audioHub.stopActivePlayback();
     const num = vaultProjects.length + 1;
-    const fresh = createStarterProject(`Studio Session ${String(num).padStart(2, '0')}`);
+    const fresh = createBlankUserProject(`New Track ${String(num).padStart(2, '0')}`);
+    activeProjectRef.current = fresh;
     setActiveProject(fresh);
+    saveActiveSessionSnapshot(fresh);
     setActiveMode('studio');
-  }, [vaultProjects.length]);
+    showVaultToast(`Started "${fresh.name}" — record vocals, build beats, or import audio.`);
+  }, [showVaultToast, vaultProjects.length]);
+
+  const ensureProjectAudioHydrated = useCallback(async (proj: StudioProject) => {
+    const neededIds = collectReferencedBlobIds(proj);
+    const ctx = audioHub.getContext();
+    for (const id of neededIds) {
+      if (audioBufferMap.current.has(id)) continue;
+      const rec = await loadSingleAudioTrackFromDB(id);
+      if (!rec) continue;
+      try {
+        const decoded = await ctx.decodeAudioData(await rec.fileBlob.arrayBuffer());
+        audioBufferMap.current.set(id, decoded);
+      } catch {
+        // ignore corrupted individual blob
+      }
+    }
+    await hydrateVirtualStemClips(proj);
+  }, [hydrateVirtualStemClips]);
 
   const handleLoadVaultProject = useCallback(
     async (proj: StudioProject) => {
       globalAudio.stopAll();
       audioHub.stopActivePlayback();
       const restored = JSON.parse(JSON.stringify(proj)) as StudioProject;
-      await hydrateVirtualStemClips(restored);
+      await ensureProjectAudioHydrated(restored);
       restored.tracks = restored.tracks.map((tr) => ({
         ...tr,
         clips: tr.clips.map((clip) => {
           if (clip.peaks.length === 0 && clip.audioBlobId) {
             const buf = audioBufferMap.current.get(clip.audioBlobId);
             if (buf) {
-              return { ...clip, peaks: computeWaveformPeaks(buf, 280) };
+              return { ...clip, peaks: computeWaveformPeaks(buf, 120) };
             }
           }
           return clip;
         }),
       }));
+      activeProjectRef.current = restored;
       setActiveProject(restored);
+      saveActiveSessionSnapshot(restored);
       setAudioHydrationTick((n) => n + 1);
       setActiveMode('studio');
-      showVaultToast(`Loaded "${restored.name}" in Multi-Track Studio.`);
+      showVaultToast(`Opened "${restored.name}" in Studio.`);
     },
-    [hydrateVirtualStemClips, showVaultToast]
+    [ensureProjectAudioHydrated, showVaultToast]
+  );
+
+  const handleImportProjectJson = useCallback(
+    (imported: StudioProject) => {
+      const nextProj: StudioProject = {
+        ...imported,
+        id: imported.id || makeId('proj'),
+        updatedAt: Date.now(),
+      };
+      const { saved, projects } = saveProjectToVault(nextProj, nextProj.name, { saveAsNewCopy: false });
+      setVaultProjects(projects);
+      if (user && user.emailVerified !== false) {
+        void saveCloudProject(user.uid, nextProj).catch(() => {});
+      }
+      void handleLoadVaultProject({ ...nextProj, id: saved.id, name: saved.name });
+    },
+    [handleLoadVaultProject, user]
   );
 
   const handleRenameVaultProject = useCallback(
     (id: string, newName: string) => {
-      const next = renameVaultProject(id, newName);
+      const trimmed = newName.trim();
+      if (!trimmed) return;
+      const next = renameVaultProject(id, trimmed);
       setVaultProjects(next);
-      setActiveProject((prev) =>
-        prev.id === id ? { ...prev, name: newName.trim() || prev.name, updatedAt: Date.now() } : prev
-      );
-      showVaultToast(`Renamed project to "${newName.trim()}".`);
+      setActiveProject((prev) => {
+        const updated =
+          prev.id === id ? { ...prev, name: trimmed, updatedAt: Date.now() } : prev;
+        activeProjectRef.current = updated;
+        return updated;
+      });
+      if (user && user.emailVerified !== false) {
+        void renameCloudProject(user.uid, id, trimmed).catch(() => {});
+      }
+      showVaultToast(`Renamed project to "${trimmed}".`);
     },
-    [showVaultToast]
+    [showVaultToast, user]
   );
 
   const handleDeleteVaultProject = useCallback(
     (id: string) => {
       const next = deleteVaultProject(id);
       setVaultProjects(next);
-      showVaultToast('Project deleted from Vault.');
+      if (user && user.emailVerified !== false) {
+        void deleteCloudProject(user.uid, id).catch(() => {});
+      }
+      showVaultToast('Project deleted.');
     },
-    [showVaultToast]
+    [showVaultToast, user]
   );
 
-  const handleExportVaultProjectWav = useCallback(async (proj: StudioProject) => {
-    await hydrateVirtualStemClips(proj);
-    const rendered = await renderProjectMixdown(proj, audioBufferMap.current);
-    const wavBlob = encodeAudioBufferToWav(rendered);
-    const safeName = (proj.name || 'infinitystudio-mix').replace(/[^a-z0-9-_]+/gi, '_');
-    triggerBlobDownload(wavBlob, `${safeName}_mastered.wav`);
-    void sendStudioNotification(
-      'Export Complete',
-      'Export Complete: Your studio master is ready!',
-      'wav-export'
-    );
-  }, [hydrateVirtualStemClips]);
+  const handleExportVaultProjectWav = useCallback(
+    async (proj: StudioProject) => {
+      await ensureProjectAudioHydrated(proj);
+      const rendered = await renderProjectMixdown(proj, audioBufferMap.current);
+      const wavBlob = encodeAudioBufferToWav(rendered);
+      const safeName = (proj.name || 'infinitystudio-mix').replace(/[^a-z0-9-_]+/gi, '_');
+      triggerBlobDownload(wavBlob, `${safeName}_mastered.wav`);
+      void sendStudioNotification(
+        'Export Complete',
+        'Export Complete: Your studio master is ready!',
+        'wav-export'
+      );
+    },
+    [ensureProjectAudioHydrated]
+  );
 
   const resolveSharedBuffer = useCallback(async (entry: SharedTrackEntry): Promise<AudioBuffer | null> => {
     const cached = audioBufferMap.current.get(entry.id);
@@ -410,7 +617,7 @@ export default function App() {
       const cleanName = file.name.replace(/\.[^.]+$/, '');
       const bpm = detectBpmFromBuffer(decoded);
       const { key, scale } = analyzeChordsAndKey(decoded, bpm);
-      const peaks = computeWaveformPeaks(decoded, 280);
+      const peaks = computeWaveformPeaks(decoded, 120);
 
       const entry: SharedTrackEntry = {
         id: blobId,
@@ -431,7 +638,7 @@ export default function App() {
     []
   );
 
-  // Persist recorded vocal takes (aud_*) in IndexedDB so mic recordings also survive closing/reopening
+  // Persist recorded vocal takes (aud_*) in IndexedDB so mic recordings survive closing/reopening
   const registerRecordedAudioBuffer = useCallback(
     async (blobId: string, name: string, buffer: AudioBuffer) => {
       audioBufferMap.current.set(blobId, buffer);
@@ -442,9 +649,9 @@ export default function App() {
           name,
           fileName: `${name}.wav`,
           durationSec: buffer.duration,
-          bpm: activeProject.bpm,
-          musicalKey: activeProject.musicalKey,
-          musicalScale: activeProject.musicalScale,
+          bpm: activeProjectRef.current.bpm,
+          musicalKey: activeProjectRef.current.musicalKey,
+          musicalScale: activeProjectRef.current.musicalScale,
           peaks: [],
           addedAt: Date.now(),
         };
@@ -453,14 +660,14 @@ export default function App() {
         // ignore persistence error for mic takes
       }
     },
-    [activeProject.bpm, activeProject.musicalKey, activeProject.musicalScale]
+    []
   );
 
   const handleAddLibraryTrackToStudio = useCallback(
     async (entry: SharedTrackEntry) => {
       const buffer = await resolveSharedBuffer(entry);
       if (!buffer) return;
-      const newTrack = createTrack('audio', activeProject.tracks.length, entry.name);
+      const newTrack = createTrack('audio', activeProjectRef.current.tracks.length, entry.name);
       newTrack.armed = false;
       newTrack.clips = [
         {
@@ -471,7 +678,7 @@ export default function App() {
           durationSec: buffer.duration,
           sourceDurationSec: buffer.duration,
           audioBlobId: entry.id,
-          peaks: entry.peaks.length > 0 ? entry.peaks : computeWaveformPeaks(buffer, 280),
+          peaks: entry.peaks.length > 0 ? entry.peaks : computeWaveformPeaks(buffer, 120),
         },
       ];
       handleUpdateProject((prev) => ({
@@ -482,7 +689,7 @@ export default function App() {
         setActiveMode('studio');
       }
     },
-    [activeMode, activeProject.tracks.length, handleUpdateProject, resolveSharedBuffer]
+    [activeMode, handleUpdateProject, resolveSharedBuffer]
   );
 
   const handleSplitStemsFromLibrary = useCallback(
@@ -509,7 +716,6 @@ export default function App() {
     [activeMode, handleUpdateProject, resolveSharedBuffer]
   );
 
-  // Signature Unique Feature: Explode any song into 6 aligned, color-coded editable Studio tracks
   const handleExplodeStemsToStudio = useCallback(
     async (params: {
       sourceBuffer: AudioBuffer;
@@ -527,7 +733,7 @@ export default function App() {
           const stemBuf = await renderSingleStemBuffer(sourceBuffer, def.id);
           const stemBlobId = sourceBlobId ? `stem_${baseKey}_${def.id}` : makeId('stem');
           audioBufferMap.current.set(stemBlobId, stemBuf);
-          const peaks = computeWaveformPeaks(stemBuf, 280);
+          const peaks = computeWaveformPeaks(stemBuf, 120);
           const track: StudioTrack = createTrack(
             'audio',
             idx,
@@ -560,7 +766,7 @@ export default function App() {
       }));
       setAudioHydrationTick((n) => n + 1);
       setActiveMode('studio');
-      showVaultToast(`Exploded "${trackName}" into 6 editable Studio stem tracks!`);
+      showVaultToast(`Exploded "${trackName}" into 6 editable Studio tracks!`);
     },
     [handleUpdateProject, showVaultToast]
   );
@@ -603,7 +809,9 @@ export default function App() {
           clips: tr.clips.filter((c) => {
             if (!c.audioBlobId) return true;
             if (removedIds.has(c.audioBlobId)) return false;
-            const stemMatch = c.audioBlobId.match(/^stem_(.+)_(vocals|bass|drums|melody|percussion|backing)$/);
+            const stemMatch = c.audioBlobId.match(
+              /^stem_(.+)_(vocals|bass|drums|melody|percussion|backing)$/
+            );
             if (stemMatch && removedIds.has(stemMatch[1])) return false;
             return true;
           }),
@@ -612,7 +820,7 @@ export default function App() {
           proj.stemData.audioBlobId && removedIds.has(proj.stemData.audioBlobId)
             ? {
                 ...proj.stemData,
-                trackName: 'InfinityStudio Demo — Midnight Groove',
+                trackName: 'No Track Loaded',
                 audioBlobId: undefined,
               }
             : proj.stemData,
@@ -653,9 +861,11 @@ export default function App() {
   const handleQuickExportMixdown = async () => {
     setIsExportingDrawer(true);
     try {
-      const rendered = await renderProjectMixdown(activeProject, audioBufferMap.current);
+      const current = activeProjectRef.current;
+      await ensureProjectAudioHydrated(current);
+      const rendered = await renderProjectMixdown(current, audioBufferMap.current);
       const wavBlob = encodeAudioBufferToWav(rendered);
-      const safeName = (activeProject.name || 'infinitystudio-mix').replace(/[^a-z0-9-_]+/gi, '_');
+      const safeName = (current.name || 'infinitystudio-mix').replace(/[^a-z0-9-_]+/gi, '_');
       triggerBlobDownload(wavBlob, `${safeName}_mastered.wav`);
       void sendStudioNotification(
         'Export Complete',
@@ -683,37 +893,12 @@ export default function App() {
   const isActiveInVault = vaultProjects.some((p) => p.id === activeProject.id);
 
   return (
-    <div className="min-h-screen w-full max-w-full overflow-x-clip bg-gradient-to-br from-[#07090E] via-[#0B0F17] to-[#080B12] text-slate-100 flex flex-col relative">
-      {/* Matte Slate Ambient Wave Mesh (desktop-only zero-lag decorative curves) */}
-      <svg
-        aria-hidden="true"
-        viewBox="0 0 1440 900"
-        preserveAspectRatio="none"
-        className="pointer-events-none fixed inset-0 z-0 w-full h-full hidden md:block opacity-45"
-      >
-        <defs>
-          <linearGradient id="silk-wave-1" x1="0%" y1="0%" x2="100%" y2="0%">
-            <stop offset="0%" stopColor="#1E3A8A" stopOpacity="0.14" />
-            <stop offset="50%" stopColor="#0369A1" stopOpacity="0.1" />
-            <stop offset="100%" stopColor="#0F766E" stopOpacity="0.08" />
-          </linearGradient>
-          <linearGradient id="silk-wave-2" x1="100%" y1="0%" x2="0%" y2="100%">
-            <stop offset="0%" stopColor="#0284C7" stopOpacity="0.06" />
-            <stop offset="55%" stopColor="#1D4ED8" stopOpacity="0.09" />
-            <stop offset="100%" stopColor="#334155" stopOpacity="0.08" />
-          </linearGradient>
-        </defs>
-        <path
-          d="M0,180 C340,60 660,310 1040,140 C1230,55 1350,115 1440,165 L1440,0 L0,0 Z"
-          fill="url(#silk-wave-1)"
-        />
-        <path
-          d="M0,740 C280,620 620,830 980,680 C1200,590 1340,690 1440,730 L1440,900 L0,900 Z"
-          fill="url(#silk-wave-2)"
-        />
-      </svg>
+    <div className="min-h-screen w-full max-w-full overflow-x-clip bg-[#09090B] text-zinc-100 flex flex-col relative">
       <Header
         activeMode={activeMode}
+        projectName={activeProject.name}
+        projectBpm={activeProject.bpm}
+        projectKeyLabel={`${activeProject.musicalKey} ${activeProject.musicalScale}`}
         vaultCount={vaultProjects.length}
         isExporting={isExportingDrawer}
         justSaved={justSaved}
@@ -721,6 +906,7 @@ export default function App() {
         notificationPermission={notificationPermission}
         notificationFeedback={notificationFeedback}
         onChangeMode={handleChangeMode}
+        onNewProject={handleNewProject}
         onSaveProjectClick={handleQuickSaveProject}
         onToggleNotifications={toggleNotifications}
         onTestNotification={triggerTestNotification}
@@ -826,18 +1012,17 @@ export default function App() {
             vaultProjects={vaultProjects}
             activeProject={activeProject}
             justSaved={justSaved}
-            notificationsEnabled={notificationsEnabled}
-            notificationPermission={notificationPermission}
-            notificationFeedback={notificationFeedback}
+            isSyncingCloud={isSyncingCloud}
             onSaveNow={handleQuickSaveProject}
             onOpenSaveModal={() => setSaveModalOpen(true)}
-            onNewBlankSession={handleNewBlankSession}
+            onNewProject={handleNewProject}
+            onOpenStudio={() => setActiveMode('studio')}
+            onImportAudioClick={() => quickImportInputRef.current?.click()}
+            onImportProjectJson={handleImportProjectJson}
             onLoadProjectInStudio={(proj) => void handleLoadVaultProject(proj)}
             onRenameProject={handleRenameVaultProject}
             onExportProjectWav={handleExportVaultProjectWav}
             onDeleteProject={handleDeleteVaultProject}
-            onToggleNotifications={toggleNotifications}
-            onTestNotification={triggerTestNotification}
           />
         </div>
       </main>
@@ -855,6 +1040,7 @@ export default function App() {
         isOpen={saveModalOpen}
         project={activeProject}
         isAlreadyInVault={isActiveInVault}
+        isSignedIn={Boolean(user)}
         onClose={() => setSaveModalOpen(false)}
         onConfirmSave={handleConfirmSaveProject}
       />
@@ -863,7 +1049,7 @@ export default function App() {
         <div
           className={`fixed ${
             showMiniPlayer ? 'bottom-36 md:bottom-20' : 'bottom-20 md:bottom-4'
-          } right-4 z-50 rounded-2xl bg-[#0F1522]/95 md:backdrop-blur-xl border border-sky-500/35 px-4 py-2.5 text-xs font-semibold text-slate-100 shadow-[0_12px_28px_rgba(2,4,10,0.75)] transition-all duration-200`}
+          } right-4 z-50 rounded-xl bg-[#18181D] border border-[#00E5FF]/45 px-4 py-2.5 text-xs font-semibold text-white shadow-xl transition-all duration-200`}
         >
           {vaultToast}
         </div>
@@ -873,7 +1059,7 @@ export default function App() {
         <div
           className={`fixed ${
             showMiniPlayer ? 'bottom-36 md:bottom-20' : 'bottom-20 md:bottom-4'
-          } left-4 z-50 rounded-full bg-amber-500/95 px-3.5 py-1.5 text-xs font-bold text-[#07090E] shadow-lg`}
+          } left-4 z-50 rounded-full bg-amber-500 px-3.5 py-1.5 text-xs font-bold text-[#09090B] shadow-lg`}
         >
           Offline Mode — Session audio engine active
         </div>

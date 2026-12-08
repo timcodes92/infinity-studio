@@ -1,40 +1,42 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import {
   AudioLines,
-  Bell,
-  BellRing,
   BookmarkPlus,
   CalendarClock,
   Check,
+  Cloud,
   Download,
   Edit3,
-  FolderHeart,
+  FileJson,
+  FolderOpen,
   Layers,
+  LogIn,
   Music,
+  Play,
   Plus,
-  Send,
   Trash2,
+  Upload,
   X,
 } from 'lucide-react';
+import { useAuth } from '../context/AuthContext';
 import { StudioProject } from '../types/studio';
-import { StudioNotificationPermission } from '../utils/studioNotifications';
+import { triggerBlobDownload } from '../audio/wavExporter';
 
 interface ProjectsViewProps {
   vaultProjects: StudioProject[];
   activeProject: StudioProject;
   justSaved?: boolean;
-  notificationsEnabled: boolean;
-  notificationPermission: StudioNotificationPermission;
-  notificationFeedback: string | null;
+  isSyncingCloud?: boolean;
   onSaveNow: () => void;
   onOpenSaveModal: () => void;
-  onNewBlankSession: () => void;
+  onNewProject: () => void;
+  onOpenStudio: () => void;
+  onImportAudioClick: () => void;
+  onImportProjectJson: (project: StudioProject) => void;
   onLoadProjectInStudio: (project: StudioProject) => void;
   onRenameProject: (id: string, newName: string) => void;
   onExportProjectWav: (project: StudioProject) => Promise<void>;
   onDeleteProject: (id: string) => void;
-  onToggleNotifications: () => Promise<void>;
-  onTestNotification: () => Promise<void>;
 }
 
 function formatSavedDate(ts: number): string {
@@ -55,22 +57,24 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
   vaultProjects,
   activeProject,
   justSaved = false,
-  notificationsEnabled,
-  notificationPermission,
-  notificationFeedback,
+  isSyncingCloud = false,
   onSaveNow,
   onOpenSaveModal,
-  onNewBlankSession,
+  onNewProject,
+  onOpenStudio,
+  onImportAudioClick,
+  onImportProjectJson,
   onLoadProjectInStudio,
   onRenameProject,
   onExportProjectWav,
   onDeleteProject,
-  onToggleNotifications,
-  onTestNotification,
 }) => {
+  const { user, isSigningIn, signInWithGoogle } = useAuth();
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [renameDraft, setRenameDraft] = useState('');
   const [exportingId, setExportingId] = useState<string | null>(null);
+  const [jsonImportError, setJsonImportError] = useState<string | null>(null);
+  const jsonInputRef = useRef<HTMLInputElement | null>(null);
 
   const startRename = (proj: StudioProject) => {
     setRenamingId(proj.id);
@@ -95,176 +99,272 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
     }
   };
 
+  const handleDownloadJson = (proj: StudioProject) => {
+    const safeName = (proj.name || 'infinitystudio-project').replace(/[^a-z0-9-_]+/gi, '_');
+    const blob = new Blob([JSON.stringify(proj, null, 2)], { type: 'application/json' });
+    triggerBlobDownload(blob, `${safeName}.infinity.json`);
+  };
+
+  const handleJsonFile = async (file: File) => {
+    setJsonImportError(null);
+    try {
+      const text = await file.text();
+      const parsed = JSON.parse(text) as StudioProject;
+      if (!parsed || typeof parsed.name !== 'string' || !Array.isArray(parsed.tracks)) {
+        setJsonImportError('Invalid project file. Select a valid .infinity.json export.');
+        return;
+      }
+      onImportProjectJson(parsed);
+    } catch {
+      setJsonImportError('Could not read that project file.');
+    }
+  };
+
   const isCurrentActiveInVault = vaultProjects.some((p) => p.id === activeProject.id);
 
   return (
-    <section className="relative z-10 flex-1 px-3 sm:px-4 lg:px-6 py-5 sm:py-7 w-full max-w-full overflow-x-clip">
-      <div className="max-w-[1440px] mx-auto space-y-6">
-        {/* Vault Header */}
-        <div className="rounded-2xl bg-[#100C22]/90 border border-purple-400/20 shadow-[0_12px_36px_rgba(4,2,12,0.55)] p-4 sm:p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-          <div className="space-y-1.5 min-w-0">
-            <div className="flex items-center gap-3 flex-wrap">
-              <div className="h-10 w-10 rounded-xl bg-gradient-to-br from-[#2B1B54] to-[#110C24] border border-purple-400/30 flex items-center justify-center text-[#00E5FF] shrink-0 shadow-[0_0_16px_rgba(168,85,247,0.28)]">
-                <FolderHeart className="w-5 h-5" />
-              </div>
-              <div>
-                <h1 className="font-display text-lg sm:text-xl font-bold text-white tracking-tight">
-                  Saved Projects Vault
-                </h1>
-                <p className="text-xs text-slate-400">
-                  Arrangements, BPM, Musical Key, Beat Maker patterns, Vocal FX, and Mastering presets stored as lightweight JSON.
-                </p>
-              </div>
+    <section className="relative z-10 flex-1 px-3 sm:px-4 lg:px-6 py-4 sm:py-6 w-full max-w-full overflow-x-clip">
+      <div className="max-w-[1440px] mx-auto space-y-5">
+        {/* BandLab-Style Start Here / Studio Launch Hero */}
+        <div className="rounded-2xl bg-[#111115] border border-[#26262E] p-4 sm:p-6 flex flex-col lg:flex-row lg:items-center justify-between gap-5">
+          <div className="space-y-2 min-w-0">
+            <div className="inline-flex items-center gap-2 text-[11px] font-mono-tabular uppercase tracking-wider text-[#00E5FF]">
+              <span className="h-2 w-2 rounded-full bg-[#F12C4C]" />
+              <span>Start Here · BandLab × Moises Studio Hub</span>
             </div>
+            <h1 className="font-display text-xl sm:text-2xl font-extrabold text-white tracking-tight">
+              Create, Record, Separate Stems &amp; Save Your Music
+            </h1>
+            <p className="text-xs sm:text-sm text-zinc-400 max-w-2xl leading-relaxed">
+              Start a new beat &amp; vocal session, import audio tracks, save your projects locally or to Google Cloud, and download mastered .WAV mixes anytime.
+            </p>
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5 shrink-0">
             <button
               type="button"
-              onClick={onSaveNow}
-              className={`px-4 py-2 rounded-full text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition-all duration-200 active:scale-95 ${
-                justSaved
-                  ? 'bg-gradient-to-r from-emerald-400 to-teal-300 text-[#06050D] shadow-[0_0_18px_rgba(52,211,153,0.4)]'
-                  : 'artist-cta-gradient hover:brightness-110 text-white'
-              }`}
+              onClick={onNewProject}
+              className="h-10 px-4 sm:px-5 rounded-xl bg-[#F12C4C] hover:bg-[#ff3b5c] text-white text-xs sm:text-sm font-bold inline-flex items-center gap-2 cursor-pointer transition-colors"
             >
-              {justSaved ? (
-                <>
-                  <Check className="w-4 h-4" />
-                  <span>✓ Saved!</span>
-                </>
-              ) : (
-                <>
-                  <BookmarkPlus className="w-4 h-4" />
-                  <span>Save Current Project</span>
-                </>
-              )}
+              <Plus className="w-4 h-4 stroke-[2.5]" />
+              <span>+ New Project</span>
             </button>
 
             <button
               type="button"
-              onClick={onOpenSaveModal}
-              className="px-4 py-2 rounded-full bg-[#140F2B] border border-purple-400/20 hover:border-[#00E5FF]/45 text-slate-200 hover:text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-all duration-200 active:scale-95"
+              onClick={onOpenStudio}
+              className="h-10 px-4 sm:px-5 rounded-xl bg-[#00E5FF] hover:bg-[#33ecff] text-[#09090B] text-xs sm:text-sm font-bold inline-flex items-center gap-2 cursor-pointer transition-colors"
             >
-              <Edit3 className="w-3.5 h-3.5 text-[#00E5FF]" />
-              <span>Save Copy As...</span>
+              <Play className="w-4 h-4 fill-current" />
+              <span>Open Studio</span>
             </button>
 
             <button
               type="button"
-              onClick={onNewBlankSession}
-              className="px-4 py-2 rounded-full bg-[#140F2B] border border-purple-400/20 hover:border-purple-300/40 text-slate-200 hover:text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-all duration-200 active:scale-95"
+              onClick={onImportAudioClick}
+              className="h-10 px-4 rounded-xl bg-[#18181D] border border-[#2D2D38] hover:border-[#00E5FF]/60 text-white text-xs font-semibold inline-flex items-center gap-2 cursor-pointer transition-colors"
             >
-              <Plus className="w-4 h-4 text-[#FF2A7A]" />
-              <span>New Blank Session</span>
+              <Upload className="w-4 h-4 text-[#00E5FF]" />
+              <span>Import Audio</span>
             </button>
 
             <button
               type="button"
-              onClick={() => void onToggleNotifications()}
-              className={`px-4 py-2 rounded-full border text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-all duration-200 active:scale-95 ${
-                notificationsEnabled
-                  ? 'bg-emerald-500/15 border-emerald-400/45 text-emerald-300 hover:bg-emerald-500/25 shadow-[0_0_14px_rgba(52,211,153,0.18)]'
-                  : 'bg-[#140F2B] border-purple-400/20 text-slate-200 hover:border-[#00E5FF]/50'
-              }`}
+              onClick={() => void handleExportCard(activeProject)}
+              disabled={exportingId === activeProject.id}
+              className="h-10 px-4 rounded-xl bg-[#18181D] border border-[#2D2D38] hover:border-emerald-500/60 text-white text-xs font-semibold inline-flex items-center gap-2 cursor-pointer transition-colors disabled:opacity-50"
             >
-              {notificationsEnabled ? (
-                <BellRing className="w-3.5 h-3.5 text-emerald-300" />
-              ) : (
-                <Bell className="w-3.5 h-3.5 text-amber-400" />
-              )}
-              <span>{notificationsEnabled ? 'Notifications On' : 'Enable Notifications'}</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => void onTestNotification()}
-              className="px-3.5 py-2 rounded-full bg-[#140F2B] border border-purple-400/20 hover:border-[#00E5FF]/45 text-slate-300 hover:text-[#00E5FF] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-all duration-200 active:scale-95"
-            >
-              <Send className="w-3.5 h-3.5" />
-              <span>Test Notification</span>
+              <Download className="w-4 h-4 text-emerald-400" />
+              <span>{exportingId === activeProject.id ? 'Rendering...' : 'Download .WAV'}</span>
             </button>
           </div>
         </div>
 
-        {/* Notification Status / Feedback Banner */}
-        {(notificationFeedback || notificationPermission === 'denied') && (
-          <div className="rounded-2xl bg-[#100C22]/90 border border-[#A855F7]/40 px-4 py-3 flex items-center justify-between gap-3 text-xs text-slate-200">
-            <div className="flex items-center gap-2">
-              <BellRing className="w-4 h-4 text-[#00E5FF] shrink-0" />
-              <span>
-                {notificationFeedback ||
-                  'Browser notifications are currently blocked. Enable them in your browser site permissions to receive Save & Export alerts.'}
-              </span>
-            </div>
-          </div>
-        )}
-
-        {/* Active Unsaved Session Banner */}
-        <div className="rounded-2xl bg-[#100C22]/90 border border-purple-400/20 px-4 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div className="flex items-center gap-3 min-w-0">
-            <span className="h-2.5 w-2.5 rounded-full bg-gradient-to-r from-[#A855F7] to-[#FF2A7A] shrink-0 shadow-[0_0_10px_#D946EF]" />
-            <div className="min-w-0">
-              <div className="text-xs font-semibold text-white truncate">
-                Active Studio Session: <span className="text-[#00E5FF]">{activeProject.name}</span>
+        {/* Google Account Cloud Sync Bar + Active Session Save Strip */}
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+          {/* Active Session Card */}
+          <div className="lg:col-span-7 rounded-2xl bg-[#111115] border border-[#26262E] p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="flex items-center gap-3 min-w-0">
+              <div className="h-10 w-10 rounded-xl bg-[#18181D] border border-[#2A2A34] flex items-center justify-center text-[#F12C4C] shrink-0">
+                <AudioLines className="w-5 h-5" />
               </div>
-              <div className="text-[11px] font-mono-tabular text-slate-400 flex flex-wrap items-center gap-x-3 gap-y-0.5">
-                <span>{activeProject.bpm} BPM</span>
-                <span>
-                  {activeProject.musicalKey} {activeProject.musicalScale}
-                </span>
-                <span>{activeProject.tracks.length} tracks</span>
-                <span>
-                  {isCurrentActiveInVault ? 'Linked to Vault' : 'Not saved to Vault yet'}
-                </span>
+              <div className="min-w-0">
+                <div className="text-xs font-bold text-white truncate">
+                  Active Project: <span className="text-[#00E5FF]">{activeProject.name}</span>
+                </div>
+                <div className="text-[11px] font-mono-tabular text-zinc-400 flex flex-wrap items-center gap-x-2.5 gap-y-0.5 mt-0.5">
+                  <span>{activeProject.bpm} BPM</span>
+                  <span>·</span>
+                  <span>
+                    {activeProject.musicalKey} {activeProject.musicalScale}
+                  </span>
+                  <span>·</span>
+                  <span>{activeProject.tracks.length} tracks</span>
+                  <span>·</span>
+                  <span className={isCurrentActiveInVault ? 'text-emerald-400' : 'text-amber-400'}>
+                    {isCurrentActiveInVault ? 'Saved in Vault' : 'Unsaved Changes'}
+                  </span>
+                </div>
               </div>
             </div>
-          </div>
 
-          <button
-            type="button"
-            onClick={onSaveNow}
-            className={`px-3.5 py-1.5 rounded-full border text-xs font-semibold inline-flex items-center gap-1.5 shrink-0 cursor-pointer transition-all duration-200 active:scale-95 ${
-              justSaved
-                ? 'bg-emerald-500/20 border-emerald-400/50 text-emerald-300'
-                : 'bg-[#FF2A7A]/15 border-[#FF2A7A]/45 hover:bg-[#FF2A7A]/25 text-white'
-            }`}
-          >
-            {justSaved ? (
-              <>
-                <Check className="w-3.5 h-3.5 text-emerald-300" />
-                <span>✓ Saved!</span>
-              </>
-            ) : (
-              <>
-                <BookmarkPlus className="w-3.5 h-3.5 text-[#FF2A7A]" />
-                <span>{isCurrentActiveInVault ? 'Save Changes' : 'Save Session Now'}</span>
-              </>
-            )}
-          </button>
-        </div>
-
-        {/* Vault Project Cards Grid */}
-        {vaultProjects.length === 0 ? (
-          <div className="rounded-2xl border border-dashed border-purple-400/25 bg-[#100C22]/75 p-8 sm:p-12 text-center space-y-4">
-            <div className="mx-auto h-12 w-12 rounded-2xl bg-[#140F2B] border border-purple-400/25 flex items-center justify-center text-[#00E5FF]">
-              <FolderHeart className="w-6 h-6" />
-            </div>
-            <div className="max-w-md mx-auto space-y-1.5">
-              <h2 className="font-display text-base font-bold text-white">
-                Your Projects Vault is Empty
-              </h2>
-              <p className="text-xs text-slate-400 leading-relaxed">
-                Click <strong className="text-white">Save Project</strong> in the top bar anytime to store your track arrangement, Beat Maker patterns, Vocal FX, Key, BPM, and Mastering rack cleanly in local storage.
-              </p>
-            </div>
-            <div>
+            <div className="flex items-center gap-2 shrink-0 flex-wrap">
               <button
                 type="button"
                 onClick={onSaveNow}
-                className="px-5 py-2 rounded-full artist-cta-gradient hover:brightness-110 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition-all duration-200 active:scale-95"
+                className={`h-9 px-3.5 rounded-lg text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
+                  justSaved
+                    ? 'bg-emerald-500 text-black'
+                    : 'bg-[#F12C4C] hover:bg-[#ff3b5c] text-white'
+                }`}
               >
-                <BookmarkPlus className="w-4 h-4" />
+                {justSaved ? (
+                  <>
+                    <Check className="w-3.5 h-3.5" />
+                    <span>Saved!</span>
+                  </>
+                ) : (
+                  <>
+                    <BookmarkPlus className="w-3.5 h-3.5" />
+                    <span>Save Project</span>
+                  </>
+                )}
+              </button>
+
+              <button
+                type="button"
+                onClick={onOpenSaveModal}
+                className="h-9 px-3 rounded-lg bg-[#18181D] border border-[#2D2D38] hover:border-zinc-500 text-zinc-200 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <Edit3 className="w-3.5 h-3.5 text-[#00E5FF]" />
+                <span>Save As...</span>
+              </button>
+            </div>
+          </div>
+
+          {/* Google Account Sync Card */}
+          <div className="lg:col-span-5 rounded-2xl bg-[#111115] border border-[#26262E] p-4 flex items-center justify-between gap-3">
+            {user ? (
+              <div className="flex items-center justify-between gap-3 w-full min-w-0">
+                <div className="flex items-center gap-3 min-w-0">
+                  {user.photoURL ? (
+                    <img
+                      src={user.photoURL}
+                      alt={user.displayName || 'Artist'}
+                      className="w-10 h-10 rounded-xl object-cover shrink-0 border border-[#2D2D38]"
+                      referrerPolicy="no-referrer"
+                    />
+                  ) : (
+                    <div className="w-10 h-10 rounded-xl bg-[#F12C4C] text-white font-bold flex items-center justify-center shrink-0">
+                      {(user.displayName || user.email || 'A')[0].toUpperCase()}
+                    </div>
+                  )}
+                  <div className="min-w-0">
+                    <div className="text-xs font-bold text-white truncate">
+                      {user.displayName || 'Google Artist'}
+                    </div>
+                    <div className="text-[11px] text-zinc-400 truncate">{user.email}</div>
+                  </div>
+                </div>
+                <span className="px-2.5 py-1 rounded-lg bg-emerald-500/15 border border-emerald-500/35 text-[11px] font-mono-tabular text-emerald-400 inline-flex items-center gap-1.5 shrink-0">
+                  <Cloud className="w-3.5 h-3.5" />
+                  <span>{isSyncingCloud ? 'Syncing...' : 'Cloud Synced'}</span>
+                </span>
+              </div>
+            ) : (
+              <div className="flex items-center justify-between gap-3 w-full">
+                <div className="min-w-0">
+                  <div className="text-xs font-bold text-white">Sign in with Google</div>
+                  <div className="text-[11px] text-zinc-400 truncate">
+                    Keep your real artist profile &amp; projects backed up online
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  disabled={isSigningIn}
+                  onClick={() => void signInWithGoogle()}
+                  className="h-9 px-3.5 rounded-lg bg-white hover:bg-zinc-100 text-[#09090B] text-xs font-bold inline-flex items-center gap-1.5 shrink-0 cursor-pointer disabled:opacity-60"
+                >
+                  <LogIn className="w-3.5 h-3.5 text-[#F12C4C]" />
+                  <span>{isSigningIn ? 'Signing in...' : 'Google Sign In'}</span>
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* Projects Section Header + Backup Import/Export */}
+        <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+          <div className="flex items-center gap-2">
+            <FolderOpen className="w-4 h-4 text-[#F12C4C]" />
+            <h2 className="font-display text-base font-bold text-white">
+              My Projects ({vaultProjects.length})
+            </h2>
+          </div>
+
+          <div className="flex items-center gap-2 flex-wrap">
+            <button
+              type="button"
+              onClick={() => jsonInputRef.current?.click()}
+              className="h-8 px-3 rounded-lg bg-[#18181D] border border-[#26262E] hover:border-[#00E5FF]/50 text-xs font-semibold text-zinc-200 inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <FileJson className="w-3.5 h-3.5 text-[#00E5FF]" />
+              <span>Import Project (.json)</span>
+            </button>
+            <input
+              ref={jsonInputRef}
+              type="file"
+              accept=".json,application/json"
+              className="hidden"
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                if (file) void handleJsonFile(file);
+                e.target.value = '';
+              }}
+            />
+          </div>
+        </div>
+
+        {jsonImportError && (
+          <div className="rounded-xl bg-rose-500/10 border border-rose-500/35 px-4 py-2.5 text-xs text-rose-300 flex items-center justify-between">
+            <span>{jsonImportError}</span>
+            <button
+              type="button"
+              onClick={() => setJsonImportError(null)}
+              className="text-rose-200 hover:text-white cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        )}
+
+        {/* Saved Project Cards */}
+        {vaultProjects.length === 0 ? (
+          <div className="rounded-2xl border border-dashed border-[#2A2A34] bg-[#111115] p-8 sm:p-12 text-center space-y-4">
+            <div className="mx-auto h-12 w-12 rounded-xl bg-[#18181D] border border-[#2A2A34] flex items-center justify-center text-[#F12C4C]">
+              <FolderOpen className="w-6 h-6" />
+            </div>
+            <div className="max-w-md mx-auto space-y-1.5">
+              <h3 className="font-display text-base font-bold text-white">No Saved Projects Yet</h3>
+              <p className="text-xs text-zinc-400 leading-relaxed">
+                Click <strong className="text-white">+ New Project</strong> to create a song, or save your current active studio session so you can reopen and download it anytime.
+              </p>
+            </div>
+            <div className="flex items-center justify-center gap-2.5 flex-wrap">
+              <button
+                type="button"
+                onClick={onNewProject}
+                className="h-9 px-4 rounded-lg bg-[#F12C4C] hover:bg-[#ff3b5c] text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <Plus className="w-4 h-4" />
+                <span>+ New Project</span>
+              </button>
+              <button
+                type="button"
+                onClick={onSaveNow}
+                className="h-9 px-4 rounded-lg bg-[#18181D] border border-[#2D2D38] hover:border-[#00E5FF]/50 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <BookmarkPlus className="w-4 h-4 text-[#00E5FF]" />
                 <span>Save &ldquo;{activeProject.name}&rdquo;</span>
               </button>
             </div>
@@ -280,13 +380,12 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
               return (
                 <article
                   key={proj.id}
-                  className={`rounded-2xl bg-[#100C22]/90 border p-4 sm:p-5 flex flex-col justify-between gap-4 transition-all duration-200 ${
+                  className={`rounded-2xl bg-[#111115] border p-4 sm:p-5 flex flex-col justify-between gap-4 transition-colors ${
                     isActive
-                      ? 'border-[#D946EF]/60 shadow-[0_12px_36px_rgba(4,2,12,0.55),0_0_24px_rgba(217,70,239,0.18)]'
-                      : 'border-purple-400/20 hover:border-purple-300/35 hover:bg-[#140F2B] shadow-[0_10px_28px_rgba(4,2,12,0.45)]'
+                      ? 'border-[#F12C4C]/70'
+                      : 'border-[#26262E] hover:border-[#3A3A46]'
                   }`}
                 >
-                  {/* Card Top: Title + Rename */}
                   <div className="space-y-3">
                     <div className="flex items-start justify-between gap-2">
                       {isRenaming ? (
@@ -308,12 +407,12 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
                                 setRenameDraft('');
                               }
                             }}
-                            className="flex-1 min-w-0 px-3 py-1.5 rounded-xl bg-[#080614]/90 border border-[#D946EF] text-sm font-semibold text-white outline-none"
+                            className="flex-1 min-w-0 px-3 py-1.5 rounded-lg bg-[#09090B] border border-[#F12C4C] text-sm font-semibold text-white outline-none"
                           />
                           <button
                             type="submit"
                             aria-label="Save project name"
-                            className="h-8 w-8 rounded-full artist-cta-gradient text-white flex items-center justify-center shrink-0 cursor-pointer"
+                            className="h-8 w-8 rounded-lg bg-[#F12C4C] text-white flex items-center justify-center shrink-0 cursor-pointer"
                           >
                             <Check className="w-4 h-4" />
                           </button>
@@ -321,46 +420,41 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
                             type="button"
                             onClick={() => setRenamingId(null)}
                             aria-label="Cancel rename"
-                            className="h-8 w-8 rounded-full bg-[#080614]/85 border border-purple-400/20 text-slate-400 hover:text-white flex items-center justify-center shrink-0 cursor-pointer"
+                            className="h-8 w-8 rounded-lg bg-[#18181D] border border-[#2D2D38] text-zinc-400 hover:text-white flex items-center justify-center shrink-0 cursor-pointer"
                           >
                             <X className="w-4 h-4" />
                           </button>
                         </form>
                       ) : (
-                        <>
-                          <div className="min-w-0">
-                            <div className="flex items-center gap-2 flex-wrap">
-                              <h3 className="font-display text-base font-bold text-white truncate">
-                                {proj.name}
-                              </h3>
-                              {isActive && (
-                                <span className="inline-flex items-center gap-1 text-[10px] font-mono-tabular font-bold text-[#00E5FF]">
-                                  <span className="h-1.5 w-1.5 rounded-full bg-[#00E5FF]" />
-                                  ACTIVE
-                                </span>
-                              )}
-                            </div>
-                            <div className="mt-1 flex items-center gap-1.5 text-[11px] text-slate-400 font-mono-tabular">
-                              <CalendarClock className="w-3.5 h-3.5 text-slate-500 shrink-0" />
-                              <span>Saved {formatSavedDate(proj.updatedAt)}</span>
-                            </div>
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <h3 className="font-display text-base font-bold text-white truncate">
+                              {proj.name}
+                            </h3>
+                            {isActive && (
+                              <span className="inline-flex items-center gap-1 text-[10px] font-mono-tabular font-bold text-[#00E5FF]">
+                                <span className="h-1.5 w-1.5 rounded-full bg-[#00E5FF]" />
+                                ACTIVE
+                              </span>
+                            )}
                           </div>
-                        </>
+                          <div className="mt-1 flex items-center gap-1.5 text-[11px] text-zinc-400 font-mono-tabular">
+                            <CalendarClock className="w-3.5 h-3.5 text-zinc-500 shrink-0" />
+                            <span>Saved {formatSavedDate(proj.updatedAt)}</span>
+                          </div>
+                        </div>
                       )}
                     </div>
 
-                    {/* Metadata Grid: BPM, Key, Track Count */}
-                    <div className="grid grid-cols-3 gap-2 rounded-xl bg-[#080614]/85 border border-purple-400/15 p-3">
+                    <div className="grid grid-cols-3 gap-2 rounded-xl bg-[#16161C] border border-[#26262E] p-3">
                       <div>
-                        <div className="text-[10px] font-mono-tabular uppercase text-slate-500">
-                          BPM
-                        </div>
+                        <div className="text-[10px] font-mono-tabular uppercase text-zinc-500">BPM</div>
                         <div className="text-xs font-mono-tabular font-bold text-[#00E5FF] mt-0.5">
                           {proj.bpm}
                         </div>
                       </div>
                       <div>
-                        <div className="text-[10px] font-mono-tabular uppercase text-slate-500 flex items-center gap-1">
+                        <div className="text-[10px] font-mono-tabular uppercase text-zinc-500 flex items-center gap-1">
                           <Music className="w-2.5 h-2.5" />
                           <span>Key</span>
                         </div>
@@ -369,39 +463,50 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
                         </div>
                       </div>
                       <div>
-                        <div className="text-[10px] font-mono-tabular uppercase text-slate-500 flex items-center gap-1">
+                        <div className="text-[10px] font-mono-tabular uppercase text-zinc-500 flex items-center gap-1">
                           <Layers className="w-2.5 h-2.5" />
                           <span>Tracks</span>
                         </div>
-                        <div className="text-xs font-mono-tabular font-bold text-slate-200 mt-0.5">
+                        <div className="text-xs font-mono-tabular font-bold text-zinc-200 mt-0.5">
                           {proj.tracks.length} ({totalClips} clips)
                         </div>
                       </div>
                     </div>
-
-                    <div className="flex items-center justify-between text-[11px] text-slate-400">
-                      <span>Mastering Preset: <strong className="text-slate-200 capitalize">{proj.mastering.preset}</strong></span>
-                      <span className="truncate max-w-[160px] text-slate-500">
-                        {proj.stemData.trackName}
-                      </span>
-                    </div>
                   </div>
 
-                  {/* Card Actions: Open / Load, Rename, Export .WAV, Delete */}
-                  <div className="pt-3 border-t border-purple-400/15 grid grid-cols-2 gap-2">
+                  <div className="pt-3 border-t border-[#26262E] grid grid-cols-2 gap-2">
                     <button
                       type="button"
                       onClick={() => onLoadProjectInStudio(proj)}
-                      className="col-span-2 px-4 py-2 rounded-full artist-cta-gradient hover:brightness-110 text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-all duration-200 active:scale-[0.98]"
+                      className="col-span-2 h-9 px-4 rounded-lg bg-[#F12C4C] hover:bg-[#ff3b5c] text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
                     >
                       <AudioLines className="w-3.5 h-3.5" />
-                      <span>Open / Load in Studio</span>
+                      <span>Open in Studio</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      disabled={isExporting}
+                      onClick={() => void handleExportCard(proj)}
+                      className="h-9 px-3 rounded-lg bg-[#18181D] border border-[#2D2D38] hover:border-emerald-500/60 text-zinc-200 hover:text-emerald-300 text-xs font-semibold inline-flex items-center justify-center gap-1.5 disabled:opacity-50 cursor-pointer"
+                    >
+                      <Download className="w-3.5 h-3.5 text-emerald-400" />
+                      <span>{isExporting ? 'Rendering...' : 'Download .WAV'}</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => handleDownloadJson(proj)}
+                      className="h-9 px-3 rounded-lg bg-[#18181D] border border-[#2D2D38] hover:border-[#00E5FF]/60 text-zinc-200 hover:text-[#00E5FF] text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                    >
+                      <FileJson className="w-3.5 h-3.5 text-[#00E5FF]" />
+                      <span>Export .JSON</span>
                     </button>
 
                     <button
                       type="button"
                       onClick={() => startRename(proj)}
-                      className="px-3 py-2 rounded-full bg-[#080614]/85 border border-purple-400/20 hover:border-purple-300/40 text-slate-200 hover:text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-all duration-200 active:scale-95"
+                      className="h-8 px-3 rounded-lg bg-[#18181D] border border-[#26262E] text-zinc-300 hover:text-white text-xs font-medium inline-flex items-center justify-center gap-1.5 cursor-pointer"
                     >
                       <Edit3 className="w-3.5 h-3.5 text-[#00E5FF]" />
                       <span>Rename</span>
@@ -409,21 +514,11 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
 
                     <button
                       type="button"
-                      disabled={isExporting}
-                      onClick={() => void handleExportCard(proj)}
-                      className="px-3 py-2 rounded-full bg-[#080614]/85 border border-purple-400/20 hover:border-[#00E5FF]/45 text-slate-200 hover:text-[#00E5FF] text-xs font-semibold inline-flex items-center justify-center gap-1.5 disabled:opacity-50 cursor-pointer transition-all duration-200 active:scale-95"
-                    >
-                      <Download className="w-3.5 h-3.5 text-emerald-400" />
-                      <span>{isExporting ? 'Exporting...' : 'Export .WAV'}</span>
-                    </button>
-
-                    <button
-                      type="button"
                       onClick={() => onDeleteProject(proj.id)}
-                      className="col-span-2 px-3 py-1.5 rounded-full bg-[#080614]/70 border border-purple-400/15 hover:border-rose-500/50 hover:bg-rose-500/10 text-slate-400 hover:text-rose-300 text-xs font-medium inline-flex items-center justify-center gap-1.5 cursor-pointer transition-all duration-200"
+                      className="h-8 px-3 rounded-lg bg-[#18181D] border border-[#26262E] hover:border-rose-500/50 text-zinc-400 hover:text-rose-300 text-xs font-medium inline-flex items-center justify-center gap-1.5 cursor-pointer"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
-                      <span>Delete Project</span>
+                      <span>Delete</span>
                     </button>
                   </div>
                 </article>

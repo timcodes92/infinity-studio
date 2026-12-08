@@ -1,11 +1,12 @@
 import React, { useEffect, useState } from 'react';
-import { BookmarkPlus, Music2, Sparkles, X } from 'lucide-react';
+import { BookmarkPlus, Check, Music2, X } from 'lucide-react';
 import { StudioProject } from '../types/studio';
 
 interface SaveProjectModalProps {
   isOpen: boolean;
   project: StudioProject;
   isAlreadyInVault: boolean;
+  isSignedIn: boolean;
   onClose: () => void;
   onConfirmSave: (projectName: string, saveAsNewCopy: boolean) => void;
 }
@@ -14,6 +15,7 @@ export const SaveProjectModal: React.FC<SaveProjectModalProps> = ({
   isOpen,
   project,
   isAlreadyInVault,
+  isSignedIn,
   onClose,
   onConfirmSave,
 }) => {
@@ -37,20 +39,22 @@ export const SaveProjectModal: React.FC<SaveProjectModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#05030B]/80 backdrop-blur-md p-4">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4">
       <form
         onSubmit={handleSubmit}
-        className="w-full max-w-md rounded-2xl bg-[#110D24]/95 border border-purple-400/30 shadow-[0_24px_64px_rgba(4,2,12,0.85)] overflow-hidden"
+        className="w-full max-w-md rounded-2xl bg-[#111115] border border-[#26262E] shadow-2xl overflow-hidden"
       >
-        <div className="px-5 py-4 border-b border-purple-400/20 flex items-center justify-between bg-[#161030]/60">
+        <div className="px-5 py-4 border-b border-[#26262E] bg-[#16161C] flex items-center justify-between">
           <div className="flex items-center gap-2.5">
-            <div className="h-9 w-9 rounded-xl bg-gradient-to-br from-[#2B1B54] to-[#110C24] border border-purple-400/35 flex items-center justify-center text-[#00E5FF] shadow-[0_0_14px_rgba(168,85,247,0.28)]">
+            <div className="h-9 w-9 rounded-xl bg-[#F12C4C]/15 border border-[#F12C4C]/35 flex items-center justify-center text-[#F12C4C]">
               <BookmarkPlus className="w-4 h-4" />
             </div>
             <div>
-              <h3 className="font-display text-base font-bold text-white">Save Project to Vault</h3>
-              <p className="text-[11px] text-slate-400">
-                Lightweight JSON metadata saved locally — audio files stay session-only
+              <h3 className="font-display text-base font-bold text-white">Save Project</h3>
+              <p className="text-[11px] text-zinc-400">
+                {isSignedIn
+                  ? 'Saves to your Google Cloud Vault & device storage'
+                  : 'Saves locally on this device (Sign in with Google for cloud backup)'}
               </p>
             </div>
           </div>
@@ -58,7 +62,7 @@ export const SaveProjectModal: React.FC<SaveProjectModalProps> = ({
             type="button"
             onClick={onClose}
             aria-label="Close save dialog"
-            className="h-8 w-8 rounded-full bg-[#181232] border border-purple-400/20 text-slate-400 hover:text-white flex items-center justify-center cursor-pointer transition-colors"
+            className="h-8 w-8 rounded-lg bg-[#1E1E26] border border-[#2D2D38] text-zinc-400 hover:text-white flex items-center justify-center cursor-pointer"
           >
             <X className="w-4 h-4" />
           </button>
@@ -68,7 +72,7 @@ export const SaveProjectModal: React.FC<SaveProjectModalProps> = ({
           <div>
             <label
               htmlFor="save-project-name"
-              className="block text-xs font-semibold text-slate-300 mb-1.5"
+              className="block text-xs font-semibold text-zinc-300 mb-1.5"
             >
               Project Title
             </label>
@@ -78,66 +82,66 @@ export const SaveProjectModal: React.FC<SaveProjectModalProps> = ({
               autoFocus
               value={name}
               onChange={(e) => setName(e.target.value)}
-              placeholder="e.g. Lagos Midnight Beat v2"
-              className="w-full px-3.5 py-2.5 rounded-xl bg-[#080614]/90 border border-purple-400/25 focus:border-[#D946EF] outline-none text-sm text-white placeholder:text-slate-500 transition-colors"
+              placeholder="e.g. Midnight Bongo Beat v2"
+              className="w-full px-3.5 py-2.5 rounded-xl bg-[#09090B] border border-[#26262E] focus:border-[#F12C4C] outline-none text-sm text-white placeholder:text-zinc-600"
             />
           </div>
 
-          <div className="grid grid-cols-3 gap-2 rounded-xl bg-[#080614]/85 border border-purple-400/15 p-3 text-center">
+          <div className="grid grid-cols-3 gap-2 rounded-xl bg-[#16161C] border border-[#26262E] p-3 text-center">
             <div>
-              <div className="text-[10px] font-mono-tabular uppercase text-slate-500">Tempo</div>
+              <div className="text-[10px] font-mono-tabular uppercase text-zinc-500">Tempo</div>
               <div className="text-xs font-mono-tabular font-bold text-[#00E5FF] mt-0.5">
                 {project.bpm} BPM
               </div>
             </div>
             <div>
-              <div className="text-[10px] font-mono-tabular uppercase text-slate-500">Key</div>
+              <div className="text-[10px] font-mono-tabular uppercase text-zinc-500">Key</div>
               <div className="text-xs font-mono-tabular font-bold text-white mt-0.5">
                 {project.musicalKey} {project.musicalScale}
               </div>
             </div>
             <div>
-              <div className="text-[10px] font-mono-tabular uppercase text-slate-500">Tracks / Clips</div>
-              <div className="text-xs font-mono-tabular font-bold text-slate-200 mt-0.5">
+              <div className="text-[10px] font-mono-tabular uppercase text-zinc-500">Tracks / Clips</div>
+              <div className="text-xs font-mono-tabular font-bold text-zinc-200 mt-0.5">
                 {project.tracks.length} / {clipCount}
               </div>
             </div>
           </div>
 
-          <div className="rounded-xl bg-[#080614]/75 border border-purple-400/15 px-3 py-2.5 text-[11px] text-slate-400 flex items-start gap-2">
-            <Music2 className="w-3.5 h-3.5 text-[#FF2A7A] shrink-0 mt-0.5" />
+          <div className="rounded-xl bg-[#16161C] border border-[#26262E] px-3 py-2.5 text-[11px] text-zinc-400 flex items-start gap-2">
+            <Music2 className="w-3.5 h-3.5 text-[#F12C4C] shrink-0 mt-0.5" />
             <span>
-              Saves track arrangement, Beat Maker step patterns, Vocal FX chains, Mastering rack ({project.mastering.preset}), and key/BPM.
+              Preserves all tracks, Beat Maker patterns, Vocal FX, AutoPitch, Mastering preset ({project.mastering.preset}), and recorded takes.
             </span>
           </div>
 
           {isAlreadyInVault && (
-            <label className="flex items-center gap-2 text-xs text-slate-300 cursor-pointer select-none">
+            <label className="flex items-center gap-2 text-xs text-zinc-300 cursor-pointer select-none">
               <input
                 type="checkbox"
                 checked={saveAsNewCopy}
                 onChange={(e) => setSaveAsNewCopy(e.target.checked)}
-                className="rounded border-purple-400/30 bg-[#080614] accent-[#D946EF]"
+                className="rounded border-[#26262E] bg-[#09090B] accent-[#F12C4C]"
               />
-              <span>Save as a new separate project copy</span>
+              <span>Save as a new separate copy</span>
             </label>
           )}
         </div>
 
-        <div className="px-5 py-3.5 border-t border-purple-400/20 bg-[#161030]/40 flex items-center justify-end gap-2.5">
+        <div className="px-5 py-3.5 border-t border-[#26262E] bg-[#16161C] flex items-center justify-end gap-2.5">
           <button
             type="button"
             onClick={onClose}
-            className="px-4 py-2 rounded-full bg-[#140F2B] border border-purple-400/20 text-xs font-semibold text-slate-300 hover:text-white cursor-pointer transition-colors"
+            className="px-4 py-2 rounded-lg bg-[#1E1E26] border border-[#2D2D38] text-xs font-semibold text-zinc-300 hover:text-white cursor-pointer"
           >
             Cancel
           </button>
           <button
             type="submit"
-            className="px-5 py-2 rounded-full artist-cta-gradient hover:brightness-110 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition-all duration-200 active:scale-95"
+            className="px-5 py-2 rounded-lg bg-[#F12C4C] hover:bg-[#ff3b5c] text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition-colors"
           >
-            <Sparkles className="w-3.5 h-3.5" />
-            <span>Save to Projects Vault</span>
+            <Check className="w-3.5 h-3.5" />
+            <span>Save Project</span>
           </button>
         </div>
       </form>

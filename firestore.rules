@@ -1,0 +1,158 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Core Reusable Security Primitives
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    // Validation Blueprint: UserProfile
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll(['uid', 'email', 'displayName', 'photoURL', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'email', 'displayName', 'photoURL', 'createdAt', 'updatedAt'])
+        && data.uid is string && data.uid == userId && data.uid == request.auth.uid && data.uid.size() <= 128
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 256
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120
+        && data.photoURL is string && data.photoURL.size() <= 500
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // Validation Blueprint: StudioProjectDoc
+    function isValidStudioProject(data, userId, projectId) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'name', 'bpm', 'musicalKey', 'musicalScale',
+          'loopEnabled', 'loopStartBar', 'loopEndBar', 'metronomeEnabled',
+          'micLatencyMs', 'tracks', 'mastering', 'stemData',
+          'trackCount', 'clipCount', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerId', 'name', 'bpm', 'musicalKey', 'musicalScale',
+          'loopEnabled', 'loopStartBar', 'loopEndBar', 'metronomeEnabled',
+          'micLatencyMs', 'tracks', 'mastering', 'stemData', 'djDecks',
+          'trackCount', 'clipCount', 'createdAt', 'updatedAt'
+        ])
+        && data.id is string && data.id == projectId && isValidId(data.id)
+        && data.ownerId is string && data.ownerId == userId && data.ownerId == request.auth.uid && data.ownerId.size() <= 128
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
+        && data.bpm is number && data.bpm >= 40 && data.bpm <= 240
+        && data.musicalKey is string && data.musicalKey.size() >= 1 && data.musicalKey.size() <= 8
+        && data.musicalScale is string && data.musicalScale.size() >= 1 && data.musicalScale.size() <= 32
+        && data.loopEnabled is bool
+        && data.loopStartBar is number && data.loopStartBar >= 1 && data.loopStartBar <= 256
+        && data.loopEndBar is number && data.loopEndBar >= 1 && data.loopEndBar <= 256
+        && data.metronomeEnabled is bool
+        && data.micLatencyMs is number && data.micLatencyMs >= 0 && data.micLatencyMs <= 500
+        && data.tracks is list && data.tracks.size() <= 24
+        && (data.tracks.size() == 0 || (data.tracks[0] is map && data.tracks[0].id is string && data.tracks[0].id.size() <= 128))
+        && data.mastering is map
+        && data.stemData is map
+        && (!('djDecks' in data) || data.djDecks is map)
+        && data.trackCount is number && data.trackCount >= 0 && data.trackCount <= 24
+        && data.clipCount is number && data.clipCount >= 0 && data.clipCount <= 512
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // Private User Profiles (PII Isolated to Owner Only)
+    match /users/{userId} {
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow list: if false;
+
+      allow create: if isVerifiedUser()
+        && isOwner(userId)
+        && isValidId(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser()
+        && isOwner(userId)
+        && isValidId(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().diff(existing()).affectedKeys().hasOnly(['email', 'displayName', 'photoURL', 'updatedAt'])
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
+
+      allow delete: if isVerifiedUser() && isOwner(userId) && isValidId(userId);
+
+      // Artist Saved Studio Projects Subcollection
+      match /projects/{projectId} {
+        allow get: if isOwner(userId)
+          && isValidId(userId)
+          && isValidId(projectId)
+          && exists(/databases/$(database)/documents/users/$(userId));
+
+        allow list: if isOwner(userId)
+          && isValidId(userId)
+          && existing().ownerId == request.auth.uid;
+
+        allow create: if isVerifiedUser()
+          && isOwner(userId)
+          && isValidId(userId)
+          && isValidId(projectId)
+          && isValidStudioProject(incoming(), userId, projectId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId))
+          && get(/databases/$(database)/documents/users/$(userId)).data.uid == request.auth.uid;
+
+        allow update: if isVerifiedUser()
+          && isOwner(userId)
+          && isValidId(userId)
+          && isValidId(projectId)
+          && isValidStudioProject(incoming(), userId, projectId)
+          && (
+            // Action: Save / Update Session Data
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'name', 'bpm', 'musicalKey', 'musicalScale',
+              'loopEnabled', 'loopStartBar', 'loopEndBar', 'metronomeEnabled',
+              'micLatencyMs', 'tracks', 'mastering', 'stemData', 'djDecks',
+              'trackCount', 'clipCount', 'updatedAt'
+            ]) ||
+            // Action: Rename Project Only
+            incoming().diff(existing()).affectedKeys().hasOnly(['name', 'updatedAt'])
+          )
+          && incoming().id == existing().id
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId));
+
+        allow delete: if isVerifiedUser()
+          && isOwner(userId)
+          && isValidId(userId)
+          && isValidId(projectId)
+          && exists(/databases/$(database)/documents/users/$(userId));
+      }
+    }
+  }
+}

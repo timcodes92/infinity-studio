@@ -3,20 +3,20 @@ import { globalAudio, PlaybackOwner } from './globalAudioManager';
 
 export const MASTERING_PRESETS: Record<MasteringPresetId, Omit<MasteringSettings, 'preset' | 'bypass'>> = {
   universal: {
-    eqLowGainDb: 0.8,
-    eqLowFreq: 85,
-    eqMidGainDb: 0.3,
-    eqMidFreq: 1200,
+    eqLowGainDb: 1.4,
+    eqLowFreq: 80,
+    eqMidGainDb: 0.6,
+    eqMidFreq: 1400,
     eqMidQ: 1.0,
-    eqHighGainDb: 1.0,
-    eqHighFreq: 10000,
-    compThresholdDb: -12,
-    compRatio: 2.0,
-    compAttackMs: 22,
-    compReleaseMs: 160,
-    stereoWidth: 108,
-    limiterCeilingDb: -0.3,
-    limiterDriveDb: 0.6,
+    eqHighGainDb: 1.8,
+    eqHighFreq: 10500,
+    compThresholdDb: -13,
+    compRatio: 2.5,
+    compAttackMs: 18,
+    compReleaseMs: 150,
+    stereoWidth: 112,
+    limiterCeilingDb: -0.2,
+    limiterDriveDb: 1.8,
   },
   fire: {
     eqLowGainDb: 3.4,
@@ -240,7 +240,7 @@ export function buildMasteringChain(ctx: BaseAudioContext, initial: MasteringSet
     limiter.release.setTargetAtTime(0.09, t, 0.02);
 
     const ceilingLinear = Math.pow(10, s.limiterCeilingDb / 20);
-    ceilingGain.gain.setTargetAtTime(Math.min(0.98, ceilingLinear * 0.98), t, 0.02);
+    ceilingGain.gain.setTargetAtTime(Math.min(0.99, ceilingLinear * 0.99), t, 0.02);
   };
 
   update(initial);
@@ -364,7 +364,7 @@ class AudioEngineHub {
     this.fxDelayWet.gain.value = 0;
 
     this.masterGain = ctx.createGain();
-    this.masterGain.gain.value = 0.96;
+    this.masterGain.gain.value = 1.06;
 
     this.meterSplitter = ctx.createChannelSplitter(2);
     this.analyserL = ctx.createAnalyser();

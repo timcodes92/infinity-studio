@@ -175,7 +175,7 @@ export function triggerDrumHit(
     osc.frequency.setValueAtTime(startFreq, time);
     osc.frequency.exponentialRampToValueAtTime(endFreq, time + 0.055);
 
-    bodyGain.gain.setValueAtTime(1.05, time);
+    bodyGain.gain.setValueAtTime(1.15, time);
     bodyGain.gain.exponentialRampToValueAtTime(0.001, time + decay);
 
     osc.connect(shaper);
@@ -453,8 +453,8 @@ export function triggerSynthNote(
     filter.connect(voiceGain);
 
     voiceGain.gain.setValueAtTime(0.001, startTime);
-    voiceGain.gain.linearRampToValueAtTime(0.36 * velocity, startTime + 0.008);
-    voiceGain.gain.exponentialRampToValueAtTime(0.14 * velocity, startTime + 0.6);
+    voiceGain.gain.linearRampToValueAtTime(0.42 * velocity, startTime + 0.008);
+    voiceGain.gain.exponentialRampToValueAtTime(0.16 * velocity, startTime + 0.6);
 
     osc1.start(startTime);
     osc2.start(startTime);
@@ -477,8 +477,8 @@ export function triggerSynthNote(
     carrier.connect(voiceGain);
 
     voiceGain.gain.setValueAtTime(0.001, startTime);
-    voiceGain.gain.linearRampToValueAtTime(0.34 * velocity, startTime + 0.006);
-    voiceGain.gain.exponentialRampToValueAtTime(0.12 * velocity, startTime + 0.8);
+    voiceGain.gain.linearRampToValueAtTime(0.42 * velocity, startTime + 0.006);
+    voiceGain.gain.exponentialRampToValueAtTime(0.15 * velocity, startTime + 0.8);
 
     carrier.start(startTime);
     mod.start(startTime);

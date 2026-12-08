@@ -217,14 +217,15 @@ export function buildVocalFxChain(
 ): VocalChainController {
   const input = ctx.createGain();
   const output = ctx.createGain();
+  output.gain.value = 1.15;
 
   const preHp = ctx.createBiquadFilter();
   preHp.type = 'highpass';
-  preHp.frequency.value = 85;
+  preHp.frequency.value = 78;
 
   const eqBand = ctx.createBiquadFilter();
   eqBand.type = 'peaking';
-  eqBand.frequency.value = 3000;
+  eqBand.frequency.value = 3400;
 
   const lofiBand = ctx.createBiquadFilter();
   lofiBand.type = 'bandpass';
@@ -310,8 +311,8 @@ export function buildVocalFxChain(
     delaySend.gain.setTargetAtTime(0, t, 0.02);
     wideSend.gain.setTargetAtTime(0, t, 0.02);
     shaper.curve = null;
-    eqBand.frequency.setTargetAtTime(3200, t, 0.02);
-    eqBand.gain.setTargetAtTime(2.0, t, 0.02);
+    eqBand.frequency.setTargetAtTime(3400, t, 0.02);
+    eqBand.gain.setTargetAtTime(2.6, t, 0.02);
 
     switch (fx) {
       case 'studio-clean':

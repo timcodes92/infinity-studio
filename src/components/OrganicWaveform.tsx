@@ -77,13 +77,13 @@ export const OrganicWaveform: React.FC<OrganicWaveformProps> = React.memo(
     fillOpacity = 0.85,
     strokeOpacity = 0.95,
     strokeWidth = 0.9,
-    baselineColor = 'rgba(255,255,255,0.28)',
-    targetPoints = 180,
+    baselineColor = 'rgba(255,255,255,0.24)',
+    targetPoints = 96,
     className = 'w-full h-full',
   }) => {
     const uid = useId().replace(/:/g, '');
     const gradId = `wf-${uid}`;
-    const cappedTarget = Math.min(200, Math.max(48, targetPoints));
+    const cappedTarget = Math.min(120, Math.max(48, targetPoints));
     const pathD = useMemo(() => buildOrganicPath(peaks, cappedTarget), [peaks, cappedTarget]);
     const paint = gradientStops ? `url(#${gradId})` : color;
 

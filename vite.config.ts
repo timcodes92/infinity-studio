@@ -49,8 +49,8 @@ export default defineConfig(() => {
           name: 'InfinityStudio',
           short_name: 'InfinityStudio',
           description: 'All-in-one browser Music Production DAW, AI 4-Stem Practice Mixer, Pro Mastering & Dual-Deck DJ Studio.',
-          theme_color: '#07090E',
-          background_color: '#07090E',
+          theme_color: '#09090B',
+          background_color: '#09090B',
           display: 'standalone',
           orientation: 'any',
           start_url: '/',
@@ -83,6 +83,7 @@ export default defineConfig(() => {
           ],
         },
         workbox: {
+          maximumFileSizeToCacheInBytes: 6 * 1024 * 1024,
           globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
           globIgnores: ['**/assets/aistudio/**'],
           runtimeCaching: [

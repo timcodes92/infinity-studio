@@ -8,12 +8,12 @@ import {
 import { StudioProject, StudioTrack, TrackType } from '../types/studio';
 
 export const TRACK_COLORS = [
-  '#3B82F6',
-  '#38BDF8',
+  '#F12C4C',
+  '#00E5FF',
   '#10B981',
   '#F59E0B',
-  '#EF4444',
-  '#14B8A6',
+  '#3B82F6',
+  '#EC4899',
 ];
 
 export function makeId(prefix = 'id'): string {
@@ -37,7 +37,7 @@ export function createTrack(type: TrackType, index: number, customName?: string)
     muted: false,
     solo: false,
     armed: type === 'mic',
-    volume: 0.88,
+    volume: 0.95,
     pan: 0,
     vocalFx: 'studio-clean',
     autoPitch: {

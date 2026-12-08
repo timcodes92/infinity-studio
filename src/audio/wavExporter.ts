@@ -73,11 +73,20 @@ export async function renderProjectMixdown(
   const hasSolo = project.tracks.some((t) => t.solo);
   const activeTracks = project.tracks.filter((t) => (hasSolo ? t.solo : !t.muted));
 
+  const stepSec = 60 / project.bpm / 4;
+  const barDur = stepSec * 16;
+
   activeTracks.forEach((track) => {
     track.clips.forEach((clip) => {
       const end = clip.startSec + clip.durationSec;
       if (end > maxEndSec) maxEndSec = end;
     });
+    if (track.type === 'drums' && track.clips.length === 0) {
+      const hasSteps = DRUM_ROWS.some((r) => track.drumPattern?.[r.id]?.some(Boolean));
+      if (hasSteps && barDur * 4 > maxEndSec) {
+        maxEndSec = barDur * 4;
+      }
+    }
   });
 
   // Add slight tail for reverb/release
@@ -86,8 +95,6 @@ export async function renderProjectMixdown(
 
   const mastering = buildMasteringChain(offline, project.mastering);
   mastering.output.connect(offline.destination);
-
-  const stepSec = 60 / project.bpm / 4;
 
   activeTracks.forEach((track) => {
     const trackGain = offline.createGain();
@@ -103,6 +110,25 @@ export async function renderProjectMixdown(
       trackGain.connect(trackPan);
     }
     trackPan.connect(mastering.input);
+
+    if (track.type === 'drums' && track.clips.length === 0) {
+      const hasSteps = DRUM_ROWS.some((r) => track.drumPattern?.[r.id]?.some(Boolean));
+      if (hasSteps) {
+        for (let r = 0; r < 4; r++) {
+          for (let s = 0; s < 16; s++) {
+            const swingOffset = s % 2 === 1 ? track.drumSwing * stepSec : 0;
+            const hitTime = r * barDur + s * stepSec + swingOffset;
+            DRUM_ROWS.forEach((row) => {
+              if (track.drumRowMuted?.[row.id]) return;
+              if (track.drumPattern?.[row.id]?.[s]) {
+                const rowVol = track.drumRowVolumes?.[row.id] ?? 1;
+                triggerDrumHit(offline, trackGain, row.id, track.drumKit, hitTime, 0.92 * rowVol);
+              }
+            });
+          }
+        }
+      }
+    }
 
     track.clips.forEach((clip) => {
       if (clip.audioBlobId) {
@@ -120,7 +146,6 @@ export async function renderProjectMixdown(
         const swing = clip.drumSwing ?? track.drumSwing;
         const rowVols = clip.drumRowVolumes ?? track.drumRowVolumes;
         const rowMuted = clip.drumRowMuted ?? track.drumRowMuted;
-        const barDur = stepSec * 16;
         const reps = Math.max(1, Math.ceil(clip.durationSec / barDur));
         for (let r = 0; r < reps; r++) {
           for (let s = 0; s < 16; s++) {
@@ -131,7 +156,7 @@ export async function renderProjectMixdown(
               if (rowMuted?.[row.id]) return;
               if (clip.drumPattern?.[row.id]?.[s]) {
                 const rowVol = rowVols?.[row.id] ?? 1;
-                triggerDrumHit(offline, trackGain, row.id, kit, hitTime, 0.9 * rowVol);
+                triggerDrumHit(offline, trackGain, row.id, kit, hitTime, 0.92 * rowVol);
               }
             });
           }
