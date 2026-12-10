@@ -7,6 +7,7 @@ import {
   Cloud,
   Disc3,
   Download,
+  ExternalLink,
   FolderOpen,
   HelpCircle,
   LogIn,
@@ -66,7 +67,8 @@ export const Header: React.FC<HeaderProps> = ({
   onImportAudioClick,
   onExportMixdown,
 }) => {
-  const { user, isSigningIn, authError, clearAuthError, signInWithGoogle, signOutUser } = useAuth();
+  const { user, isSigningIn, authError, authErrorCode, clearAuthError, signInWithGoogle, signOutUser } = useAuth();
+  const isEmbeddedIframe = typeof window !== 'undefined' && window.self !== window.top;
   const { isInstallable, isInstalled, isIOS, install } = usePWAInstall();
   const [showInstallModal, setShowInstallModal] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
@@ -112,7 +114,7 @@ export const Header: React.FC<HeaderProps> = ({
 
   return (
     <>
-      <header className="sticky top-0 z-40 w-full max-w-full bg-[#09090B] border-b border-[#26262E]">
+      <header className="sticky top-0 z-40 w-full max-w-full bg-[#060609] border-b border-[#1E1E29]">
         {/* Top Row: Clean Brand + Desktop Tabs + Actions + 3-Line Menu */}
         <div className="h-13 sm:h-14 px-3 sm:px-4 lg:px-6 flex items-center justify-between gap-2 sm:gap-4">
           {/* Zone 1: Clean Brand Wordmark (InfinityStudio only) */}
@@ -215,8 +217,8 @@ export const Header: React.FC<HeaderProps> = ({
               )}
             </button>
 
-            {/* Desktop Google Sign-In / Profile Chip */}
-            <div className="hidden lg:flex items-center">
+            {/* Google Sign-In / Profile Chip */}
+            <div className="hidden sm:flex items-center">
               {user ? (
                 <button
                   type="button"
@@ -278,11 +280,41 @@ export const Header: React.FC<HeaderProps> = ({
                 {notificationFeedback}
               </div>
             )}
+
+            {authError && !drawerOpen && (
+              <div className="absolute right-0 top-12 z-50 w-[min(90vw,340px)] rounded-xl bg-[#16161C] border border-rose-500/45 p-3 text-[11px] text-rose-200 shadow-2xl space-y-2">
+                <div className="flex items-start justify-between gap-2">
+                  <span className="leading-relaxed">{authError}</span>
+                  <button
+                    type="button"
+                    onClick={clearAuthError}
+                    aria-label="Close sign-in error"
+                    className="text-rose-200 hover:text-white shrink-0 cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+                {isEmbeddedIframe &&
+                  (authErrorCode === 'popup-blocked' ||
+                    authErrorCode === 'iframe-restricted' ||
+                    authErrorCode === 'unauthorized-domain') && (
+                    <a
+                      href={window.location.href}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white text-[#040406] text-[11px] font-bold hover:bg-zinc-100"
+                    >
+                      <ExternalLink className="w-3 h-3" />
+                      <span>Open in Full Browser Tab</span>
+                    </a>
+                  )}
+              </div>
+            )}
           </div>
         </div>
 
         {/* Smooth Seamless Top Ticker Bar (never freezes or clips mid-scroll) */}
-        <div className="h-7 bg-[#0E0E12] border-t border-[#1D1D24] overflow-hidden flex items-center studio-marquee-wrap">
+        <div className="h-7 bg-[#09090E] border-t border-[#171721] overflow-hidden flex items-center studio-marquee-wrap">
           <div key={activeMode} className="studio-marquee-track">
             {tickerSegment}
             {tickerSegment}
@@ -299,11 +331,11 @@ export const Header: React.FC<HeaderProps> = ({
       >
         <div
           onClick={() => setDrawerOpen(false)}
-          className="absolute inset-0 bg-black/75"
+          className="absolute inset-0 bg-black/80"
         />
 
         <aside
-          className={`absolute top-0 right-0 bottom-0 w-[86vw] max-w-[340px] bg-[#111115] border-l border-[#26262E] shadow-2xl flex flex-col transition-transform duration-150 ease-out ${
+          className={`absolute top-0 right-0 bottom-0 w-[86vw] max-w-[340px] bg-[#0B0B10] border-l border-[#1E1E29] shadow-2xl flex flex-col transition-transform duration-150 ease-out ${
             drawerOpen ? 'translate-x-0' : 'translate-x-full'
           }`}
         >
@@ -386,15 +418,31 @@ export const Header: React.FC<HeaderProps> = ({
               )}
 
               {authError && (
-                <div className="rounded-lg bg-rose-500/10 border border-rose-500/30 p-2 text-[11px] text-rose-300 flex items-start justify-between gap-2">
-                  <span>{authError}</span>
-                  <button
-                    type="button"
-                    onClick={clearAuthError}
-                    className="text-rose-200 hover:text-white shrink-0 cursor-pointer"
-                  >
-                    <X className="w-3.5 h-3.5" />
-                  </button>
+                <div className="rounded-lg bg-rose-500/10 border border-rose-500/30 p-2.5 text-[11px] text-rose-200 space-y-2">
+                  <div className="flex items-start justify-between gap-2">
+                    <span className="leading-relaxed">{authError}</span>
+                    <button
+                      type="button"
+                      onClick={clearAuthError}
+                      className="text-rose-200 hover:text-white shrink-0 cursor-pointer"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                  {isEmbeddedIframe &&
+                    (authErrorCode === 'popup-blocked' ||
+                      authErrorCode === 'iframe-restricted' ||
+                      authErrorCode === 'unauthorized-domain') && (
+                      <a
+                        href={window.location.href}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white text-[#040406] text-[11px] font-bold hover:bg-zinc-100"
+                      >
+                        <ExternalLink className="w-3 h-3" />
+                        <span>Open in Full Browser Tab</span>
+                      </a>
+                    )}
                 </div>
               )}
             </div>

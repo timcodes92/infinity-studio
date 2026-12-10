@@ -42,9 +42,9 @@ export const SaveProjectModal: React.FC<SaveProjectModalProps> = ({
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4">
       <form
         onSubmit={handleSubmit}
-        className="w-full max-w-md rounded-2xl bg-[#111115] border border-[#26262E] shadow-2xl overflow-hidden"
+        className="w-full max-w-md rounded-2xl bg-[#0B0B10] border border-[#1E1E29] shadow-2xl overflow-hidden"
       >
-        <div className="px-5 py-4 border-b border-[#26262E] bg-[#16161C] flex items-center justify-between">
+        <div className="px-5 py-4 border-b border-[#1E1E29] bg-[#101018] flex items-center justify-between">
           <div className="flex items-center gap-2.5">
             <div className="h-9 w-9 rounded-xl bg-[#F12C4C]/15 border border-[#F12C4C]/35 flex items-center justify-center text-[#F12C4C]">
               <BookmarkPlus className="w-4 h-4" />
@@ -62,7 +62,7 @@ export const SaveProjectModal: React.FC<SaveProjectModalProps> = ({
             type="button"
             onClick={onClose}
             aria-label="Close save dialog"
-            className="h-8 w-8 rounded-lg bg-[#1E1E26] border border-[#2D2D38] text-zinc-400 hover:text-white flex items-center justify-center cursor-pointer"
+            className="h-8 w-8 rounded-lg bg-[#161620] border border-[#242432] text-zinc-400 hover:text-white flex items-center justify-center cursor-pointer"
           >
             <X className="w-4 h-4" />
           </button>
@@ -83,11 +83,11 @@ export const SaveProjectModal: React.FC<SaveProjectModalProps> = ({
               value={name}
               onChange={(e) => setName(e.target.value)}
               placeholder="e.g. Midnight Bongo Beat v2"
-              className="w-full px-3.5 py-2.5 rounded-xl bg-[#09090B] border border-[#26262E] focus:border-[#F12C4C] outline-none text-sm text-white placeholder:text-zinc-600"
+              className="w-full px-3.5 py-2.5 rounded-xl bg-[#040406] border border-[#222230] focus:border-[#F12C4C] outline-none text-sm text-white placeholder:text-zinc-600"
             />
           </div>
 
-          <div className="grid grid-cols-3 gap-2 rounded-xl bg-[#16161C] border border-[#26262E] p-3 text-center">
+          <div className="grid grid-cols-3 gap-2 rounded-xl bg-[#101018] border border-[#1E1E29] p-3 text-center">
             <div>
               <div className="text-[10px] font-mono-tabular uppercase text-zinc-500">Tempo</div>
               <div className="text-xs font-mono-tabular font-bold text-[#00E5FF] mt-0.5">
@@ -108,10 +108,10 @@ export const SaveProjectModal: React.FC<SaveProjectModalProps> = ({
             </div>
           </div>
 
-          <div className="rounded-xl bg-[#16161C] border border-[#26262E] px-3 py-2.5 text-[11px] text-zinc-400 flex items-start gap-2">
+          <div className="rounded-xl bg-[#101018] border border-[#1E1E29] px-3 py-2.5 text-[11px] text-zinc-400 flex items-start gap-2">
             <Music2 className="w-3.5 h-3.5 text-[#F12C4C] shrink-0 mt-0.5" />
             <span>
-              Preserves all tracks, Beat Maker patterns, Vocal FX, AutoPitch, Mastering preset ({project.mastering.preset}), and recorded takes.
+              Preserves Studio tracks, Beat Maker patterns, Vocal FX, AI 6-Stem mix, Mastering ({project.mastering.preset}), and DJ Deck settings.
             </span>
           </div>
 

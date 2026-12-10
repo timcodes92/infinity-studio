@@ -7,10 +7,12 @@ import {
   Cloud,
   Download,
   Edit3,
+  ExternalLink,
   FileJson,
   FolderOpen,
   Layers,
   LogIn,
+  LogOut,
   Music,
   Play,
   Plus,
@@ -69,7 +71,8 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
   onExportProjectWav,
   onDeleteProject,
 }) => {
-  const { user, isSigningIn, signInWithGoogle } = useAuth();
+  const { user, isSigningIn, authError, authErrorCode, clearAuthError, signInWithGoogle, signOutUser } = useAuth();
+  const isEmbeddedIframe = typeof window !== 'undefined' && window.self !== window.top;
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [renameDraft, setRenameDraft] = useState('');
   const [exportingId, setExportingId] = useState<string | null>(null);
@@ -126,10 +129,10 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
     <section className="relative z-10 flex-1 px-3 sm:px-4 lg:px-6 py-4 sm:py-6 w-full max-w-full overflow-x-clip">
       <div className="max-w-[1440px] mx-auto space-y-5">
         {/* BandLab-Style Start Here / Studio Launch Hero */}
-        <div className="rounded-2xl bg-[#111115] border border-[#26262E] p-4 sm:p-6 flex flex-col lg:flex-row lg:items-center justify-between gap-5">
+        <div className="studio-panel rounded-2xl p-4 sm:p-6 flex flex-col lg:flex-row lg:items-center justify-between gap-5">
           <div className="space-y-2 min-w-0">
             <div className="inline-flex items-center gap-2 text-[11px] font-mono-tabular uppercase tracking-wider text-[#00E5FF]">
-              <span className="h-2 w-2 rounded-full bg-[#F12C4C]" />
+              <span className="h-2 w-2 rounded-full bg-[#F12C4C] shadow-[0_0_8px_#F12C4C]" />
               <span>Start Here · BandLab × Moises Studio Hub</span>
             </div>
             <h1 className="font-display text-xl sm:text-2xl font-extrabold text-white tracking-tight">
@@ -144,7 +147,7 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
             <button
               type="button"
               onClick={onNewProject}
-              className="h-10 px-4 sm:px-5 rounded-xl bg-[#F12C4C] hover:bg-[#ff3b5c] text-white text-xs sm:text-sm font-bold inline-flex items-center gap-2 cursor-pointer transition-colors"
+              className="h-10 px-4 sm:px-5 rounded-xl artist-cta-gradient hover:brightness-110 text-white text-xs sm:text-sm font-bold inline-flex items-center gap-2 cursor-pointer transition-all"
             >
               <Plus className="w-4 h-4 stroke-[2.5]" />
               <span>+ New Project</span>
@@ -153,7 +156,7 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
             <button
               type="button"
               onClick={onOpenStudio}
-              className="h-10 px-4 sm:px-5 rounded-xl bg-[#00E5FF] hover:bg-[#33ecff] text-[#09090B] text-xs sm:text-sm font-bold inline-flex items-center gap-2 cursor-pointer transition-colors"
+              className="h-10 px-4 sm:px-5 rounded-xl bg-[#00E5FF] hover:bg-[#33ecff] shadow-[0_0_16px_rgba(0,229,255,0.25)] text-[#040406] text-xs sm:text-sm font-bold inline-flex items-center gap-2 cursor-pointer transition-all"
             >
               <Play className="w-4 h-4 fill-current" />
               <span>Open Studio</span>
@@ -162,7 +165,7 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
             <button
               type="button"
               onClick={onImportAudioClick}
-              className="h-10 px-4 rounded-xl bg-[#18181D] border border-[#2D2D38] hover:border-[#00E5FF]/60 text-white text-xs font-semibold inline-flex items-center gap-2 cursor-pointer transition-colors"
+              className="h-10 px-4 rounded-xl bg-[#12121A] border border-[#242432] hover:border-[#00E5FF]/60 text-white text-xs font-semibold inline-flex items-center gap-2 cursor-pointer transition-colors"
             >
               <Upload className="w-4 h-4 text-[#00E5FF]" />
               <span>Import Audio</span>
@@ -172,7 +175,7 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
               type="button"
               onClick={() => void handleExportCard(activeProject)}
               disabled={exportingId === activeProject.id}
-              className="h-10 px-4 rounded-xl bg-[#18181D] border border-[#2D2D38] hover:border-emerald-500/60 text-white text-xs font-semibold inline-flex items-center gap-2 cursor-pointer transition-colors disabled:opacity-50"
+              className="h-10 px-4 rounded-xl bg-[#12121A] border border-[#242432] hover:border-emerald-500/60 text-white text-xs font-semibold inline-flex items-center gap-2 cursor-pointer transition-colors disabled:opacity-50"
             >
               <Download className="w-4 h-4 text-emerald-400" />
               <span>{exportingId === activeProject.id ? 'Rendering...' : 'Download .WAV'}</span>
@@ -183,7 +186,7 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
         {/* Google Account Cloud Sync Bar + Active Session Save Strip */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
           {/* Active Session Card */}
-          <div className="lg:col-span-7 rounded-2xl bg-[#111115] border border-[#26262E] p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="lg:col-span-7 studio-panel rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div className="flex items-center gap-3 min-w-0">
               <div className="h-10 w-10 rounded-xl bg-[#18181D] border border-[#2A2A34] flex items-center justify-center text-[#F12C4C] shrink-0">
                 <AudioLines className="w-5 h-5" />
@@ -243,9 +246,9 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
           </div>
 
           {/* Google Account Sync Card */}
-          <div className="lg:col-span-5 rounded-2xl bg-[#111115] border border-[#26262E] p-4 flex items-center justify-between gap-3">
+          <div className="lg:col-span-5 studio-panel rounded-2xl p-4 flex flex-col justify-center gap-2.5">
             {user ? (
-              <div className="flex items-center justify-between gap-3 w-full min-w-0">
+              <div className="flex items-center justify-between gap-2.5 w-full min-w-0">
                 <div className="flex items-center gap-3 min-w-0">
                   {user.photoURL ? (
                     <img
@@ -266,10 +269,21 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
                     <div className="text-[11px] text-zinc-400 truncate">{user.email}</div>
                   </div>
                 </div>
-                <span className="px-2.5 py-1 rounded-lg bg-emerald-500/15 border border-emerald-500/35 text-[11px] font-mono-tabular text-emerald-400 inline-flex items-center gap-1.5 shrink-0">
-                  <Cloud className="w-3.5 h-3.5" />
-                  <span>{isSyncingCloud ? 'Syncing...' : 'Cloud Synced'}</span>
-                </span>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <span className="px-2.5 py-1 rounded-lg bg-emerald-500/15 border border-emerald-500/35 text-[11px] font-mono-tabular text-emerald-400 inline-flex items-center gap-1">
+                    <Cloud className="w-3.5 h-3.5" />
+                    <span>{isSyncingCloud ? 'Syncing...' : 'Synced'}</span>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => void signOutUser()}
+                    title="Sign Out"
+                    aria-label="Sign Out"
+                    className="h-8 w-8 rounded-lg bg-[#18181D] border border-[#2D2D38] hover:border-rose-500/50 text-zinc-300 hover:text-white inline-flex items-center justify-center cursor-pointer"
+                  >
+                    <LogOut className="w-3.5 h-3.5" />
+                  </button>
+                </div>
               </div>
             ) : (
               <div className="flex items-center justify-between gap-3 w-full">
@@ -288,6 +302,36 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
                   <LogIn className="w-3.5 h-3.5 text-[#F12C4C]" />
                   <span>{isSigningIn ? 'Signing in...' : 'Google Sign In'}</span>
                 </button>
+              </div>
+            )}
+
+            {authError && (
+              <div className="rounded-xl bg-rose-500/10 border border-rose-500/35 p-2.5 text-[11px] text-rose-200 space-y-2">
+                <div className="flex items-start justify-between gap-2">
+                  <span className="leading-relaxed">{authError}</span>
+                  <button
+                    type="button"
+                    onClick={clearAuthError}
+                    aria-label="Dismiss sign-in notice"
+                    className="text-rose-200 hover:text-white shrink-0 cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+                {isEmbeddedIframe &&
+                  (authErrorCode === 'popup-blocked' ||
+                    authErrorCode === 'iframe-restricted' ||
+                    authErrorCode === 'unauthorized-domain') && (
+                    <a
+                      href={window.location.href}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white text-[#040406] text-[11px] font-bold hover:bg-zinc-100"
+                    >
+                      <ExternalLink className="w-3 h-3" />
+                      <span>Open in Full Browser Tab to Sign In</span>
+                    </a>
+                  )}
               </div>
             )}
           </div>
@@ -380,10 +424,10 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
               return (
                 <article
                   key={proj.id}
-                  className={`rounded-2xl bg-[#111115] border p-4 sm:p-5 flex flex-col justify-between gap-4 transition-colors ${
+                  className={`studio-panel rounded-2xl p-4 sm:p-5 flex flex-col justify-between gap-4 transition-colors ${
                     isActive
-                      ? 'border-[#F12C4C]/70'
-                      : 'border-[#26262E] hover:border-[#3A3A46]'
+                      ? 'border-[#F12C4C]/75'
+                      : 'hover:border-[#323244]'
                   }`}
                 >
                   <div className="space-y-3">

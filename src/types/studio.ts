@@ -128,6 +128,9 @@ export interface DJDeckPersistedState {
   eqLow?: number;
   eqMid?: number;
   eqHigh?: number;
+  killLow?: boolean;
+  killMid?: boolean;
+  killHigh?: boolean;
 }
 
 export interface SharedTrackEntry {
@@ -160,5 +163,6 @@ export interface StudioProject {
   djDecks?: {
     deckA?: DJDeckPersistedState;
     deckB?: DJDeckPersistedState;
+    crossfader?: number;
   };
 }

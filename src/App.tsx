@@ -131,7 +131,7 @@ function mergeProjects(local: StudioProject[], cloud: StudioProject[]): StudioPr
 }
 
 export default function App() {
-  const { user, authReady } = useAuth();
+  const { user, authReady, profileReady } = useAuth();
   const [activeMode, setActiveMode] = useState<StudioMode>('projects');
   const [vaultProjects, setVaultProjects] = useState<StudioProject[]>(() => loadVaultProjects());
   const [sharedTracks, setSharedTracks] = useState<SharedTrackEntry[]>([]);
@@ -194,9 +194,9 @@ export default function App() {
     void testConnection();
   }, []);
 
-  // Load & merge user's Google Cloud projects when signed in
+  // Load & merge user's Google Cloud projects when signed in & user profile doc exists
   useEffect(() => {
-    if (!authReady || !user || user.emailVerified === false) return;
+    if (!authReady || !user || !profileReady || user.emailVerified === false) return;
     let cancelled = false;
     const syncOnSignIn = async () => {
       setIsSyncingCloud(true);
@@ -227,7 +227,7 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [authReady, user]);
+  }, [authReady, profileReady, user]);
 
   // Auto-save active working session snapshot across reloads/reopens
   useEffect(() => {
@@ -424,7 +424,7 @@ export default function App() {
       saveActiveSessionSnapshot(nextActive);
 
       let syncedCloud = false;
-      if (user && user.emailVerified !== false) {
+      if (user && profileReady && user.emailVerified !== false) {
         setIsSyncingCloud(true);
         try {
           await saveCloudProject(user.uid, nextActive);
@@ -454,7 +454,7 @@ export default function App() {
         showVaultToast('Could not write to storage — remove older projects to free space.');
       }
     },
-    [showVaultToast, triggerJustSavedBadge, user]
+    [profileReady, showVaultToast, triggerJustSavedBadge, user]
   );
 
   const handleQuickSaveProject = useCallback(() => {
@@ -535,12 +535,12 @@ export default function App() {
       };
       const { saved, projects } = saveProjectToVault(nextProj, nextProj.name, { saveAsNewCopy: false });
       setVaultProjects(projects);
-      if (user && user.emailVerified !== false) {
+      if (user && profileReady && user.emailVerified !== false) {
         void saveCloudProject(user.uid, nextProj).catch(() => {});
       }
       void handleLoadVaultProject({ ...nextProj, id: saved.id, name: saved.name });
     },
-    [handleLoadVaultProject, user]
+    [handleLoadVaultProject, profileReady, user]
   );
 
   const handleRenameVaultProject = useCallback(
@@ -555,24 +555,24 @@ export default function App() {
         activeProjectRef.current = updated;
         return updated;
       });
-      if (user && user.emailVerified !== false) {
+      if (user && profileReady && user.emailVerified !== false) {
         void renameCloudProject(user.uid, id, trimmed).catch(() => {});
       }
       showVaultToast(`Renamed project to "${trimmed}".`);
     },
-    [showVaultToast, user]
+    [profileReady, showVaultToast, user]
   );
 
   const handleDeleteVaultProject = useCallback(
     (id: string) => {
       const next = deleteVaultProject(id);
       setVaultProjects(next);
-      if (user && user.emailVerified !== false) {
+      if (user && profileReady && user.emailVerified !== false) {
         void deleteCloudProject(user.uid, id).catch(() => {});
       }
       showVaultToast('Project deleted.');
     },
-    [showVaultToast, user]
+    [profileReady, showVaultToast, user]
   );
 
   const handleExportVaultProjectWav = useCallback(
@@ -893,7 +893,7 @@ export default function App() {
   const isActiveInVault = vaultProjects.some((p) => p.id === activeProject.id);
 
   return (
-    <div className="min-h-screen w-full max-w-full overflow-x-clip bg-[#09090B] text-zinc-100 flex flex-col relative">
+    <div className="min-h-screen w-full max-w-full overflow-x-clip bg-[#040406] text-zinc-100 flex flex-col relative">
       <Header
         activeMode={activeMode}
         projectName={activeProject.name}
@@ -953,6 +953,7 @@ export default function App() {
             sharedTracks={sharedTracks}
             isVisible={activeMode === 'studio' && !isAppHidden}
             onSaveChanges={handleQuickSaveProject}
+            onOpenSaveModal={() => setSaveModalOpen(true)}
             onResolveSharedBuffer={resolveSharedBuffer}
             onUpdateProject={handleUpdateProject}
             onRegisterAudioFile={registerAudioFileToLibrary}
@@ -981,6 +982,9 @@ export default function App() {
             sharedTracks={sharedTracks}
             onResolveSharedBuffer={resolveSharedBuffer}
             isVisible={activeMode === 'stems' && !isAppHidden}
+            justSaved={justSaved}
+            onSaveChanges={handleQuickSaveProject}
+            onOpenSaveModal={() => setSaveModalOpen(true)}
             onUpdateProject={handleUpdateProject}
             onRegisterAudioFile={registerAudioFileToLibrary}
             onSendBufferToDj={(buffer, name, bpm, blobId) => {
@@ -1001,6 +1005,9 @@ export default function App() {
             onResolveSharedBuffer={resolveSharedBuffer}
             pendingDeckTrack={pendingDeckTrack}
             isVisible={activeMode === 'master-dj' && !isAppHidden}
+            justSaved={justSaved}
+            onSaveChanges={handleQuickSaveProject}
+            onOpenSaveModal={() => setSaveModalOpen(true)}
             onClearPendingDeckTrack={() => setPendingDeckTrack(null)}
             onUpdateProject={handleUpdateProject}
             onRegisterAudioFile={registerAudioFileToLibrary}

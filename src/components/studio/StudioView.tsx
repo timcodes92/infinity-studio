@@ -63,6 +63,7 @@ interface StudioViewProps {
   sharedTracks: SharedTrackEntry[];
   isVisible?: boolean;
   onSaveChanges?: () => void;
+  onOpenSaveModal?: () => void;
   onResolveSharedBuffer: (entry: SharedTrackEntry) => Promise<AudioBuffer | null>;
   onUpdateProject: (updater: (prev: StudioProject) => StudioProject) => void;
   onRegisterAudioFile?: (file: File) => Promise<{ entry: SharedTrackEntry; buffer: AudioBuffer }>;
@@ -118,6 +119,7 @@ export const StudioView: React.FC<StudioViewProps> = ({
   sharedTracks,
   isVisible = true,
   onSaveChanges,
+  onOpenSaveModal,
   onResolveSharedBuffer,
   onUpdateProject,
   onRegisterAudioFile,
@@ -2031,6 +2033,7 @@ export const StudioView: React.FC<StudioViewProps> = ({
         saveStatus={saveStatus}
         justSaved={justSaved}
         onSaveChanges={onSaveChanges}
+        onOpenSaveModal={onOpenSaveModal}
         onPlay={handlePlay}
         onPause={handlePause}
         onStop={handleStop}
@@ -2043,7 +2046,7 @@ export const StudioView: React.FC<StudioViewProps> = ({
       />
 
       {/* Track Add & Clip Edit Toolbar */}
-      <div className="px-3 sm:px-4 lg:px-6 py-2.5 border-b border-[#26262E] bg-[#111115] flex flex-wrap items-center justify-between gap-2 w-full max-w-full">
+      <div className="px-3 sm:px-4 lg:px-6 py-2.5 border-b border-[#1E1E29] bg-[#0B0B10] flex flex-wrap items-center justify-between gap-2 w-full max-w-full">
         <div className="flex items-center gap-1.5 flex-wrap">
           <span className="text-[11px] font-medium text-zinc-400 mr-1">Add Track:</span>
           <button

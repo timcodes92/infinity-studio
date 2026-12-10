@@ -14,6 +14,7 @@ import {
 } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from '../firebase';
 import { StudioProject } from '../types/studio';
+import { createDefaultMastering } from '../audio/audioContext';
 import { makeId } from '../audio/defaultProject';
 
 const SAFE_ID_REGEX = /^[a-zA-Z0-9_-]+$/;
@@ -80,11 +81,11 @@ function buildCloudPayload(project: StudioProject, uid: string) {
   );
 
   const safeStemData = {
-    trackName: (project.stemData?.trackName || 'No Track Loaded').slice(0, 120),
+    trackName: ((project.stemData?.trackName || 'No Track Loaded').trim() || 'No Track Loaded').slice(0, 120),
     ...(project.stemData?.audioBlobId ? { audioBlobId: project.stemData.audioBlobId } : {}),
     detectedBpm: clamp(Number(project.stemData?.detectedBpm ?? project.bpm ?? 112), 40, 240),
-    detectedKey: (project.stemData?.detectedKey || project.musicalKey || 'A').slice(0, 8),
-    detectedScale: (project.stemData?.detectedScale || project.musicalScale || 'Minor').slice(0, 32),
+    detectedKey: ((project.stemData?.detectedKey || project.musicalKey || 'A').trim() || 'A').slice(0, 8),
+    detectedScale: ((project.stemData?.detectedScale || project.musicalScale || 'Minor').trim() || 'Minor').slice(0, 32),
     chords: Array.isArray(project.stemData?.chords) ? project.stemData.chords.slice(0, 80) : [],
     lyrics: typeof project.stemData?.lyrics === 'string' ? project.stemData.lyrics.slice(0, 2500) : '',
     ...(project.stemData?.stemVol ? { stemVol: project.stemData.stemVol } : {}),
@@ -103,15 +104,15 @@ function buildCloudPayload(project: StudioProject, uid: string) {
     ownerId: uid,
     name: (project.name || 'Untitled Project').trim().slice(0, 120) || 'Untitled Project',
     bpm: clamp(Number(project.bpm) || 112, 40, 240),
-    musicalKey: (project.musicalKey || 'A').slice(0, 8),
-    musicalScale: (project.musicalScale || 'Minor').slice(0, 32),
+    musicalKey: ((project.musicalKey || 'A').trim() || 'A').slice(0, 8),
+    musicalScale: ((project.musicalScale || 'Minor').trim() || 'Minor').slice(0, 32),
     loopEnabled: Boolean(project.loopEnabled),
     loopStartBar: clamp(Number(project.loopStartBar) || 1, 1, 256),
     loopEndBar: clamp(Number(project.loopEndBar) || 5, 1, 256),
     metronomeEnabled: Boolean(project.metronomeEnabled),
     micLatencyMs: clamp(Number(project.micLatencyMs) || 35, 0, 500),
     tracks: safeTracks,
-    mastering: project.mastering,
+    mastering: project.mastering || createDefaultMastering(),
     stemData: safeStemData,
     ...(project.djDecks ? { djDecks: project.djDecks } : {}),
     trackCount: clamp(safeTracks.length, 0, 24),

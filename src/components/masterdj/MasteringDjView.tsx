@@ -2,9 +2,12 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Activity,
   BarChart3,
+  BookmarkPlus,
+  Check,
   Disc,
   Disc3,
   Download,
+  Edit3,
   FastForward,
   Gauge,
   Maximize2,
@@ -65,6 +68,9 @@ interface MasteringDjViewProps {
     blobId?: string;
   } | null;
   isVisible?: boolean;
+  justSaved?: boolean;
+  onSaveChanges?: () => void;
+  onOpenSaveModal?: () => void;
   onResolveSharedBuffer: (entry: SharedTrackEntry) => Promise<AudioBuffer | null>;
   onClearPendingDeckTrack: () => void;
   onUpdateProject: (updater: (prev: StudioProject) => StudioProject) => void;
@@ -117,6 +123,9 @@ export const MasteringDjView: React.FC<MasteringDjViewProps> = ({
   sharedTracks,
   pendingDeckTrack,
   isVisible = true,
+  justSaved = false,
+  onSaveChanges,
+  onOpenSaveModal,
   onResolveSharedBuffer,
   onClearPendingDeckTrack,
   onUpdateProject,
@@ -139,7 +148,7 @@ export const MasteringDjView: React.FC<MasteringDjViewProps> = ({
   // Dual-Deck DJ State
   const [deckA, setDeckA] = useState<DeckUIState>(() => makeInitialDeck('Deck A — Empty'));
   const [deckB, setDeckB] = useState<DeckUIState>(() => makeInitialDeck('Deck B — Empty'));
-  const [crossfader, setCrossfader] = useState(0.5); // 0 = A, 1 = B
+  const [crossfader, setCrossfader] = useState(() => project.djDecks?.crossfader ?? 0.5); // 0 = A, 1 = B
 
   const deckABufferRef = useRef<AudioBuffer | null>(null);
   const deckBBufferRef = useRef<AudioBuffer | null>(null);
@@ -150,8 +159,10 @@ export const MasteringDjView: React.FC<MasteringDjViewProps> = ({
 
   const deckARef = useRef(deckA);
   const deckBRef = useRef(deckB);
+  const crossfaderRef = useRef(crossfader);
   deckARef.current = deckA;
   deckBRef.current = deckB;
+  crossfaderRef.current = crossfader;
 
   const isVisibleRef = useRef(isVisible);
   isVisibleRef.current = isVisible;
@@ -159,7 +170,7 @@ export const MasteringDjView: React.FC<MasteringDjViewProps> = ({
   const primaryDeckRef = useRef<'A' | 'B'>('A');
   const deckBlobIdRef = useRef<{ A?: string; B?: string }>({});
   const deckLoadVersionRef = useRef<{ A: number; B: number }>({ A: 0, B: 0 });
-  const hydratedProjectIdRef = useRef<string | null>(null);
+  const hydratedProjectIdRef = useRef<string | null>(project.id);
   const deckPersistTimerRef = useRef<number | null>(null);
 
   const deckPlayTokenRef = useRef<{ A: number; B: number }>({ A: 0, B: 0 });
@@ -175,13 +186,12 @@ export const MasteringDjView: React.FC<MasteringDjViewProps> = ({
   const fileInputARef = useRef<HTMLInputElement | null>(null);
   const fileInputBRef = useRef<HTMLInputElement | null>(null);
 
-  const persistDeckToProject = useCallback(
-    (deck: 'A' | 'B', snapshot?: Partial<DJDeckPersistedState>) => {
-      const blobId = snapshot?.blobId ?? deckBlobIdRef.current[deck];
-      if (!blobId) return;
+  const buildDeckEntry = useCallback(
+    (deck: 'A' | 'B', snapshot?: Partial<DJDeckPersistedState>): DJDeckPersistedState => {
       const ui = deck === 'A' ? deckARef.current : deckBRef.current;
-      const entry: DJDeckPersistedState = {
-        blobId,
+      const blobId = snapshot?.blobId ?? deckBlobIdRef.current[deck];
+      return {
+        ...(blobId ? { blobId } : {}),
         name: snapshot?.name ?? ui.name,
         bpm: snapshot?.bpm ?? ui.bpm,
         rate: snapshot?.rate ?? ui.rate,
@@ -189,26 +199,62 @@ export const MasteringDjView: React.FC<MasteringDjViewProps> = ({
         eqLow: snapshot?.eqLow ?? ui.eqLow,
         eqMid: snapshot?.eqMid ?? ui.eqMid,
         eqHigh: snapshot?.eqHigh ?? ui.eqHigh,
+        killLow: snapshot?.killLow ?? ui.killLow,
+        killMid: snapshot?.killMid ?? ui.killMid,
+        killHigh: snapshot?.killHigh ?? ui.killHigh,
       };
+    },
+    []
+  );
+
+  const persistDeckToProject = useCallback(
+    (deck: 'A' | 'B', snapshot?: Partial<DJDeckPersistedState>) => {
+      const entry = buildDeckEntry(deck, snapshot);
       onUpdateProject((prev) => ({
         ...prev,
         djDecks: {
           ...prev.djDecks,
           [deck === 'A' ? 'deckA' : 'deckB']: entry,
+          crossfader: crossfaderRef.current,
         },
       }));
     },
-    [onUpdateProject]
+    [buildDeckEntry, onUpdateProject]
   );
 
+  const flushDjStateSync = useCallback(() => {
+    if (deckPersistTimerRef.current) {
+      window.clearTimeout(deckPersistTimerRef.current);
+      deckPersistTimerRef.current = null;
+    }
+    const nextA = buildDeckEntry('A');
+    const nextB = buildDeckEntry('B');
+    onUpdateProject((prev) => ({
+      ...prev,
+      djDecks: {
+        ...prev.djDecks,
+        deckA: nextA,
+        deckB: nextB,
+        crossfader: crossfaderRef.current,
+      },
+    }));
+  }, [buildDeckEntry, onUpdateProject]);
+
   const schedulePersistDecks = useCallback(() => {
-    if (!deckBlobIdRef.current.A && !deckBlobIdRef.current.B) return;
     if (deckPersistTimerRef.current) window.clearTimeout(deckPersistTimerRef.current);
     deckPersistTimerRef.current = window.setTimeout(() => {
-      if (deckBlobIdRef.current.A) persistDeckToProject('A');
-      if (deckBlobIdRef.current.B) persistDeckToProject('B');
-    }, 250);
-  }, [persistDeckToProject]);
+      deckPersistTimerRef.current = null;
+      flushDjStateSync();
+    }, 220);
+  }, [flushDjStateSync]);
+
+  // Restore saved crossfader when switching active project
+  useEffect(() => {
+    if (hydratedProjectIdRef.current !== project.id) {
+      hydratedProjectIdRef.current = project.id;
+      setCrossfader(project.djDecks?.crossfader ?? 0.5);
+    }
+  }, [project.id, project.djDecks?.crossfader]);
 
   const stopDeckSource = useCallback((deck: 'A' | 'B') => {
     const timer = vinylBrakeTimerRef.current[deck];
@@ -523,6 +569,9 @@ export const MasteringDjView: React.FC<MasteringDjViewProps> = ({
               eqLow: opts.saved.eqLow ?? 0,
               eqMid: opts.saved.eqMid ?? 0,
               eqHigh: opts.saved.eqHigh ?? 0,
+              killLow: opts.saved.killLow ?? false,
+              killMid: opts.saved.killMid ?? false,
+              killHigh: opts.saved.killHigh ?? false,
             }
           : {}),
       };
@@ -622,8 +671,9 @@ export const MasteringDjView: React.FC<MasteringDjViewProps> = ({
         loadBufferIntoDeck(
           deck,
           demoBuf,
-          deck === 'A' ? 'Midnight Groove (Demo)' : 'Amapiano Sunset (Demo)',
-          deck === 'A' ? 108 : 114
+          saved?.name || (deck === 'A' ? 'Midnight Groove (Demo)' : 'Amapiano Sunset (Demo)'),
+          saved?.bpm || (deck === 'A' ? 108 : 114),
+          saved ? { saved } : undefined
         );
       }
     };
@@ -1054,14 +1104,14 @@ export const MasteringDjView: React.FC<MasteringDjViewProps> = ({
           }
         }}
         onDrop={(e) => void handleDropTrackOnDeck(deckId, e)}
-        className={`bg-[#111115] border rounded-2xl p-4 sm:p-5 space-y-4 min-w-0 relative transition-colors duration-150 ${
+        className={`bg-[#0E0E15] border rounded-2xl p-4 sm:p-5 space-y-4 min-w-0 relative transition-colors duration-150 ${
           isDropTarget
             ? deckId === 'A'
               ? 'border-[#00E5FF] ring-2 ring-[#00E5FF]/70 bg-[#00E5FF]/[0.06]'
               : 'border-[#F12C4C] ring-2 ring-[#F12C4C]/70 bg-[#F12C4C]/[0.06]'
             : draggingLibraryTrack
               ? 'border-white/25'
-              : 'border-[#26262E]'
+              : 'border-[#1E1E29]'
         }`}
       >
         {isDropTarget && (
@@ -1372,13 +1422,20 @@ export const MasteringDjView: React.FC<MasteringDjViewProps> = ({
                 />
                 <button
                   type="button"
-                  onClick={() =>
-                    setState((prev) => ({ ...prev, [band.keyKill]: !prev[band.keyKill as keyof DeckUIState] }))
-                  }
+                  onClick={() => {
+                    setState((prev) => {
+                      const nextVal = !prev[band.keyKill as keyof DeckUIState];
+                      const updated = { ...prev, [band.keyKill]: nextVal };
+                      if (deckId === 'A') deckARef.current = updated;
+                      else deckBRef.current = updated;
+                      return updated;
+                    });
+                    schedulePersistDecks();
+                  }}
                   className={`px-2 py-0.5 rounded-full text-[10px] font-bold shrink-0 transition-colors duration-150 active:scale-95 cursor-pointer ${
                     band.kill
                       ? 'bg-[#F12C4C] text-white'
-                      : 'bg-[#18181D] border border-[#26262E] text-zinc-400 hover:text-white'
+                      : 'bg-[#15151E] border border-[#242432] text-zinc-400 hover:text-white'
                   }`}
                 >
                   KILL
@@ -1470,6 +1527,45 @@ export const MasteringDjView: React.FC<MasteringDjViewProps> = ({
               <Download className="w-3.5 h-3.5" />
               <span>{isExporting ? 'Rendering .WAV...' : 'Offline Mixdown (.WAV)'}</span>
             </button>
+            {onSaveChanges && (
+              <button
+                type="button"
+                onClick={() => {
+                  flushDjStateSync();
+                  onSaveChanges();
+                }}
+                className={`px-3.5 py-1.5 rounded-full border text-xs font-bold inline-flex items-center gap-1.5 transition-colors duration-150 active:scale-95 cursor-pointer ${
+                  justSaved
+                    ? 'bg-emerald-500 border-emerald-400 text-black'
+                    : 'bg-[#12121A] border-[#262634] hover:border-[#F12C4C] text-white'
+                }`}
+              >
+                {justSaved ? (
+                  <>
+                    <Check className="w-3.5 h-3.5" />
+                    <span>Saved!</span>
+                  </>
+                ) : (
+                  <>
+                    <BookmarkPlus className="w-3.5 h-3.5 text-[#F12C4C]" />
+                    <span>Save Master</span>
+                  </>
+                )}
+              </button>
+            )}
+            {onOpenSaveModal && (
+              <button
+                type="button"
+                onClick={() => {
+                  flushDjStateSync();
+                  onOpenSaveModal();
+                }}
+                className="px-3 py-1.5 rounded-full bg-[#12121A] hover:bg-[#1A1A26] border border-[#262634] hover:border-[#00E5FF]/55 text-xs font-semibold text-zinc-200 inline-flex items-center gap-1.5 transition-colors duration-150 active:scale-95 cursor-pointer"
+              >
+                <Edit3 className="w-3.5 h-3.5 text-[#00E5FF]" />
+                <span>Save As</span>
+              </button>
+            )}
           </div>
         </div>
 
@@ -1722,7 +1818,7 @@ export const MasteringDjView: React.FC<MasteringDjViewProps> = ({
             <ProUnlockedBadge label="DJ PRO" />
           </div>
 
-          {/* Pad FX Bank */}
+          {/* Pad FX Bank & DJ Save */}
           <div className="flex items-center gap-2 flex-wrap">
             <span className="text-[11px] font-medium text-zinc-400 mr-1">Pad FX:</span>
             <button
@@ -1736,11 +1832,37 @@ export const MasteringDjView: React.FC<MasteringDjViewProps> = ({
             <button
               type="button"
               onClick={triggerSirenFX}
-              className="px-3.5 py-1.5 rounded-full bg-[#00E5FF]/15 border border-[#00E5FF]/50 hover:bg-[#00E5FF] hover:text-[#09090B] text-[#00E5FF] text-xs font-bold inline-flex items-center gap-1.5 transition-colors duration-150 active:scale-95 cursor-pointer"
+              className="px-3.5 py-1.5 rounded-full bg-[#00E5FF]/15 border border-[#00E5FF]/50 hover:bg-[#00E5FF] hover:text-[#040406] text-[#00E5FF] text-xs font-bold inline-flex items-center gap-1.5 transition-colors duration-150 active:scale-95 cursor-pointer"
             >
               <Radio className="w-3.5 h-3.5" />
               <span>Dub Siren</span>
             </button>
+            {onSaveChanges && (
+              <button
+                type="button"
+                onClick={() => {
+                  flushDjStateSync();
+                  onSaveChanges();
+                }}
+                className={`px-3.5 py-1.5 rounded-full border text-xs font-bold inline-flex items-center gap-1.5 transition-colors duration-150 active:scale-95 cursor-pointer ${
+                  justSaved
+                    ? 'bg-emerald-500 border-emerald-400 text-black'
+                    : 'bg-[#12121A] border-[#262634] hover:border-[#F12C4C] text-white'
+                }`}
+              >
+                {justSaved ? (
+                  <>
+                    <Check className="w-3.5 h-3.5" />
+                    <span>Saved!</span>
+                  </>
+                ) : (
+                  <>
+                    <BookmarkPlus className="w-3.5 h-3.5 text-[#F12C4C]" />
+                    <span>Save DJ Mix</span>
+                  </>
+                )}
+              </button>
+            )}
           </div>
         </div>
 
@@ -1750,13 +1872,17 @@ export const MasteringDjView: React.FC<MasteringDjViewProps> = ({
         </div>
 
         {/* Center Crossfader */}
-        <div className="bg-[#111115] border border-[#26262E] rounded-2xl p-4 w-full max-w-xl mx-auto space-y-2.5">
+        <div className="bg-[#0E0E15] border border-[#1E1E29] rounded-2xl p-4 w-full max-w-xl mx-auto space-y-2.5">
           <div className="flex items-center justify-between gap-1.5 flex-wrap text-[11px] sm:text-xs font-mono-tabular">
             <span className="text-[#00E5FF] font-bold">DECK A ({Math.round((1 - crossfader) * 100)}%)</span>
             <button
               type="button"
-              onClick={() => setCrossfader(0.5)}
-              className="px-2.5 py-1 rounded-full bg-[#18181D] border border-[#26262E] text-zinc-300 hover:text-white inline-flex items-center gap-1 text-[11px] transition-colors cursor-pointer"
+              onClick={() => {
+                crossfaderRef.current = 0.5;
+                setCrossfader(0.5);
+                schedulePersistDecks();
+              }}
+              className="px-2.5 py-1 rounded-full bg-[#15151E] border border-[#242432] text-zinc-300 hover:text-white inline-flex items-center gap-1 text-[11px] transition-colors cursor-pointer"
             >
               <RotateCcw className="w-3 h-3" />
               <span>Center</span>
@@ -1769,7 +1895,12 @@ export const MasteringDjView: React.FC<MasteringDjViewProps> = ({
             max={1}
             step={0.01}
             value={crossfader}
-            onChange={(e) => setCrossfader(Number(e.target.value))}
+            onChange={(e) => {
+              const nextCf = Number(e.target.value);
+              crossfaderRef.current = nextCf;
+              setCrossfader(nextCf);
+              schedulePersistDecks();
+            }}
             aria-label="DJ Crossfader"
             className="studio-slider w-full"
           />

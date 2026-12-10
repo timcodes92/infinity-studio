@@ -1,8 +1,11 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlignLeft,
+  BookmarkPlus,
+  Check,
   Disc3,
   Download,
+  Edit3,
   FastForward,
   FileAudio,
   Gauge,
@@ -55,6 +58,9 @@ interface StemMixerViewProps {
   isAudioHydrating?: boolean;
   sharedTracks: SharedTrackEntry[];
   isVisible?: boolean;
+  justSaved?: boolean;
+  onSaveChanges?: () => void;
+  onOpenSaveModal?: () => void;
   onResolveSharedBuffer: (entry: SharedTrackEntry) => Promise<AudioBuffer | null>;
   onUpdateProject: (updater: (prev: StudioProject) => StudioProject) => void;
   onRegisterAudioFile?: (file: File) => Promise<{ entry: SharedTrackEntry; buffer: AudioBuffer }>;
@@ -132,12 +138,12 @@ interface StemChannelCardProps {
 const StemChannelCard = React.memo<StemChannelCardProps>(
   ({ stem, vol, muted, solo, silencedBySolo, meter, onToggleMute, onToggleSolo, onChangeVol }) => (
     <div
-      className={`bg-[#111115] border rounded-2xl p-4 space-y-2.5 min-w-0 transition-colors duration-150 ${
+      className={`bg-[#0E0E15] border rounded-2xl p-4 space-y-2.5 min-w-0 transition-colors duration-150 ${
         solo
           ? 'border-[#00E5FF]/65 shadow-[0_0_16px_rgba(0,229,255,0.16)]'
           : silencedBySolo || muted
-            ? 'border-[#26262E]/60 opacity-55'
-            : 'border-[#26262E] hover:border-white/20'
+            ? 'border-[#1E1E29]/70 opacity-55'
+            : 'border-[#1E1E29] hover:border-white/20'
       }`}
     >
       <div className="flex items-center justify-between gap-2">
@@ -214,6 +220,9 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
   isAudioHydrating = false,
   sharedTracks,
   isVisible = true,
+  justSaved = false,
+  onSaveChanges,
+  onOpenSaveModal,
   onResolveSharedBuffer,
   onUpdateProject,
   onRegisterAudioFile,
@@ -340,9 +349,33 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
     }
   }, [project.id, project.stemData]);
 
-  // Persist stem mixer splits, pitch, and speed into project IndexedDB state
+  const stemPersistTimerRef = useRef<number | null>(null);
+
+  const flushStemSettingsSync = useCallback(() => {
+    if (stemPersistTimerRef.current !== null) {
+      window.clearTimeout(stemPersistTimerRef.current);
+      stemPersistTimerRef.current = null;
+    }
+    onUpdateProject((prev) => ({
+      ...prev,
+      stemData: {
+        ...prev.stemData,
+        stemVol: stemVolRef.current,
+        stemMute: stemMuteRef.current,
+        stemSolo: stemSoloRef.current,
+        pitchSemitones: pitchRef.current,
+        playbackSpeed: speedRef.current,
+      },
+    }));
+  }, [onUpdateProject]);
+
+  // Persist stem mixer splits, pitch, and speed into project state
   useEffect(() => {
-    const t = window.setTimeout(() => {
+    if (stemPersistTimerRef.current !== null) {
+      window.clearTimeout(stemPersistTimerRef.current);
+    }
+    stemPersistTimerRef.current = window.setTimeout(() => {
+      stemPersistTimerRef.current = null;
       onUpdateProject((prev) => ({
         ...prev,
         stemData: {
@@ -355,7 +388,12 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
         },
       }));
     }, 180);
-    return () => window.clearTimeout(t);
+    return () => {
+      if (stemPersistTimerRef.current !== null) {
+        window.clearTimeout(stemPersistTimerRef.current);
+        stemPersistTimerRef.current = null;
+      }
+    };
   }, [stemVol, stemMute, stemSolo, pitchSemitones, playbackSpeed, onUpdateProject]);
 
   const stopSource = useCallback(() => {
@@ -1314,6 +1352,45 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
                 <span>Download .WAV</span>
               </button>
             </>
+          )}
+          {onSaveChanges && (
+            <button
+              type="button"
+              onClick={() => {
+                flushStemSettingsSync();
+                onSaveChanges();
+              }}
+              className={`px-3.5 py-2 rounded-full border text-xs font-bold inline-flex items-center gap-1.5 transition-colors duration-150 active:scale-95 cursor-pointer ${
+                justSaved
+                  ? 'bg-emerald-500 border-emerald-400 text-black'
+                  : 'bg-[#12121A] border-[#262634] hover:border-[#F12C4C] text-white'
+              }`}
+            >
+              {justSaved ? (
+                <>
+                  <Check className="w-3.5 h-3.5" />
+                  <span>Saved!</span>
+                </>
+              ) : (
+                <>
+                  <BookmarkPlus className="w-3.5 h-3.5 text-[#F12C4C]" />
+                  <span>Save Mix</span>
+                </>
+              )}
+            </button>
+          )}
+          {onOpenSaveModal && (
+            <button
+              type="button"
+              onClick={() => {
+                flushStemSettingsSync();
+                onOpenSaveModal();
+              }}
+              className="px-3 py-2 rounded-full bg-[#12121A] hover:bg-[#1A1A26] border border-[#262634] hover:border-[#00E5FF]/55 text-xs font-semibold text-zinc-200 inline-flex items-center gap-1.5 transition-colors duration-150 active:scale-95 cursor-pointer"
+            >
+              <Edit3 className="w-3.5 h-3.5 text-[#00E5FF]" />
+              <span>Save As</span>
+            </button>
           )}
         </div>
       </div>

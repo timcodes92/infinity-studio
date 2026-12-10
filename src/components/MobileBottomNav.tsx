@@ -19,7 +19,7 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
   return (
     <nav
       aria-label="Mobile studio navigation"
-      className="md:hidden fixed bottom-0 left-0 right-0 z-40 h-16 bg-[#09090B] border-t border-[#26262E] px-2 pb-[env(safe-area-inset-bottom)] flex items-center justify-around"
+      className="md:hidden fixed bottom-0 left-0 right-0 z-40 h-16 bg-[#060609] border-t border-[#1E1E29] px-2 pb-[env(safe-area-inset-bottom)] flex items-center justify-around"
     >
       <button
         type="button"
@@ -59,7 +59,7 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
           onClick={onImportAudioClick}
           aria-label="Import song or beat"
           title="Import Song / Beat"
-          className="h-12 w-12 rounded-full bg-[#F12C4C] hover:bg-[#ff3b5c] text-white flex items-center justify-center ring-4 ring-[#09090B] active:scale-95 transition-transform cursor-pointer"
+          className="h-12 w-12 rounded-full artist-cta-gradient hover:brightness-110 text-white flex items-center justify-center ring-4 ring-[#040406] active:scale-95 transition-transform cursor-pointer"
         >
           <Plus className="w-6 h-6 stroke-[2.5]" />
         </button>

@@ -3,6 +3,7 @@ import {
   Check,
   Circle,
   Download,
+  Edit3,
   FastForward,
   Gauge,
   Music2,
@@ -27,6 +28,7 @@ interface TransportBarProps {
   saveStatus: 'saved' | 'saving';
   justSaved?: boolean;
   onSaveChanges?: () => void;
+  onOpenSaveModal?: () => void;
   onPlay: () => void;
   onPause: () => void;
   onStop: () => void;
@@ -47,6 +49,7 @@ export const TransportBar: React.FC<TransportBarProps> = React.memo(({
   saveStatus,
   justSaved = false,
   onSaveChanges,
+  onOpenSaveModal,
   onPlay,
   onPause,
   onStop,
@@ -60,7 +63,7 @@ export const TransportBar: React.FC<TransportBarProps> = React.memo(({
   const { barsBeats, timeStr } = formatBarsBeatsTime(playheadSec, project.bpm);
 
   return (
-    <div className="border-b border-[#26262E] bg-[#111115] px-3 sm:px-4 lg:px-6 py-2.5 flex flex-wrap items-center justify-between gap-2.5 w-full max-w-full">
+    <div className="border-b border-[#1E1E29] bg-[#08080D] px-3 sm:px-4 lg:px-6 py-2.5 flex flex-wrap items-center justify-between gap-2.5 w-full max-w-full">
       {/* Left: Project Name + Save */}
       <div className="flex flex-wrap items-center justify-between sm:justify-start gap-2 min-w-0 w-full sm:w-auto">
         <input
@@ -68,9 +71,9 @@ export const TransportBar: React.FC<TransportBarProps> = React.memo(({
           value={project.name}
           onChange={(e) => onUpdateProject({ name: e.target.value })}
           aria-label="Project title"
-          className="bg-[#18181D] border border-[#26262E] focus:border-[#00E5FF] focus:outline-none rounded-lg px-2.5 py-1 text-sm font-display font-bold text-white flex-1 sm:flex-none sm:w-44 truncate min-w-[110px]"
+          className="bg-[#111118] border border-[#222230] focus:border-[#00E5FF] focus:outline-none rounded-lg px-2.5 py-1 text-sm font-display font-bold text-white flex-1 sm:flex-none sm:w-44 truncate min-w-[110px]"
         />
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex items-center gap-1.5 shrink-0">
           {onSaveChanges && (
             <button
               type="button"
@@ -78,7 +81,7 @@ export const TransportBar: React.FC<TransportBarProps> = React.memo(({
               className={`h-8 px-3 rounded-lg border text-[11px] font-bold inline-flex items-center gap-1 whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
                 justSaved
                   ? 'bg-emerald-500 border-emerald-400 text-black'
-                  : 'bg-[#1A1A22] border-[#2E2E38] text-white hover:border-[#F12C4C]'
+                  : 'bg-[#12121A] border-[#262634] text-white hover:border-[#F12C4C]'
               }`}
             >
               {justSaved ? (
@@ -92,6 +95,17 @@ export const TransportBar: React.FC<TransportBarProps> = React.memo(({
                   <span>Save</span>
                 </>
               )}
+            </button>
+          )}
+          {onOpenSaveModal && (
+            <button
+              type="button"
+              onClick={onOpenSaveModal}
+              title="Rename or Save As Copy"
+              className="h-8 px-2.5 rounded-lg bg-[#12121A] border border-[#262634] hover:border-[#00E5FF]/55 text-zinc-200 text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap shrink-0 transition-colors cursor-pointer"
+            >
+              <Edit3 className="w-3 h-3 text-[#00E5FF]" />
+              <span>Save As</span>
             </button>
           )}
           <span

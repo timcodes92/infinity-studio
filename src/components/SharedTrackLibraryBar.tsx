@@ -51,7 +51,7 @@ export const SharedTrackLibraryBar: React.FC<SharedTrackLibraryBarProps> = React
   };
 
   return (
-    <section className="relative z-10 border-b border-[#26262E] bg-[#0D0D11] px-3 sm:px-4 lg:px-6 py-2.5 w-full max-w-full overflow-x-clip">
+    <section className="relative z-10 border-b border-[#1E1E29] bg-[#08080D] px-3 sm:px-4 lg:px-6 py-2.5 w-full max-w-full overflow-x-clip">
       <div className="max-w-[1440px] mx-auto w-full space-y-2.5">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2 min-w-0">
@@ -158,10 +158,10 @@ export const SharedTrackLibraryBar: React.FC<SharedTrackLibraryBarProps> = React
                   onDragEnd={() => {
                     setDraggingSharedTrack(null);
                   }}
-                  className={`bg-[#141419] border rounded-xl p-3 flex flex-col justify-between gap-2 min-w-0 cursor-grab active:cursor-grabbing select-none transition-colors ${
+                  className={`bg-[#0E0E15] border rounded-xl p-3 flex flex-col justify-between gap-2 min-w-0 cursor-grab active:cursor-grabbing select-none transition-colors ${
                     isBeingDragged
                       ? 'border-[#00E5FF] opacity-65'
-                      : 'border-[#26262E] hover:border-[#3A3A46]'
+                      : 'border-[#1E1E29] hover:border-[#323244]'
                   }`}
                 >
                   <div className="flex items-start justify-between gap-2 min-w-0">

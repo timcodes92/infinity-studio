@@ -41,7 +41,9 @@
 
   body {
     font-family: var(--font-body);
-    background-color: #09090B;
+    background-color: #040406;
+    background-image: radial-gradient(ellipse 80% 45% at 50% -10%, rgba(241, 44, 76, 0.06), transparent 60%),
+      radial-gradient(ellipse 60% 40% at 85% 15%, rgba(0, 229, 255, 0.045), transparent 55%);
     color: #F4F4F5;
   }
 
@@ -71,16 +73,16 @@
 }
 
 ::-webkit-scrollbar-track {
-  background: #09090B;
+  background: #040406;
 }
 
 ::-webkit-scrollbar-thumb {
-  background: #27272A;
+  background: #20202C;
   border-radius: 9999px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: #3F3F46;
+  background: #333344;
 }
 
 /* Lightweight hardware range sliders (Moises Cyan + BandLab Crimson) */
@@ -98,8 +100,8 @@ input[type="range"].studio-slider {
 input[type="range"].studio-slider::-webkit-slider-runnable-track {
   height: 5px;
   border-radius: 9999px;
-  background: #27272A;
-  border: 1px solid #3F3F46;
+  background: #1B1B24;
+  border: 1px solid #2A2A38;
 }
 
 input[type="range"].studio-slider::-webkit-slider-thumb {
@@ -109,7 +111,8 @@ input[type="range"].studio-slider::-webkit-slider-thumb {
   height: 14px;
   border-radius: 9999px;
   background: #00E5FF;
-  border: 2px solid #09090B;
+  border: 2px solid #040406;
+  box-shadow: 0 0 8px rgba(0, 229, 255, 0.45);
   margin-top: -5.5px;
   transition: transform 0.15s ease;
 }
@@ -117,8 +120,8 @@ input[type="range"].studio-slider::-webkit-slider-thumb {
 input[type="range"].studio-slider::-moz-range-track {
   height: 5px;
   border-radius: 9999px;
-  background: #27272A;
-  border: 1px solid #3F3F46;
+  background: #1B1B24;
+  border: 1px solid #2A2A38;
 }
 
 input[type="range"].studio-slider::-moz-range-thumb {
@@ -126,7 +129,8 @@ input[type="range"].studio-slider::-moz-range-thumb {
   height: 14px;
   border-radius: 9999px;
   background: #00E5FF;
-  border: 2px solid #09090B;
+  border: 2px solid #040406;
+  box-shadow: 0 0 8px rgba(0, 229, 255, 0.45);
 }
 
 input[type="range"].studio-slider:hover::-webkit-slider-thumb {
@@ -134,31 +138,35 @@ input[type="range"].studio-slider:hover::-webkit-slider-thumb {
 }
 
 input[type="range"].studio-slider-crimson::-webkit-slider-runnable-track {
-  background: #2D1820;
-  border-color: #522130;
+  background: #28131A;
+  border-color: #4D1D2C;
 }
 
 input[type="range"].studio-slider-crimson::-webkit-slider-thumb {
   background: #F12C4C;
+  box-shadow: 0 0 8px rgba(241, 44, 76, 0.5);
 }
 
 input[type="range"].studio-slider-crimson::-moz-range-track {
-  background: #2D1820;
-  border-color: #522130;
+  background: #28131A;
+  border-color: #4D1D2C;
 }
 
 input[type="range"].studio-slider-crimson::-moz-range-thumb {
   background: #F12C4C;
+  box-shadow: 0 0 8px rgba(241, 44, 76, 0.5);
 }
 
-/* Clean lightweight BandLab dark-black surface */
+/* Crisp deep-black BandLab studio surface with subtle top specular rim */
 .studio-panel {
-  background: #111115;
-  border: 1px solid #26262E;
+  background: #0B0B10;
+  border: 1px solid #1E1E29;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.035), 0 8px 24px rgba(0, 0, 0, 0.48);
 }
 
 .artist-cta-gradient {
   background: linear-gradient(95deg, #F12C4C 0%, #E11D48 100%);
+  box-shadow: 0 0 18px rgba(241, 44, 76, 0.28);
 }
 
 /* Smooth infinite top studio ticker (never gets stuck or abruptly cut off) */
