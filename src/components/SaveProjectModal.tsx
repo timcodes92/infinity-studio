@@ -25,9 +25,9 @@ export const SaveProjectModal: React.FC<SaveProjectModalProps> = ({
   useEffect(() => {
     if (isOpen) {
       setName(project.name || 'Untitled Studio Session');
-      setSaveAsNewCopy(false);
+      setSaveAsNewCopy(isAlreadyInVault);
     }
-  }, [isOpen, project.name]);
+  }, [isOpen, isAlreadyInVault, project.name]);
 
   if (!isOpen) return null;
 
@@ -50,11 +50,13 @@ export const SaveProjectModal: React.FC<SaveProjectModalProps> = ({
               <BookmarkPlus className="w-4 h-4" />
             </div>
             <div>
-              <h3 className="font-display text-base font-bold text-white">Save Project</h3>
+              <h3 className="font-display text-base font-bold text-white">
+                {isAlreadyInVault ? 'Save As / Rename Project' : 'Save Project'}
+              </h3>
               <p className="text-[11px] text-zinc-400">
                 {isSignedIn
-                  ? 'Saves to your Google Cloud Vault & device storage'
-                  : 'Saves locally on this device (Sign in with Google for cloud backup)'}
+                  ? 'Saves full audio & edits to InfinityProjectsDB + Google Cloud'
+                  : 'Saves full audio & edits to InfinityProjectsDB on this device'}
               </p>
             </div>
           </div>
@@ -111,7 +113,7 @@ export const SaveProjectModal: React.FC<SaveProjectModalProps> = ({
           <div className="rounded-xl bg-[#101018] border border-[#1E1E29] px-3 py-2.5 text-[11px] text-zinc-400 flex items-start gap-2">
             <Music2 className="w-3.5 h-3.5 text-[#F12C4C] shrink-0 mt-0.5" />
             <span>
-              Preserves Studio tracks, Beat Maker patterns, Vocal FX, AI 6-Stem mix, Mastering ({project.mastering.preset}), and DJ Deck settings.
+              Preserves Studio tracks &amp; audio, Beat Maker patterns, Vocal FX, AI 6-Stem mix, 110Hz Bass Boost, Master EQ &amp; Limiter ({project.mastering.preset}).
             </span>
           </div>
 

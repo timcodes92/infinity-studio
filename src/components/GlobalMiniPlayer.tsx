@@ -9,9 +9,7 @@ interface GlobalMiniPlayerProps {
 }
 
 function ownerToMode(owner: PlaybackOwner): StudioMode {
-  if (owner === 'studio') return 'studio';
-  if (owner === 'stems') return 'stems';
-  return 'master-dj';
+  return owner === 'studio' ? 'studio' : 'stems';
 }
 
 function formatTime(sec: number): string {
@@ -33,8 +31,6 @@ export const GlobalMiniPlayer: React.FC<GlobalMiniPlayerProps> = ({
       ? 'studio'
       : activeMode === 'stems'
       ? 'stems'
-      : activeMode === 'master-dj'
-      ? 'dj'
       : null;
 
   if (!snapshot.owner || snapshot.owner === currentTabOwner || snapshot.dismissed) {

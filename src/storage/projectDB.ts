@@ -1,27 +1,32 @@
-import { SharedTrackEntry } from '../types/studio';
+import { StudioProject } from '../types/studio';
 
-const DB_NAME = 'InfinityStudioAudioDB';
+const DB_NAME = 'InfinityProjectsDB';
 const DB_VERSION = 1;
-const STORE_NAME = 'audioTracks';
-const LEGACY_DB_NAME = 'SautiLabStudioDB';
+const PROJECTS_STORE = 'projects';
+const PROJECT_AUDIO_STORE = 'projectAudio';
+const LEGACY_DB_NAMES = ['SautiLabStudioDB', 'InfinityStudioAudioDB'];
 
-export interface PersistedAudioRecord {
+export interface PersistedProjectAudioRecord {
   id: string;
-  entry: SharedTrackEntry;
-  fileBlob: Blob;
+  arrayBuffer: ArrayBuffer;
+  name: string;
+  mimeType: string;
+  updatedAt: number;
 }
 
 export function purgeLegacyIndexedDB(): void {
   try {
     if (typeof window !== 'undefined' && 'indexedDB' in window) {
-      window.indexedDB.deleteDatabase(LEGACY_DB_NAME);
+      for (const legacyName of LEGACY_DB_NAMES) {
+        window.indexedDB.deleteDatabase(legacyName);
+      }
     }
   } catch {
-    // ignore cleanup errors in restricted browser frames
+    // Ignore cleanup errors in restricted browser frames
   }
 }
 
-function openAudioDB(): Promise<IDBDatabase | null> {
+function openInfinityProjectsDB(): Promise<IDBDatabase | null> {
   return new Promise((resolve) => {
     try {
       if (typeof window === 'undefined' || !('indexedDB' in window)) {
@@ -31,8 +36,11 @@ function openAudioDB(): Promise<IDBDatabase | null> {
       const req = window.indexedDB.open(DB_NAME, DB_VERSION);
       req.onupgradeneeded = () => {
         const db = req.result;
-        if (!db.objectStoreNames.contains(STORE_NAME)) {
-          db.createObjectStore(STORE_NAME, { keyPath: 'id' });
+        if (!db.objectStoreNames.contains(PROJECTS_STORE)) {
+          db.createObjectStore(PROJECTS_STORE, { keyPath: 'id' });
+        }
+        if (!db.objectStoreNames.contains(PROJECT_AUDIO_STORE)) {
+          db.createObjectStore(PROJECT_AUDIO_STORE, { keyPath: 'id' });
         }
       };
       req.onsuccess = () => resolve(req.result);
@@ -44,22 +52,16 @@ function openAudioDB(): Promise<IDBDatabase | null> {
   });
 }
 
-export async function saveAudioTrackToDB(
-  entry: SharedTrackEntry,
-  fileBlob: Blob
-): Promise<boolean> {
-  const db = await openAudioDB();
+export async function saveProjectToInfinityDB(project: StudioProject): Promise<boolean> {
+  const db = await openInfinityProjectsDB();
   if (!db) return false;
   return new Promise((resolve) => {
     try {
-      const tx = db.transaction(STORE_NAME, 'readwrite');
-      const store = tx.objectStore(STORE_NAME);
-      const record: PersistedAudioRecord = {
-        id: entry.id,
-        entry,
-        fileBlob,
-      };
-      store.put(record);
+      const tx = db.transaction(PROJECTS_STORE, 'readwrite');
+      const store = tx.objectStore(PROJECTS_STORE);
+      const clone = JSON.parse(JSON.stringify(project)) as StudioProject;
+      clone.updatedAt = clone.updatedAt || Date.now();
+      store.put(clone);
       tx.oncomplete = () => {
         db.close();
         resolve(true);
@@ -79,19 +81,19 @@ export async function saveAudioTrackToDB(
   });
 }
 
-export async function loadAllAudioTracksFromDB(): Promise<PersistedAudioRecord[]> {
-  const db = await openAudioDB();
+export async function loadAllProjectsFromInfinityDB(): Promise<StudioProject[]> {
+  const db = await openInfinityProjectsDB();
   if (!db) return [];
   return new Promise((resolve) => {
     try {
-      const tx = db.transaction(STORE_NAME, 'readonly');
-      const store = tx.objectStore(STORE_NAME);
+      const tx = db.transaction(PROJECTS_STORE, 'readonly');
+      const store = tx.objectStore(PROJECTS_STORE);
       const req = store.getAll();
       req.onsuccess = () => {
-        const raw = Array.isArray(req.result) ? (req.result as PersistedAudioRecord[]) : [];
+        const raw = Array.isArray(req.result) ? (req.result as StudioProject[]) : [];
         const valid = raw
-          .filter((r) => Boolean(r && r.id && r.entry && r.fileBlob))
-          .sort((a, b) => (b.entry.addedAt || 0) - (a.entry.addedAt || 0));
+          .filter((p) => Boolean(p && typeof p.id === 'string' && Array.isArray(p.tracks)))
+          .sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
         db.close();
         resolve(valid);
       };
@@ -106,18 +108,18 @@ export async function loadAllAudioTracksFromDB(): Promise<PersistedAudioRecord[]
   });
 }
 
-export async function loadSingleAudioTrackFromDB(id: string): Promise<PersistedAudioRecord | null> {
-  const db = await openAudioDB();
+export async function loadSingleProjectFromInfinityDB(id: string): Promise<StudioProject | null> {
+  const db = await openInfinityProjectsDB();
   if (!db) return null;
   return new Promise((resolve) => {
     try {
-      const tx = db.transaction(STORE_NAME, 'readonly');
-      const store = tx.objectStore(STORE_NAME);
+      const tx = db.transaction(PROJECTS_STORE, 'readonly');
+      const store = tx.objectStore(PROJECTS_STORE);
       const req = store.get(id);
       req.onsuccess = () => {
         db.close();
-        const rec = req.result as PersistedAudioRecord | undefined;
-        resolve(rec && rec.fileBlob ? rec : null);
+        const proj = req.result as StudioProject | undefined;
+        resolve(proj && typeof proj.id === 'string' && Array.isArray(proj.tracks) ? proj : null);
       };
       req.onerror = () => {
         db.close();
@@ -130,13 +132,25 @@ export async function loadSingleAudioTrackFromDB(id: string): Promise<PersistedA
   });
 }
 
-export async function deleteAudioTrackFromDB(id: string): Promise<void> {
-  const db = await openAudioDB();
+export async function renameProjectInInfinityDB(id: string, newName: string): Promise<void> {
+  const trimmed = newName.trim();
+  if (!trimmed) return;
+  const existing = await loadSingleProjectFromInfinityDB(id);
+  if (!existing) return;
+  await saveProjectToInfinityDB({
+    ...existing,
+    name: trimmed,
+    updatedAt: Date.now(),
+  });
+}
+
+export async function deleteProjectFromInfinityDB(id: string): Promise<void> {
+  const db = await openInfinityProjectsDB();
   if (!db) return;
   return new Promise((resolve) => {
     try {
-      const tx = db.transaction(STORE_NAME, 'readwrite');
-      tx.objectStore(STORE_NAME).delete(id);
+      const tx = db.transaction(PROJECTS_STORE, 'readwrite');
+      tx.objectStore(PROJECTS_STORE).delete(id);
       tx.oncomplete = () => {
         db.close();
         resolve();
@@ -152,13 +166,91 @@ export async function deleteAudioTrackFromDB(id: string): Promise<void> {
   });
 }
 
-export async function clearAllAudioTracksDB(): Promise<void> {
-  const db = await openAudioDB();
+export async function saveAudioBufferToInfinityDB(
+  record: PersistedProjectAudioRecord
+): Promise<boolean> {
+  if (!record.id || !record.arrayBuffer || record.arrayBuffer.byteLength === 0) return false;
+  const db = await openInfinityProjectsDB();
+  if (!db) return false;
+  return new Promise((resolve) => {
+    try {
+      const tx = db.transaction(PROJECT_AUDIO_STORE, 'readwrite');
+      const store = tx.objectStore(PROJECT_AUDIO_STORE);
+      store.put({
+        id: record.id,
+        arrayBuffer: record.arrayBuffer.slice(0),
+        name: record.name || 'Track Audio',
+        mimeType: record.mimeType || 'audio/wav',
+        updatedAt: record.updatedAt || Date.now(),
+      } satisfies PersistedProjectAudioRecord);
+      tx.oncomplete = () => {
+        db.close();
+        resolve(true);
+      };
+      tx.onerror = () => {
+        db.close();
+        resolve(false);
+      };
+      tx.onabort = () => {
+        db.close();
+        resolve(false);
+      };
+    } catch {
+      db.close();
+      resolve(false);
+    }
+  });
+}
+
+export async function loadAudioBufferFromInfinityDB(
+  id: string
+): Promise<PersistedProjectAudioRecord | null> {
+  const db = await openInfinityProjectsDB();
+  if (!db) return null;
+  return new Promise((resolve) => {
+    try {
+      const tx = db.transaction(PROJECT_AUDIO_STORE, 'readonly');
+      const store = tx.objectStore(PROJECT_AUDIO_STORE);
+      const req = store.get(id);
+      req.onsuccess = () => {
+        db.close();
+        const rec = req.result as PersistedProjectAudioRecord | undefined;
+        if (rec && rec.arrayBuffer instanceof ArrayBuffer && rec.arrayBuffer.byteLength > 0) {
+          resolve(rec);
+        } else {
+          resolve(null);
+        }
+      };
+      req.onerror = () => {
+        db.close();
+        resolve(null);
+      };
+    } catch {
+      db.close();
+      resolve(null);
+    }
+  });
+}
+
+export async function pruneUnusedAudioBuffersInInfinityDB(
+  keepIds: Set<string>
+): Promise<void> {
+  const db = await openInfinityProjectsDB();
   if (!db) return;
   return new Promise((resolve) => {
     try {
-      const tx = db.transaction(STORE_NAME, 'readwrite');
-      tx.objectStore(STORE_NAME).clear();
+      const tx = db.transaction(PROJECT_AUDIO_STORE, 'readwrite');
+      const store = tx.objectStore(PROJECT_AUDIO_STORE);
+      const keysReq = store.getAllKeys();
+      keysReq.onsuccess = () => {
+        const keys = Array.isArray(keysReq.result) ? keysReq.result : [];
+        for (const k of keys) {
+          const id = String(k);
+          if (!keepIds.has(id)) {
+            store.delete(k);
+          }
+        }
+      };
       tx.oncomplete = () => {
         db.close();
         resolve();

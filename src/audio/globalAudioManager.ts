@@ -1,4 +1,4 @@
-export type PlaybackOwner = 'studio' | 'stems' | 'dj';
+export type PlaybackOwner = 'studio' | 'stems';
 
 export interface GlobalPlaybackSnapshot {
   owner: PlaybackOwner | null;
@@ -32,7 +32,6 @@ class GlobalAudioManager {
   private sourcesByOwner: Record<PlaybackOwner, Set<AudioBufferSourceNode>> = {
     studio: new Set(),
     stems: new Set(),
-    dj: new Set(),
   };
   private snapshot: GlobalPlaybackSnapshot = { ...INITIAL_SNAPSHOT };
   private listeners: Set<SnapshotListener> = new Set();
@@ -202,7 +201,6 @@ class GlobalAudioManager {
     }
     this.stopSourcesForOwner('studio');
     this.stopSourcesForOwner('stems');
-    this.stopSourcesForOwner('dj');
     this.activeOwner = null;
     this.snapshot = { ...INITIAL_SNAPSHOT };
     this.emit();
@@ -214,7 +212,6 @@ class GlobalAudioManager {
     }
     this.stopSourcesForOwner('studio');
     this.stopSourcesForOwner('stems');
-    this.stopSourcesForOwner('dj');
     if (this.snapshot.isPlaying) {
       this.snapshot = {
         ...this.snapshot,

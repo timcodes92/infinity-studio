@@ -1,13 +1,13 @@
 import React from 'react';
 import {
   BookmarkCheck,
-  Disc3,
   Download,
   Drum,
   FolderPlus,
   HelpCircle,
   Layers,
   Mic,
+  Sliders,
   Upload,
   X,
 } from 'lucide-react';
@@ -34,7 +34,7 @@ const HELP_SECTIONS = [
     title: '2. Import Music & Beats',
     steps: [
       'Click "Import Song / Beat" (or the + button on mobile) to load any MP3, WAV, M4A, or OGG file.',
-      'Your imported tracks appear in the Artist Audio Crate at the top and can be sent to Multi-Track Studio, AI 6-Stem Mixer, or DJ Decks A/B.',
+      'Your imported tracks appear in the session Audio Crate at the top and can be dragged or loaded directly into Multi-Track Studio or AI 6-Stem Mixer.',
     ],
   },
   {
@@ -67,12 +67,12 @@ const HELP_SECTIONS = [
     ],
   },
   {
-    icon: Disc3,
+    icon: Sliders,
     accent: '#F59E0B',
-    title: '6. Mastering Rack & Dual DJ Decks',
+    title: '6. Bass Boost (110Hz), Master EQ & Limiter',
     steps: [
-      'Use the Mastering Rack (Universal, Fire, Clarity, Tape) to boost loudness, stereo width, and punch.',
-      'Mix two tracks live on DJ Decks A & B with EQ knobs, crossfader, BPM tempo match, and live FX pads.',
+      'Open the Bass Boost & Master Limiter strip inside Multi-Track Studio or AI Stem Mixer to boost sub-bass (-12dB to +15dB at 110Hz) in real time.',
+      'Expand EQ & Master to tune Mid/High bands, switch Mastering Profiles (Universal, Fire, Clarity, Tape), and shape punch through the crystal-clear master brickwall limiter.',
     ],
   },
   {
@@ -80,7 +80,7 @@ const HELP_SECTIONS = [
     accent: '#10B981',
     title: '7. Save & Download Your Music',
     steps: [
-      'Click "Save Project" (top bar or inside Projects) to save all tracks, beats, FX, and stems to local storage + your Google Cloud account.',
+      'Click "Save" or "Save As" to store your complete project—including track positions, splits, Beat Maker patterns, Bass/EQ settings, and full audio files—inside InfinityProjectsDB (plus Google Cloud sync when signed in).',
       'Click "Export .WAV" (or "Download .WAV" on any project card) to render and download your mastered audio file to your phone or PC.',
     ],
   },

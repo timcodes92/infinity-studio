@@ -114,7 +114,6 @@ function buildCloudPayload(project: StudioProject, uid: string) {
     tracks: safeTracks,
     mastering: project.mastering || createDefaultMastering(),
     stemData: safeStemData,
-    ...(project.djDecks ? { djDecks: project.djDecks } : {}),
     trackCount: clamp(safeTracks.length, 0, 24),
     clipCount,
   });
@@ -154,7 +153,6 @@ export async function listCloudProjects(uid: string): Promise<StudioProject[]> {
         tracks: data.tracks,
         mastering: data.mastering,
         stemData: data.stemData,
-        djDecks: data.djDecks,
       });
     });
     return items.sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
@@ -190,7 +188,6 @@ export async function saveCloudProject(uid: string, project: StudioProject): Pro
         tracks: payload.tracks,
         mastering: payload.mastering,
         stemData: payload.stemData,
-        ...(payload.djDecks ? { djDecks: payload.djDecks } : {}),
         trackCount: payload.trackCount,
         clipCount: payload.clipCount,
         updatedAt: serverTimestamp(),

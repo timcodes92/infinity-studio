@@ -3,7 +3,6 @@ import {
   AlignLeft,
   BookmarkPlus,
   Check,
-  Disc3,
   Download,
   Edit3,
   FastForward,
@@ -22,7 +21,7 @@ import {
   Upload,
 } from 'lucide-react';
 import { StemChannelBadge, StemLayersIcon } from '../BandLabIcons';
-import { audioHub } from '../../audio/audioContext';
+import { audioHub, CHANNEL_HEADROOM_GAIN } from '../../audio/audioContext';
 import {
   extractDroppedTrackEntry,
   isSharedTrackDragEvent,
@@ -48,6 +47,7 @@ import {
   SharedTrackEntry,
   StudioProject,
 } from '../../types/studio';
+import { MasterEqLimiterBar } from '../MasterEqLimiterBar';
 import { OrganicWaveform } from '../OrganicWaveform';
 import { ProUnlockedBadge } from '../ProUnlockedBadge';
 
@@ -64,7 +64,6 @@ interface StemMixerViewProps {
   onResolveSharedBuffer: (entry: SharedTrackEntry) => Promise<AudioBuffer | null>;
   onUpdateProject: (updater: (prev: StudioProject) => StudioProject) => void;
   onRegisterAudioFile?: (file: File) => Promise<{ entry: SharedTrackEntry; buffer: AudioBuffer }>;
-  onSendBufferToDj: (buffer: AudioBuffer, name: string, bpm: number, blobId?: string) => void;
   onExplodeStemsToStudio?: (params: {
     sourceBuffer: AudioBuffer;
     trackName: string;
@@ -226,7 +225,6 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
   onResolveSharedBuffer,
   onUpdateProject,
   onRegisterAudioFile,
-  onSendBufferToDj,
   onExplodeStemsToStudio,
 }) => {
   const draggingLibraryTrack = useDraggingSharedTrack();
@@ -430,7 +428,10 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
           pitchNode = null;
         }
         const graph = buildSixStemGraph(ctx, pitchNode);
-        graph.output.connect(audioHub.getMasterInput());
+        const headroomGain = ctx.createGain();
+        headroomGain.gain.value = CHANNEL_HEADROOM_GAIN;
+        graph.output.connect(headroomGain);
+        headroomGain.connect(audioHub.getMasterInput());
         stemGraphRef.current = graph;
       }
     }
@@ -1330,21 +1331,6 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
               )}
               <button
                 type="button"
-                onClick={() =>
-                  onSendBufferToDj(
-                    audioBuffer,
-                    project.stemData.trackName,
-                    project.stemData.detectedBpm,
-                    project.stemData.audioBlobId
-                  )
-                }
-                className="px-3.5 py-2 rounded-full bg-[#18181D] hover:bg-[#22222A] border border-[#26262E] text-xs font-medium text-zinc-200 inline-flex items-center gap-1.5 transition-colors duration-150 active:scale-95 cursor-pointer"
-              >
-                <Disc3 className="w-3.5 h-3.5 text-[#00E5FF]" />
-                <span>Send to DJ Deck</span>
-              </button>
-              <button
-                type="button"
                 onClick={handleExportCurrentStemMix}
                 className="px-4 py-2 rounded-full bg-[#F12C4C]/15 hover:bg-[#F12C4C]/25 border border-[#F12C4C]/45 text-xs font-semibold text-white inline-flex items-center gap-1.5 transition-colors duration-150 active:scale-95 cursor-pointer"
               >
@@ -1601,6 +1587,19 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
           </div>
         </div>
       </div>
+
+      {/* Real-Time Bass Boost (110Hz) & Master Limiter Strip */}
+      <MasterEqLimiterBar
+        mastering={project.mastering}
+        isVisible={isVisible}
+        compactMarginClass="mx-0"
+        onChangeMastering={(next) =>
+          onUpdateProject((prev) => ({
+            ...prev,
+            mastering: next,
+          }))
+        }
+      />
 
       {/* Main 12-Col Workspace: 6-Stem Mixer + Pitch/Speed + Chords & Lyrics */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-5">

@@ -1,5 +1,5 @@
 import React, { useRef, useState } from 'react';
-import { AudioLines, ChevronDown, ChevronUp, Disc3, GripVertical, Layers, Library, Trash2, Upload } from 'lucide-react';
+import { AudioLines, ChevronDown, ChevronUp, GripVertical, Layers, Library, Trash2, Upload } from 'lucide-react';
 import {
   setDraggingSharedTrack,
   SHARED_TRACK_MIME,
@@ -13,7 +13,6 @@ interface SharedTrackLibraryBarProps {
   onUploadFile: (file: File) => Promise<void> | void;
   onAddToStudio: (entry: SharedTrackEntry) => Promise<void> | void;
   onSplitStems: (entry: SharedTrackEntry) => Promise<void> | void;
-  onLoadToDjDeck: (entry: SharedTrackEntry, deck: 'A' | 'B') => Promise<void> | void;
   onRemoveTrack: (id: string) => void;
   onClearAll: () => void;
 }
@@ -31,11 +30,9 @@ export const SharedTrackLibraryBar: React.FC<SharedTrackLibraryBarProps> = React
   onUploadFile,
   onAddToStudio,
   onSplitStems,
-  onLoadToDjDeck,
   onRemoveTrack,
   onClearAll,
 }) => {
-  const [targetDeck, setTargetDeck] = useState<'A' | 'B'>('A');
   const [collapsed, setCollapsed] = useState(false);
   const [isUploading, setIsUploading] = useState(false);
   const fileRef = useRef<HTMLInputElement | null>(null);
@@ -63,36 +60,11 @@ export const SharedTrackLibraryBar: React.FC<SharedTrackLibraryBarProps> = React
               · {tracks.length} {tracks.length === 1 ? 'track' : 'tracks'}
             </span>
             <span className="hidden lg:inline text-[11px] text-zinc-500">
-              · Import songs or beats here to load into Studio, AI Stems, or DJ Decks
+              · Session audio crate — drag or load into Studio &amp; AI Stems
             </span>
           </div>
 
           <div className="flex items-center gap-2 flex-wrap">
-            <div className="inline-flex items-center rounded-lg bg-[#141418] border border-[#26262E] p-0.5 text-[11px]">
-              <span className="px-2 text-zinc-400 font-mono-tabular">DJ:</span>
-              <button
-                type="button"
-                onClick={() => setTargetDeck('A')}
-                className={`px-2 py-0.5 rounded-md font-mono-tabular font-bold transition-colors cursor-pointer ${
-                  targetDeck === 'A'
-                    ? 'bg-[#00E5FF] text-[#09090B]'
-                    : 'text-zinc-400 hover:text-white'
-                }`}
-              >
-                Deck A
-              </button>
-              <button
-                type="button"
-                onClick={() => setTargetDeck('B')}
-                className={`px-2 py-0.5 rounded-md font-mono-tabular font-bold transition-colors cursor-pointer ${
-                  targetDeck === 'B'
-                    ? 'bg-[#F12C4C] text-white'
-                    : 'text-zinc-400 hover:text-white'
-                }`}
-              >
-                Deck B
-              </button>
-            </div>
 
             <button
               type="button"
@@ -215,19 +187,6 @@ export const SharedTrackLibraryBar: React.FC<SharedTrackLibraryBarProps> = React
                     >
                       <Layers className="w-3 h-3 text-[#00E5FF]" />
                       <span>Split Stems</span>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => void onLoadToDjDeck(entry, targetDeck)}
-                      className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1 border cursor-pointer transition-colors ${
-                        activeMode === 'master-dj'
-                          ? 'bg-[#10B981]/15 border-[#10B981]/55 text-[#10B981]'
-                          : 'bg-[#1A1A22] border-[#2A2A34] text-zinc-300 hover:text-white'
-                      }`}
-                    >
-                      <Disc3 className="w-3 h-3 text-[#10B981]" />
-                      <span>Deck {targetDeck}</span>
                     </button>
                   </div>
                 </div>

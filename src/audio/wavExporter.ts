@@ -1,5 +1,5 @@
 import { StudioProject } from '../types/studio';
-import { buildMasteringChain } from './audioContext';
+import { buildMasteringChain, CHANNEL_HEADROOM_GAIN } from './audioContext';
 import { DRUM_ROWS, triggerDrumHit, triggerSynthNote } from './synthAndDrums';
 import { buildVocalFxChain } from './vocalFx';
 
@@ -98,7 +98,7 @@ export async function renderProjectMixdown(
 
   activeTracks.forEach((track) => {
     const trackGain = offline.createGain();
-    trackGain.gain.value = track.volume;
+    trackGain.gain.value = track.volume * CHANNEL_HEADROOM_GAIN;
     const trackPan = offline.createStereoPanner();
     trackPan.pan.value = track.pan;
 

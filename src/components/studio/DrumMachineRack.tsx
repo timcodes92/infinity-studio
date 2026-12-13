@@ -7,7 +7,7 @@ import {
   getGenreGroovePattern,
   triggerDrumHit,
 } from '../../audio/synthAndDrums';
-import { audioHub } from '../../audio/audioContext';
+import { audioHub, CHANNEL_HEADROOM_GAIN } from '../../audio/audioContext';
 import { DrumKitId, DrumRowId, StudioTrack } from '../../types/studio';
 import { DrumPadsGridIcon } from '../BandLabIcons';
 import { ProUnlockedBadge } from '../ProUnlockedBadge';
@@ -139,7 +139,7 @@ export const DrumMachineRack: React.FC<DrumMachineRackProps> = React.memo(
     const auditionVoice = useCallback((rowId: DrumRowId, vol: number) => {
       const tr = trackRef.current;
       if (!tr) return;
-      const vel = Math.max(0.1, Math.min(1.2, vol)) * 0.92;
+      const vel = Math.max(0.1, Math.min(1.2, vol)) * 0.92 * CHANNEL_HEADROOM_GAIN;
       const ctx = audioHub.getContext();
       if (ctx.state === 'running') {
         triggerDrumHit(ctx, audioHub.getMasterInput(), rowId, tr.drumKit, ctx.currentTime + 0.004, vel);

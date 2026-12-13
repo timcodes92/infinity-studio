@@ -25,7 +25,7 @@ import {
   PianoKeysIcon,
   StudioTrackBadge,
 } from '../BandLabIcons';
-import { audioHub } from '../../audio/audioContext';
+import { audioHub, CHANNEL_HEADROOM_GAIN } from '../../audio/audioContext';
 import { createTrack, makeId, TRACK_COLORS } from '../../audio/defaultProject';
 import {
   extractDroppedTrackEntry,
@@ -47,6 +47,7 @@ import {
   SynthNoteEvent,
   TrackType,
 } from '../../types/studio';
+import { MasterEqLimiterBar } from '../MasterEqLimiterBar';
 import { TransportBar } from '../TransportBar';
 import { OrganicWaveform } from '../OrganicWaveform';
 import { DrumMachineRack } from './DrumMachineRack';
@@ -74,7 +75,7 @@ interface StudioViewProps {
 type RackTab = 'drums' | 'synth' | 'vocal' | 'livefx';
 
 const PIXELS_PER_SEC = 48;
-const LOOKAHEAD_SEC = 0.085;
+const LOOKAHEAD_SEC = 0.11;
 
 const ClipWaveformBars: React.FC<{ peaks: number[]; color: string }> = React.memo(({ peaks, color }) => (
   <div className="flex-1 min-h-0 px-1 py-1 relative flex items-center overflow-hidden pointer-events-none">
@@ -209,6 +210,7 @@ export const StudioView: React.FC<StudioViewProps> = ({
   const micStreamRef = useRef<MediaStream | null>(null);
   const micSourceRef = useRef<MediaStreamAudioSourceNode | null>(null);
   const micAnalyserRef = useRef<AnalyserNode | null>(null);
+  const micMeterScratchRef = useRef<Float32Array<ArrayBuffer> | null>(null);
   const micMonitorGainRef = useRef<GainNode | null>(null);
   const vocalChainRef = useRef<VocalChainController | null>(null);
   const autoPitchNodeRef = useRef<AudioWorkletNode | null>(null);
@@ -371,10 +373,14 @@ export const StudioView: React.FC<StudioViewProps> = ({
     let id = 0;
     let lastDraw = 0;
     const tick = (nowMs: number) => {
-      if (nowMs - lastDraw >= 40) {
+      if (nowMs - lastDraw >= 45) {
         lastDraw = nowMs;
         if (micAnalyserRef.current) {
-          const data = new Float32Array(micAnalyserRef.current.fftSize);
+          const needed = micAnalyserRef.current.fftSize;
+          if (!micMeterScratchRef.current || micMeterScratchRef.current.length !== needed) {
+            micMeterScratchRef.current = new Float32Array(needed);
+          }
+          const data = micMeterScratchRef.current;
           micAnalyserRef.current.getFloatTimeDomainData(data);
           let peak = 0;
           for (let i = 0; i < data.length; i += 2) {
@@ -514,15 +520,26 @@ export const StudioView: React.FC<StudioViewProps> = ({
     };
   }, [disableMic]);
 
-  // Live track volume / pan / mute / solo updates while playing
+  // Live track volume / pan / mute / solo updates while playing (0.75 headroom gain staging)
   useEffect(() => {
     const hasSolo = project.tracks.some((t) => t.solo);
     const ctx = audioHub.getContext();
-    activeNodesRef.current.trackGains.forEach((nodes, trackId) => {
-      const tr = project.tracks.find((t) => t.id === trackId);
-      if (!tr) return;
+    const masterIn = audioHub.getMasterInput();
+    project.tracks.forEach((tr) => {
+      let nodes = activeNodesRef.current.trackGains.get(tr.id);
+      if (!nodes && isPlayingRef.current) {
+        const g = ctx.createGain();
+        const p = ctx.createStereoPanner();
+        g.gain.value = 0;
+        p.pan.value = tr.pan;
+        g.connect(p);
+        p.connect(masterIn);
+        nodes = { gain: g, pan: p };
+        activeNodesRef.current.trackGains.set(tr.id, nodes);
+      }
+      if (!nodes) return;
       const audible = hasSolo ? tr.solo : !tr.muted;
-      nodes.gain.gain.setTargetAtTime(audible ? tr.volume : 0, ctx.currentTime, 0.02);
+      nodes.gain.gain.setTargetAtTime(audible ? tr.volume * CHANNEL_HEADROOM_GAIN : 0, ctx.currentTime, 0.02);
       nodes.pan.pan.setTargetAtTime(tr.pan, ctx.currentTime, 0.02);
     });
   }, [project.tracks]);
@@ -589,7 +606,7 @@ export const StudioView: React.FC<StudioViewProps> = ({
       proj.tracks.forEach((track) => {
         const tGain = ctx.createGain();
         const audible = hasSolo ? track.solo : !track.muted;
-        const targetVol = audible ? track.volume : 0;
+        const targetVol = audible ? track.volume * CHANNEL_HEADROOM_GAIN : 0;
         // Brief 5ms fade-in prevents zero-crossing pops when jumping into the middle of an audio waveform
         tGain.gain.setValueAtTime(0, now);
         tGain.gain.linearRampToValueAtTime(targetVol, now + 0.005);
@@ -899,6 +916,36 @@ export const StudioView: React.FC<StudioViewProps> = ({
     }
   }, [followPlayheadInScrollView, getLastClipEndSec, getTimelineMaxSec, scheduleAudioClipsFrom, stopAtEndAndReset]);
 
+  const renderPlayheadFrame = useCallback(
+    (nowMs: number) => {
+      if (!isPlayingRef.current || !isVisibleRef.current) {
+        rafRef.current = null;
+        return;
+      }
+      if (!isScrubbingRef.current) {
+        const ctx = audioHub.getContext();
+        const sec = Math.max(0, ctx.currentTime - audioAnchorCtxTimeRef.current);
+        playheadRef.current = sec;
+        applyPlayheadTransforms(sec);
+        followPlayheadInScrollView(sec);
+
+        const sSec = 60 / Math.max(40, projectRef.current.bpm) / 4;
+        const stepInBar = ((Math.floor((sec + 0.004) / sSec) % 16) + 16) % 16;
+        if (stepInBar !== lastUiStepRef.current) {
+          lastUiStepRef.current = stepInBar;
+          setActiveStep(stepInBar);
+        }
+
+        if (nowMs - lastUiSyncMsRef.current >= 60) {
+          lastUiSyncMsRef.current = nowMs;
+          setPlayheadSec(sec);
+        }
+      }
+      rafRef.current = requestAnimationFrame(renderPlayheadFrame);
+    },
+    [applyPlayheadTransforms, followPlayheadInScrollView]
+  );
+
   const startPlaybackLoop = useCallback(() => {
     stopPlaybackTimers();
     const ctx = audioHub.getContext();
@@ -910,42 +957,14 @@ export const StudioView: React.FC<StudioViewProps> = ({
     lastMiniSyncMsRef.current = 0;
     lastUiStepRef.current = -1;
 
+    // Single clean Web Audio look-ahead timer for Beat Maker + Synth MIDI (low CPU, zero drift)
     runAudioLookahead();
     schedulerIntervalRef.current = window.setInterval(runAudioLookahead, 25);
 
     if (isVisibleRef.current) {
-      const tick = (nowMs: number) => {
-        if (!isPlayingRef.current || !isVisibleRef.current) {
-          rafRef.current = null;
-          return;
-        }
-        runAudioLookahead();
-        if (!isPlayingRef.current) {
-          rafRef.current = null;
-          return;
-        }
-        if (!isScrubbingRef.current) {
-          const sec = playheadRef.current;
-          applyPlayheadTransforms(sec);
-          followPlayheadInScrollView(sec);
-
-          const sSec = 60 / projectRef.current.bpm / 4;
-          const stepInBar = ((Math.floor((sec + 0.004) / sSec) % 16) + 16) % 16;
-          if (stepInBar !== lastUiStepRef.current) {
-            lastUiStepRef.current = stepInBar;
-            setActiveStep(stepInBar);
-          }
-
-          if (nowMs - lastUiSyncMsRef.current >= 55) {
-            lastUiSyncMsRef.current = nowMs;
-            setPlayheadSec(sec);
-          }
-        }
-        rafRef.current = requestAnimationFrame(tick);
-      };
-      rafRef.current = requestAnimationFrame(tick);
+      rafRef.current = requestAnimationFrame(renderPlayheadFrame);
     }
-  }, [applyPlayheadTransforms, followPlayheadInScrollView, runAudioLookahead, stopPlaybackTimers]);
+  }, [renderPlayheadFrame, runAudioLookahead, stopPlaybackTimers]);
 
   // Pause visual RAF loop when Studio tab is hidden, and resume smoothly when visible again
   useEffect(() => {
@@ -967,36 +986,9 @@ export const StudioView: React.FC<StudioViewProps> = ({
     setActiveStep(stepInBar);
 
     if (isPlayingRef.current && !rafRef.current) {
-      const tick = (nowMs: number) => {
-        if (!isPlayingRef.current || !isVisibleRef.current) {
-          rafRef.current = null;
-          return;
-        }
-        runAudioLookahead();
-        if (!isPlayingRef.current) {
-          rafRef.current = null;
-          return;
-        }
-        if (!isScrubbingRef.current) {
-          const cur = playheadRef.current;
-          applyPlayheadTransforms(cur);
-          followPlayheadInScrollView(cur);
-          const sSec = 60 / projectRef.current.bpm / 4;
-          const st = ((Math.floor((cur + 0.004) / sSec) % 16) + 16) % 16;
-          if (st !== lastUiStepRef.current) {
-            lastUiStepRef.current = st;
-            setActiveStep(st);
-          }
-          if (nowMs - lastUiSyncMsRef.current >= 55) {
-            lastUiSyncMsRef.current = nowMs;
-            setPlayheadSec(cur);
-          }
-        }
-        rafRef.current = requestAnimationFrame(tick);
-      };
-      rafRef.current = requestAnimationFrame(tick);
+      rafRef.current = requestAnimationFrame(renderPlayheadFrame);
     }
-  }, [isVisible, applyPlayheadTransforms, followPlayheadInScrollView, runAudioLookahead]);
+  }, [isVisible, applyPlayheadTransforms, followPlayheadInScrollView, renderPlayheadFrame]);
 
   const seekToSec = useCallback(
     (sec: number) => {
@@ -3144,6 +3136,18 @@ export const StudioView: React.FC<StudioViewProps> = ({
           </div>
         </div>
       </div>
+
+      {/* Real-Time Bass Boost (110Hz) & Master Limiter Strip */}
+      <MasterEqLimiterBar
+        mastering={project.mastering}
+        isVisible={isVisible}
+        onChangeMastering={(next) =>
+          onUpdateProject((prev) => ({
+            ...prev,
+            mastering: next,
+          }))
+        }
+      />
 
       {/* Bottom Docked Instrument & Vocal FX Rack */}
       <div className="mx-2 sm:mx-3 lg:mx-4 mb-3 rounded-2xl border border-[#26262E] bg-[#111115] min-w-0 overflow-clip">

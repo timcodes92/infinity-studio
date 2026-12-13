@@ -1,4 +1,4 @@
-export type StudioMode = 'studio' | 'stems' | 'master-dj' | 'projects';
+export type StudioMode = 'studio' | 'stems' | 'projects';
 
 export type MusicalKey = 'C' | 'C#' | 'D' | 'D#' | 'E' | 'F' | 'F#' | 'G' | 'G#' | 'A' | 'A#' | 'B';
 export type MusicalScale = 'Major' | 'Minor' | 'Dorian' | 'Mixolydian' | 'Pentatonic';
@@ -43,7 +43,7 @@ export interface AudioClip {
   offsetSec: number; // trim start inside source buffer
   durationSec: number; // visible duration on timeline
   sourceDurationSec: number;
-  audioBlobId?: string; // reference into session in-memory audio pool
+  audioBlobId?: string; // reference into session/project audio buffer pool
   peaks: number[]; // normalized 0..1 peak envelope
   synthNotes?: SynthNoteEvent[];
   synthPreset?: SynthPresetId;
@@ -80,8 +80,8 @@ export type MasteringPresetId = 'universal' | 'fire' | 'clarity' | 'tape';
 export interface MasteringSettings {
   preset: MasteringPresetId;
   bypass: boolean;
-  eqLowGainDb: number; // -12 to +12
-  eqLowFreq: number; // 40 to 250
+  eqLowGainDb: number; // -12 to +15 (110Hz Bass Boost Lowshelf)
+  eqLowFreq: number; // 110Hz default
   eqMidGainDb: number; // -12 to +12
   eqMidFreq: number; // 300 to 4000
   eqMidQ: number; // 0.5 to 4
@@ -119,20 +119,6 @@ export interface StemMixerData {
   playbackSpeed?: number;
 }
 
-export interface DJDeckPersistedState {
-  blobId?: string;
-  name: string;
-  bpm: number;
-  rate?: number;
-  gain?: number;
-  eqLow?: number;
-  eqMid?: number;
-  eqHigh?: number;
-  killLow?: boolean;
-  killMid?: boolean;
-  killHigh?: boolean;
-}
-
 export interface SharedTrackEntry {
   id: string;
   name: string;
@@ -160,9 +146,4 @@ export interface StudioProject {
   tracks: StudioTrack[];
   mastering: MasteringSettings;
   stemData: StemMixerData;
-  djDecks?: {
-    deckA?: DJDeckPersistedState;
-    deckB?: DJDeckPersistedState;
-    crossfader?: number;
-  };
 }

@@ -217,7 +217,7 @@ export function buildVocalFxChain(
 ): VocalChainController {
   const input = ctx.createGain();
   const output = ctx.createGain();
-  output.gain.value = 1.15;
+  output.gain.value = 0.92;
 
   const preHp = ctx.createBiquadFilter();
   preHp.type = 'highpass';

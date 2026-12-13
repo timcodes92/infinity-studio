@@ -5,7 +5,6 @@ import {
   BookmarkPlus,
   Check,
   Cloud,
-  Disc3,
   Download,
   ExternalLink,
   FolderOpen,
@@ -107,8 +106,8 @@ export const Header: React.FC<HeaderProps> = ({
         {projectBpm} BPM · {projectKeyLabel}
       </span>
       <span>16-STEP BEAT MAKER + AUTOPITCH VOCALS</span>
-      <span className="text-emerald-400">AI 6-STEM MIXER &amp; MASTERING READY</span>
-      <span>{user ? `CLOUD SYNC: ${user.displayName || user.email}` : 'LOCAL VAULT ACTIVE'}</span>
+      <span className="text-emerald-400">AI 6-STEM MIXER · BASS BOOST · LIMITER</span>
+      <span>{user ? `CLOUD SYNC: ${user.displayName || user.email}` : 'INFINITYPROJECTSDB ACTIVE'}</span>
     </div>
   );
 
@@ -176,19 +175,6 @@ export const Header: React.FC<HeaderProps> = ({
             >
               <StemLayersIcon className="w-3.5 h-3.5 text-[#00E5FF]" />
               <span>AI Stems</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => onChangeMode('master-dj')}
-              className={`px-3 py-1.5 rounded-lg text-xs lg:text-sm font-semibold whitespace-nowrap shrink-0 border transition-colors cursor-pointer inline-flex items-center gap-1.5 ${
-                activeMode === 'master-dj'
-                  ? 'bg-[#18181D] border-[#10B981]/60 text-white'
-                  : 'border-transparent text-zinc-400 hover:text-white hover:bg-[#141418]'
-              }`}
-            >
-              <Disc3 className="w-3.5 h-3.5 text-[#10B981]" />
-              <span>Master &amp; DJ</span>
             </button>
           </nav>
 
@@ -552,19 +538,6 @@ export const Header: React.FC<HeaderProps> = ({
               >
                 <StemLayersIcon className="w-4 h-4 text-[#00E5FF]" />
                 <span>AI 6-Stem Mixer</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => navigateAndClose(() => onChangeMode('master-dj'))}
-                className={`w-full min-h-[44px] px-3.5 py-2.5 rounded-xl border flex items-center gap-2.5 text-left text-sm font-semibold cursor-pointer transition-colors ${
-                  activeMode === 'master-dj'
-                    ? 'bg-[#1D1D24] border-[#10B981]/60 text-white'
-                    : 'bg-[#16161C] border-[#26262E] text-zinc-300 hover:text-white'
-                }`}
-              >
-                <Disc3 className="w-4 h-4 text-[#10B981]" />
-                <span>Mastering &amp; DJ</span>
               </button>
             </div>
 

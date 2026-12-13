@@ -1,59 +1,62 @@
 import { MasteringPresetId, MasteringSettings } from '../types/studio';
 import { globalAudio, PlaybackOwner } from './globalAudioManager';
 
+export const CHANNEL_HEADROOM_GAIN = 0.75;
+export const BASS_BOOST_FREQ_HZ = 110;
+
 export const MASTERING_PRESETS: Record<MasteringPresetId, Omit<MasteringSettings, 'preset' | 'bypass'>> = {
   universal: {
-    eqLowGainDb: 1.4,
-    eqLowFreq: 80,
-    eqMidGainDb: 0.6,
+    eqLowGainDb: 2.0,
+    eqLowFreq: BASS_BOOST_FREQ_HZ,
+    eqMidGainDb: 0.4,
     eqMidFreq: 1400,
     eqMidQ: 1.0,
-    eqHighGainDb: 1.8,
+    eqHighGainDb: 1.6,
     eqHighFreq: 10500,
-    compThresholdDb: -13,
+    compThresholdDb: -14,
     compRatio: 2.5,
     compAttackMs: 18,
     compReleaseMs: 150,
-    stereoWidth: 112,
-    limiterCeilingDb: -0.2,
-    limiterDriveDb: 1.8,
+    stereoWidth: 110,
+    limiterCeilingDb: -0.5,
+    limiterDriveDb: 1.5,
   },
   fire: {
-    eqLowGainDb: 3.4,
-    eqLowFreq: 75,
+    eqLowGainDb: 4.5,
+    eqLowFreq: BASS_BOOST_FREQ_HZ,
     eqMidGainDb: -0.6,
     eqMidFreq: 650,
     eqMidQ: 1.2,
-    eqHighGainDb: 2.6,
+    eqHighGainDb: 2.4,
     eqHighFreq: 10500,
     compThresholdDb: -16,
-    compRatio: 3.8,
+    compRatio: 3.5,
     compAttackMs: 12,
     compReleaseMs: 120,
-    stereoWidth: 124,
-    limiterCeilingDb: -0.2,
-    limiterDriveDb: 2.8,
+    stereoWidth: 122,
+    limiterCeilingDb: -0.4,
+    limiterDriveDb: 2.4,
   },
   clarity: {
-    eqLowGainDb: -0.3,
-    eqLowFreq: 100,
-    eqMidGainDb: 1.6,
+    eqLowGainDb: 0,
+    eqLowFreq: BASS_BOOST_FREQ_HZ,
+    eqMidGainDb: 1.5,
     eqMidFreq: 2800,
     eqMidQ: 1.4,
-    eqHighGainDb: 3.0,
+    eqHighGainDb: 2.8,
     eqHighFreq: 11000,
-    compThresholdDb: -11,
+    compThresholdDb: -12,
     compRatio: 2.2,
     compAttackMs: 20,
     compReleaseMs: 180,
-    stereoWidth: 118,
-    limiterCeilingDb: -0.4,
+    stereoWidth: 116,
+    limiterCeilingDb: -0.5,
     limiterDriveDb: 1.0,
   },
   tape: {
-    eqLowGainDb: 2.0,
-    eqLowFreq: 110,
-    eqMidGainDb: 0.9,
+    eqLowGainDb: 2.5,
+    eqLowFreq: BASS_BOOST_FREQ_HZ,
+    eqMidGainDb: 0.8,
     eqMidFreq: 850,
     eqMidQ: 0.8,
     eqHighGainDb: -1.4,
@@ -63,8 +66,8 @@ export const MASTERING_PRESETS: Record<MasteringPresetId, Omit<MasteringSettings
     compAttackMs: 26,
     compReleaseMs: 220,
     stereoWidth: 96,
-    limiterCeilingDb: -0.5,
-    limiterDriveDb: 1.8,
+    limiterCeilingDb: -0.6,
+    limiterDriveDb: 1.6,
   },
 };
 
@@ -79,6 +82,7 @@ export function createDefaultMastering(): MasteringSettings {
 export interface MasteringChainNodes {
   input: GainNode;
   output: GainNode;
+  lowEq: BiquadFilterNode;
   compressor: DynamicsCompressorNode;
   limiter: DynamicsCompressorNode;
   update: (settings: MasteringSettings) => void;
@@ -97,12 +101,14 @@ export function buildMasteringChain(ctx: BaseAudioContext, initial: MasteringSet
   const input = ctx.createGain();
   const output = ctx.createGain();
 
-  // True bit-transparent bypass path alongside processed mastering path
+  // Safety bypass path still goes through master limiter so multi-track sums never clip the speakers
   const dryBypassGain = ctx.createGain();
   const processedGain = ctx.createGain();
 
+  // Real Bass Boost BiquadFilterNode (lowshelf @ 110 Hz, -12dB to +15dB)
   const lowEq = ctx.createBiquadFilter();
   lowEq.type = 'lowshelf';
+  lowEq.frequency.value = BASS_BOOST_FREQ_HZ;
 
   const midEq = ctx.createBiquadFilter();
   midEq.type = 'peaking';
@@ -140,13 +146,13 @@ export function buildMasteringChain(ctx: BaseAudioContext, initial: MasteringSet
   sideToL.gain.value = 1;
   sideToR.gain.value = -1;
 
-  // Transparent safety ceiling: completely linear inside [-0.90, +0.90], smooth soft-knee above 0.90
+  // Transparent safety ceiling & Master Limiter (DynamicsCompressorNode)
   const driveGain = ctx.createGain();
   const limiter = ctx.createDynamicsCompressor();
   const safetyClipper = ctx.createWaveShaper();
   const clipSamples = 2048;
   const clipCurve = new Float32Array(clipSamples);
-  const kneeStart = 0.9;
+  const kneeStart = 0.88;
   for (let i = 0; i < clipSamples; i++) {
     const x = (i * 2) / (clipSamples - 1) - 1;
     const absX = Math.abs(x);
@@ -154,19 +160,15 @@ export function buildMasteringChain(ctx: BaseAudioContext, initial: MasteringSet
       clipCurve[i] = x;
     } else {
       const over = (absX - kneeStart) / (1 - kneeStart);
-      const shaped = kneeStart + (1 - kneeStart) * Math.tanh(over * 1.4);
-      clipCurve[i] = Math.sign(x) * Math.min(0.995, shaped);
+      const shaped = kneeStart + (1 - kneeStart) * Math.tanh(over * 1.35);
+      clipCurve[i] = Math.sign(x) * Math.min(0.985, shaped);
     }
   }
   safetyClipper.curve = clipCurve;
   safetyClipper.oversample = '2x';
   const ceilingGain = ctx.createGain();
 
-  // Bypass branch
-  input.connect(dryBypassGain);
-  dryBypassGain.connect(output);
-
-  // Processed branch
+  // Processed Mastering Branch
   input.connect(lowEq);
   lowEq.connect(midEq);
   midEq.connect(highEq);
@@ -194,14 +196,31 @@ export function buildMasteringChain(ctx: BaseAudioContext, initial: MasteringSet
   sideToR.connect(merger, 0, 1);
 
   merger.connect(driveGain);
-  driveGain.connect(limiter);
+  driveGain.connect(processedGain);
+
+  // Bypass branch feeds directly into master limiter so Bass Boost/EQ bypass stays protected from multi-track clipping
+  input.connect(dryBypassGain);
+  dryBypassGain.connect(limiter);
+  processedGain.connect(limiter);
+
   limiter.connect(safetyClipper);
   safetyClipper.connect(ceilingGain);
-  ceilingGain.connect(processedGain);
-  processedGain.connect(output);
+  ceilingGain.connect(output);
 
   const update = (s: MasteringSettings) => {
     const t = ctx.currentTime;
+
+    // Master Limiter stays active at all times to keep multi-track + beat mixing crystal clear & distortion-free
+    const safeCeilingDb = Math.max(-6, Math.min(-0.1, Number.isFinite(s.limiterCeilingDb) ? s.limiterCeilingDb : -0.5));
+    limiter.threshold.setTargetAtTime(safeCeilingDb, t, 0.015);
+    limiter.knee.setTargetAtTime(1.5, t, 0.015);
+    limiter.ratio.setTargetAtTime(20, t, 0.015);
+    limiter.attack.setTargetAtTime(0.0015, t, 0.015);
+    limiter.release.setTargetAtTime(0.08, t, 0.015);
+
+    const ceilingLinear = Math.pow(10, safeCeilingDb / 20);
+    ceilingGain.gain.setTargetAtTime(Math.min(0.98, ceilingLinear * 0.98), t, 0.015);
+
     if (s.bypass) {
       dryBypassGain.gain.setTargetAtTime(1, t, 0.015);
       processedGain.gain.setTargetAtTime(0, t, 0.015);
@@ -211,41 +230,37 @@ export function buildMasteringChain(ctx: BaseAudioContext, initial: MasteringSet
     dryBypassGain.gain.setTargetAtTime(0, t, 0.015);
     processedGain.gain.setTargetAtTime(1, t, 0.015);
 
-    lowEq.frequency.setTargetAtTime(s.eqLowFreq, t, 0.02);
-    lowEq.gain.setTargetAtTime(s.eqLowGainDb, t, 0.02);
+    // Real-time Bass Boost BiquadFilterNode (lowshelf at 110Hz, -12dB to +15dB)
+    const bassFreq = Math.max(40, Math.min(250, s.eqLowFreq || BASS_BOOST_FREQ_HZ));
+    const bassGainDb = Math.max(-12, Math.min(15, Number.isFinite(s.eqLowGainDb) ? s.eqLowGainDb : 0));
+    lowEq.type = 'lowshelf';
+    lowEq.frequency.setTargetAtTime(bassFreq, t, 0.015);
+    lowEq.gain.setTargetAtTime(bassGainDb, t, 0.015);
 
-    midEq.frequency.setTargetAtTime(s.eqMidFreq, t, 0.02);
-    midEq.Q.setTargetAtTime(s.eqMidQ, t, 0.02);
-    midEq.gain.setTargetAtTime(s.eqMidGainDb, t, 0.02);
+    midEq.frequency.setTargetAtTime(Math.max(250, Math.min(6000, s.eqMidFreq || 1400)), t, 0.015);
+    midEq.Q.setTargetAtTime(Math.max(0.4, Math.min(4, s.eqMidQ || 1)), t, 0.015);
+    midEq.gain.setTargetAtTime(Math.max(-12, Math.min(12, s.eqMidGainDb || 0)), t, 0.015);
 
-    highEq.frequency.setTargetAtTime(s.eqHighFreq, t, 0.02);
-    highEq.gain.setTargetAtTime(s.eqHighGainDb, t, 0.02);
+    highEq.frequency.setTargetAtTime(Math.max(2500, Math.min(16000, s.eqHighFreq || 10500)), t, 0.015);
+    highEq.gain.setTargetAtTime(Math.max(-12, Math.min(12, s.eqHighGainDb || 0)), t, 0.015);
 
-    compressor.threshold.setTargetAtTime(s.compThresholdDb, t, 0.02);
-    compressor.ratio.setTargetAtTime(s.compRatio, t, 0.02);
-    compressor.attack.setTargetAtTime(s.compAttackMs / 1000, t, 0.02);
-    compressor.release.setTargetAtTime(s.compReleaseMs / 1000, t, 0.02);
-    compressor.knee.setTargetAtTime(8, t, 0.02);
+    compressor.threshold.setTargetAtTime(Math.max(-40, Math.min(0, s.compThresholdDb)), t, 0.02);
+    compressor.ratio.setTargetAtTime(Math.max(1, Math.min(16, s.compRatio)), t, 0.02);
+    compressor.attack.setTargetAtTime(Math.max(0.001, s.compAttackMs / 1000), t, 0.02);
+    compressor.release.setTargetAtTime(Math.max(0.02, s.compReleaseMs / 1000), t, 0.02);
+    compressor.knee.setTargetAtTime(6, t, 0.02);
 
-    const widthRatio = Math.max(0, Math.min(2, s.stereoWidth / 100));
+    const widthRatio = Math.max(0, Math.min(2, (s.stereoWidth ?? 100) / 100));
     sideBus.gain.setTargetAtTime(widthRatio, t, 0.02);
 
-    const driveLinear = Math.pow(10, s.limiterDriveDb / 20);
+    const driveDb = Math.max(0, Math.min(12, Number.isFinite(s.limiterDriveDb) ? s.limiterDriveDb : 0));
+    const driveLinear = Math.pow(10, driveDb / 20);
     driveGain.gain.setTargetAtTime(driveLinear, t, 0.02);
-
-    limiter.threshold.setTargetAtTime(s.limiterCeilingDb, t, 0.02);
-    limiter.knee.setTargetAtTime(2, t, 0.02);
-    limiter.ratio.setTargetAtTime(16, t, 0.02);
-    limiter.attack.setTargetAtTime(0.002, t, 0.02);
-    limiter.release.setTargetAtTime(0.09, t, 0.02);
-
-    const ceilingLinear = Math.pow(10, s.limiterCeilingDb / 20);
-    ceilingGain.gain.setTargetAtTime(Math.min(0.99, ceilingLinear * 0.99), t, 0.02);
   };
 
   update(initial);
 
-  return { input, output, compressor, limiter, update };
+  return { input, output, lowEq, compressor, limiter, update };
 }
 
 class AudioEngineHub {
@@ -363,8 +378,9 @@ class AudioEngineHub {
     this.fxDelayWet = ctx.createGain();
     this.fxDelayWet.gain.value = 0;
 
+    // Clean unity master output (headroom & brickwall limiting enforced upstream)
     this.masterGain = ctx.createGain();
-    this.masterGain.gain.value = 1.06;
+    this.masterGain.gain.value = 1.0;
 
     this.meterSplitter = ctx.createChannelSplitter(2);
     this.analyserL = ctx.createAnalyser();
@@ -460,7 +476,7 @@ class AudioEngineHub {
     }
     const rms = Math.sqrt(sumSq / (bufL.length / 2));
     const lufs = rms > 0.00001 ? Math.max(-60, Math.min(0, 20 * Math.log10(rms) - 0.691)) : -60;
-    const grDb = this.mastering.compressor.reduction || 0;
+    const grDb = (this.mastering.compressor.reduction || 0) + (this.mastering.limiter.reduction || 0);
 
     return { peakL, peakR, lufs, grDb };
   }

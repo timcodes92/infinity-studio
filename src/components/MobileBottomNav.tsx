@@ -1,5 +1,5 @@
 import React from 'react';
-import { Disc3, FolderOpen, Plus } from 'lucide-react';
+import { FolderOpen, Plus } from 'lucide-react';
 import { StudioMode } from '../types/studio';
 import { MultiTrackIcon, StemLayersIcon } from './BandLabIcons';
 
@@ -75,18 +75,6 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
         <StemLayersIcon className="w-[18px] h-[18px]" />
         <span className="text-[10px] font-semibold tracking-tight">Stems</span>
         {activeMode === 'stems' && <span className="w-5 h-0.5 rounded-full bg-[#00E5FF]" />}
-      </button>
-
-      <button
-        type="button"
-        onClick={() => onChangeMode('master-dj')}
-        className={`flex-1 h-full flex flex-col items-center justify-center gap-0.5 transition-colors cursor-pointer ${
-          activeMode === 'master-dj' ? 'text-[#10B981]' : 'text-zinc-500 hover:text-zinc-200'
-        }`}
-      >
-        <Disc3 className="w-[18px] h-[18px]" />
-        <span className="text-[10px] font-semibold tracking-tight">Master &amp; DJ</span>
-        {activeMode === 'master-dj' && <span className="w-5 h-0.5 rounded-full bg-[#10B981]" />}
       </button>
     </nav>
   );
