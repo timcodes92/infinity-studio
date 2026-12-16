@@ -25,9 +25,9 @@ export const SaveProjectModal: React.FC<SaveProjectModalProps> = ({
   useEffect(() => {
     if (isOpen) {
       setName(project.name || 'Untitled Studio Session');
-      setSaveAsNewCopy(isAlreadyInVault);
+      setSaveAsNewCopy(false);
     }
-  }, [isOpen, isAlreadyInVault, project.name]);
+  }, [isOpen, project.name]);
 
   if (!isOpen) return null;
 

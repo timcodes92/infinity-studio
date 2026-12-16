@@ -1,6 +1,14 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
-import { onAuthStateChanged, signInWithPopup, signOut, User } from 'firebase/auth';
+import {
+  getRedirectResult,
+  onAuthStateChanged,
+  signInWithPopup,
+  signInWithRedirect,
+  signOut,
+  User,
+} from 'firebase/auth';
 import { doc, getDoc, serverTimestamp, setDoc, updateDoc } from 'firebase/firestore';
+import firebaseConfig from '../../firebase-applet-config.json';
 import { auth, db, googleProvider, handleFirestoreError, OperationType } from '../firebase';
 
 export type AuthErrorCode =
@@ -19,12 +27,16 @@ interface AuthContextValue {
   isSigningIn: boolean;
   authError: string | null;
   authErrorCode: AuthErrorCode;
+  authHost: string;
+  firebaseConsoleAuthUrl: string;
   clearAuthError: () => void;
   signInWithGoogle: () => Promise<User | null>;
   signOutUser: () => Promise<void>;
 }
 
 const AuthContext = createContext<AuthContextValue | null>(null);
+
+const FIREBASE_CONSOLE_AUTH_URL = `https://console.firebase.google.com/project/${firebaseConfig.projectId}/authentication/settings`;
 
 // Deduplicate concurrent profile upserts between onAuthStateChanged and signInWithPopup
 const pendingProfileUpserts = new Map<string, Promise<boolean>>();
@@ -39,9 +51,11 @@ function upsertUserProfile(u: User): Promise<boolean> {
   const task = (async (): Promise<boolean> => {
     const path = `users/${u.uid}`;
     const ref = doc(db, 'users', u.uid);
-    const safeEmail = (u.email || `${u.uid}@users.infinitystudio.local`).slice(0, 256);
-    const safeName = (u.displayName || safeEmail.split('@')[0] || 'Studio Artist').slice(0, 120);
-    const safePhoto = (u.photoURL || '').slice(0, 500);
+    const safeEmail = (u.email || `${u.uid}@users.infinitystudio.local`).trim().slice(0, 256);
+    const safeName =
+      (u.displayName || safeEmail.split('@')[0] || 'Studio Artist').trim().slice(0, 120) ||
+      'Studio Artist';
+    const safePhoto = (u.photoURL || '').trim().slice(0, 500);
 
     try {
       const snap = await getDoc(ref);
@@ -100,7 +114,7 @@ function formatGoogleAuthError(err: unknown): { message: string; code: AuthError
     const host = typeof window !== 'undefined' ? window.location.hostname : 'this domain';
     return {
       code: 'unauthorized-domain',
-      message: `Google sign-in is not authorized for "${host}" in Firebase Auth yet. Your projects still save safely locally.`,
+      message: `Google sign-in is blocked because "${host}" is not listed in Firebase Authorized Domains yet. Your projects still save locally.`,
     };
   }
   if (
@@ -142,9 +156,29 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [isSigningIn, setIsSigningIn] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
   const [authErrorCode, setAuthErrorCode] = useState<AuthErrorCode>(null);
+  const authHost = typeof window !== 'undefined' ? window.location.hostname : '';
 
   useEffect(() => {
     let mounted = true;
+
+    void getRedirectResult(auth)
+      .then(async (cred) => {
+        if (!mounted || !cred?.user) return;
+        setUser(cred.user);
+        setAuthError(null);
+        setAuthErrorCode(null);
+        const ok = await upsertUserProfile(cred.user);
+        if (mounted && ok) {
+          setProfileReadyUid(cred.user.uid);
+        }
+      })
+      .catch((err: unknown) => {
+        if (!mounted) return;
+        const formatted = formatGoogleAuthError(err);
+        setAuthError(formatted.message);
+        setAuthErrorCode(formatted.code);
+      });
+
     const unsubscribe = onAuthStateChanged(auth, async (nextUser) => {
       if (!mounted) return;
       setUser(nextUser);
@@ -170,6 +204,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setIsSigningIn(true);
     setAuthError(null);
     setAuthErrorCode(null);
+    const isTopLevelTab = typeof window !== 'undefined' && window.self === window.top;
+
     try {
       const cred = await signInWithPopup(auth, googleProvider);
       if (cred.user) {
@@ -181,6 +217,18 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
       return cred.user;
     } catch (err: unknown) {
+      const rawCode = (err as { code?: string })?.code || '';
+      if (rawCode === 'auth/popup-blocked' && isTopLevelTab) {
+        try {
+          await signInWithRedirect(auth, googleProvider);
+          return null;
+        } catch (redirectErr: unknown) {
+          const formatted = formatGoogleAuthError(redirectErr);
+          setAuthError(formatted.message);
+          setAuthErrorCode(formatted.code);
+          return null;
+        }
+      }
       const formatted = formatGoogleAuthError(err);
       setAuthError(formatted.message);
       setAuthErrorCode(formatted.code);
@@ -213,6 +261,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         isSigningIn,
         authError,
         authErrorCode,
+        authHost,
+        firebaseConsoleAuthUrl: FIREBASE_CONSOLE_AUTH_URL,
         clearAuthError,
         signInWithGoogle,
         signOutUser,

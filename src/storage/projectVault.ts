@@ -182,7 +182,7 @@ export function saveProjectToVault(
     ...project,
     id: targetId,
     name: trimmedName,
-    updatedAt: Date.now(),
+    updatedAt: project.updatedAt || Date.now(),
   });
 
   const next = [compact, ...existing.filter((p) => p.id !== compact.id)].sort(

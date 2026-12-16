@@ -437,8 +437,9 @@ function buildStemBankInternal(
   };
 }
 
-export function buildSixStemGraph(ctx: AudioContext, pitchNode: AudioWorkletNode | null): SixStemGraph {
-  return buildStemBankInternal(ctx, pitchNode, true);
+export function buildSixStemGraph(ctx: BaseAudioContext, pitchNode: AudioWorkletNode | null): SixStemGraph {
+  const isOffline = typeof OfflineAudioContext !== 'undefined' && ctx instanceof OfflineAudioContext;
+  return buildStemBankInternal(ctx, pitchNode, !isOffline);
 }
 
 /**

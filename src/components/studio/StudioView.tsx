@@ -70,6 +70,7 @@ interface StudioViewProps {
   onRegisterAudioFile?: (file: File) => Promise<{ entry: SharedTrackEntry; buffer: AudioBuffer }>;
   onRegisterRecordedBuffer?: (blobId: string, name: string, buffer: AudioBuffer) => Promise<void>;
   onExplodeTrackToStems?: (entry: SharedTrackEntry) => Promise<void>;
+  onExportWav?: () => Promise<void>;
 }
 
 type RackTab = 'drums' | 'synth' | 'vocal' | 'livefx';
@@ -126,6 +127,7 @@ export const StudioView: React.FC<StudioViewProps> = ({
   onRegisterAudioFile,
   onRegisterRecordedBuffer,
   onExplodeTrackToStems,
+  onExportWav,
 }) => {
   const draggingLibraryTrack = useDraggingSharedTrack();
   const [dropLanePreview, setDropLanePreview] = useState<{
@@ -206,9 +208,14 @@ export const StudioView: React.FC<StudioViewProps> = ({
   const nextStepToScheduleRef = useRef<number>(0);
   const scheduledSynthNotesRef = useRef<Set<string>>(new Set());
 
-  // Mic capture refs
+  // Mic capture & parallel MediaRecorder backup refs
   const micStreamRef = useRef<MediaStream | null>(null);
   const micSourceRef = useRef<MediaStreamAudioSourceNode | null>(null);
+  const micPreampRef = useRef<GainNode | null>(null);
+  const silentSinkRef = useRef<GainNode | null>(null);
+  const mediaDestRef = useRef<MediaStreamAudioDestinationNode | null>(null);
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const mediaRecBlobsRef = useRef<Blob[]>([]);
   const micAnalyserRef = useRef<AnalyserNode | null>(null);
   const micMeterScratchRef = useRef<Float32Array<ArrayBuffer> | null>(null);
   const micMonitorGainRef = useRef<GainNode | null>(null);
@@ -218,6 +225,8 @@ export const StudioView: React.FC<StudioViewProps> = ({
   const recordedChunksRef = useRef<Float32Array[]>([]);
   const recordStartSecRef = useRef<number>(0);
   const recordedMidiNotesRef = useRef<SynthNoteEvent[]>([]);
+  const recordingTargetTrackIdRef = useRef<string>('');
+  const flushHeldSynthNotesRef = useRef<(() => void) | null>(null);
 
   const applyPlayheadTransforms = useCallback((sec: number) => {
     const t = `translateX(${sec * PIXELS_PER_SEC}px)`;
@@ -396,6 +405,34 @@ export const StudioView: React.FC<StudioViewProps> = ({
     return () => cancelAnimationFrame(id);
   }, [micActive, isVisible]);
 
+  const disableMic = useCallback(() => {
+    try {
+      if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
+        mediaRecorderRef.current.stop();
+      }
+      micStreamRef.current?.getTracks().forEach((t) => t.stop());
+      micSourceRef.current?.disconnect();
+      micPreampRef.current?.disconnect();
+      recorderProcRef.current?.disconnect();
+      silentSinkRef.current?.disconnect();
+      mediaDestRef.current?.disconnect();
+      vocalChainRef.current?.dispose();
+    } catch {
+      // ignore
+    }
+    mediaRecorderRef.current = null;
+    mediaDestRef.current = null;
+    micStreamRef.current = null;
+    micSourceRef.current = null;
+    micPreampRef.current = null;
+    silentSinkRef.current = null;
+    recorderProcRef.current = null;
+    vocalChainRef.current = null;
+    autoPitchNodeRef.current = null;
+    setMicActive(false);
+    setDetectedPitchLabel('');
+  }, []);
+
   const enableMic = useCallback(async (): Promise<boolean> => {
     setMicError(null);
     if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
@@ -403,9 +440,16 @@ export const StudioView: React.FC<StudioViewProps> = ({
       setMicActive(false);
       return false;
     }
+    if (micStreamRef.current) {
+      disableMic();
+    }
     try {
       const ctx = await audioHub.resumeContext();
-      await ensureAutoPitchWorklet(ctx);
+      try {
+        await ensureAutoPitchWorklet(ctx);
+      } catch {
+        // Fallback smoothly without AudioWorklet pitch correction
+      }
       const stream = await navigator.mediaDevices.getUserMedia({
         audio: {
           echoCancellation: false,
@@ -421,6 +465,7 @@ export const StudioView: React.FC<StudioViewProps> = ({
       // Clean studio preamp boost so phone & laptop mics record loudly & clearly
       const micPreampGain = ctx.createGain();
       micPreampGain.gain.value = 1.45;
+      micPreampRef.current = micPreampGain;
 
       const analyser = ctx.createAnalyser();
       analyser.fftSize = 512;
@@ -474,15 +519,21 @@ export const StudioView: React.FC<StudioViewProps> = ({
       };
       recorderProcRef.current = proc;
 
+      // Parallel MediaRecorder destination guarantees audio capture even if ScriptProcessor is throttled
+      const mediaDest = ctx.createMediaStreamDestination();
+      mediaDestRef.current = mediaDest;
+
       src.connect(micPreampGain);
       micPreampGain.connect(analyser);
       micPreampGain.connect(chain.input);
       chain.output.connect(monGain);
       monGain.connect(audioHub.getMasterInput());
+      chain.output.connect(mediaDest);
 
       // Connect chain output -> proc -> silent gain -> destination so ScriptProcessor ticks cleanly
       const silent = ctx.createGain();
       silent.gain.value = 0;
+      silentSinkRef.current = silent;
       chain.output.connect(proc);
       proc.connect(silent);
       silent.connect(ctx.destination);
@@ -494,25 +545,7 @@ export const StudioView: React.FC<StudioViewProps> = ({
       setMicActive(false);
       return false;
     }
-  }, [micMonitor, selectedTrackId]);
-
-  const disableMic = useCallback(() => {
-    try {
-      micStreamRef.current?.getTracks().forEach((t) => t.stop());
-      micSourceRef.current?.disconnect();
-      recorderProcRef.current?.disconnect();
-      vocalChainRef.current?.dispose();
-    } catch {
-      // ignore
-    }
-    micStreamRef.current = null;
-    micSourceRef.current = null;
-    recorderProcRef.current = null;
-    vocalChainRef.current = null;
-    autoPitchNodeRef.current = null;
-    setMicActive(false);
-    setDetectedPitchLabel('');
-  }, []);
+  }, [disableMic, micMonitor, selectedTrackId]);
 
   useEffect(() => {
     return () => {
@@ -1151,88 +1184,158 @@ export const StudioView: React.FC<StudioViewProps> = ({
   );
 
   const finalizeRecording = useCallback(async () => {
-    isRecordingRef.current = false;
-    setIsRecording(false);
-    const armedTrack =
+    if (!isRecordingRef.current) return;
+    const targetTrackId = recordingTargetTrackIdRef.current;
+    const targetTrack =
+      projectRef.current.tracks.find((t) => t.id === targetTrackId) ||
       projectRef.current.tracks.find((t) => t.armed) ||
       projectRef.current.tracks.find((t) => t.id === selectedTrackId) ||
       projectRef.current.tracks[0];
-    if (!armedTrack) return;
+
+    if (targetTrack?.type === 'synth') {
+      flushHeldSynthNotesRef.current?.();
+    }
+
+    isRecordingRef.current = false;
+    setIsRecording(false);
+
+    // Stop parallel MediaRecorder cleanly so any pending blobs flush
+    const mr = mediaRecorderRef.current;
+    mediaRecorderRef.current = null;
+    if (mr && mr.state !== 'inactive') {
+      await new Promise<void>((resolve) => {
+        const prevOnStop = mr.onstop;
+        const timer = window.setTimeout(resolve, 650);
+        mr.onstop = (ev) => {
+          window.clearTimeout(timer);
+          if (prevOnStop) prevOnStop.call(mr, ev);
+          resolve();
+        };
+        try {
+          mr.stop();
+        } catch {
+          window.clearTimeout(timer);
+          resolve();
+        }
+      });
+    }
+
+    if (!targetTrack) return;
 
     const startSec = Math.max(0, recordStartSecRef.current - projectRef.current.micLatencyMs / 1000);
 
-    if (armedTrack.type === 'synth' && recordedMidiNotesRef.current.length > 0) {
+    if (targetTrack.type === 'synth') {
       const notes = [...recordedMidiNotesRef.current];
-      const maxEnd = Math.max(...notes.map((n) => n.startSec + n.durationSec), 2);
-      const clip: AudioClip = {
-        id: makeId('clp'),
-        name: `Synth Take ${armedTrack.clips.length + 1}`,
-        startSec,
-        offsetSec: 0,
-        durationSec: maxEnd,
-        sourceDurationSec: maxEnd,
-        peaks: Array.from({ length: 48 }, (_, i) => (i % 6 === 0 ? 0.85 : 0.4)),
-        synthNotes: notes,
-        synthPreset: armedTrack.synthPreset,
-      };
-      onUpdateProject((prev) => ({
-        ...prev,
-        tracks: prev.tracks.map((t) =>
-          t.id === armedTrack.id ? { ...t, clips: [...t.clips, clip] } : t
-        ),
-      }));
       recordedMidiNotesRef.current = [];
-      return;
-    }
-
-    if (recordedChunksRef.current.length > 0) {
-      const chunks = recordedChunksRef.current;
-      recordedChunksRef.current = [];
-      const totalLen = chunks.reduce((acc, c) => acc + c.length, 0);
-      if (totalLen < 2000) {
-        setRecordFeedback('Recording too short — press Record and sing or speak for at least 1 second.');
+      if (notes.length === 0) {
+        setRecordFeedback('Play keys on the Piano while Rec is active to capture a Synth Take.');
         window.setTimeout(() => setRecordFeedback(null), 3500);
         return;
       }
-
-      const ctx = audioHub.getContext();
-      const audioBuf = ctx.createBuffer(1, totalLen, ctx.sampleRate);
-      const out = audioBuf.getChannelData(0);
-      let offset = 0;
-      for (const c of chunks) {
-        out.set(c, offset);
-        offset += c.length;
-      }
-
-      const blobId = makeId('aud');
-      audioBufferMap.current.set(blobId, audioBuf);
-      const takeName = `Vocal Take ${armedTrack.clips.length + 1}`;
-      if (onRegisterRecordedBuffer) {
-        void onRegisterRecordedBuffer(blobId, takeName, audioBuf);
-      }
-
+      const maxEnd = Math.max(...notes.map((n) => n.startSec + n.durationSec), 1.5);
+      const takeName = `Piano Take ${targetTrack.clips.length + 1}`;
       const clip: AudioClip = {
         id: makeId('clp'),
         name: takeName,
         startSec,
         offsetSec: 0,
-        durationSec: audioBuf.duration,
-        sourceDurationSec: audioBuf.duration,
-        audioBlobId: blobId,
-        peaks: computeWaveformPeaks(audioBuf, 120),
+        durationSec: maxEnd,
+        sourceDurationSec: maxEnd,
+        peaks: Array.from({ length: 48 }, (_, i) => (i % 6 === 0 ? 0.85 : 0.42)),
+        synthNotes: notes,
+        synthPreset: targetTrack.synthPreset,
       };
-
+      const nextTracks = projectRef.current.tracks.map((t) =>
+        t.id === targetTrack.id ? { ...t, clips: [...t.clips, clip] } : t
+      );
+      projectRef.current = { ...projectRef.current, tracks: nextTracks };
       onUpdateProject((prev) => ({
         ...prev,
         tracks: prev.tracks.map((t) =>
-          t.id === armedTrack.id ? { ...t, clips: [...t.clips, clip] } : t
+          t.id === targetTrack.id ? { ...t, clips: [...t.clips, clip] } : t
         ),
       }));
-      setMicError(null);
-      setRecordFeedback(`✓ ${takeName} recorded and added to "${armedTrack.name}".`);
+      setSelectedClipRef({ trackId: targetTrack.id, clipId: clip.id });
+      setRecordFeedback(`✓ ${takeName} saved to "${targetTrack.name}".`);
       window.setTimeout(() => setRecordFeedback(null), 3500);
+      return;
     }
-  }, [audioBufferMap, onRegisterRecordedBuffer, onUpdateProject, selectedTrackId]);
+
+    const chunks = recordedChunksRef.current;
+    recordedChunksRef.current = [];
+    const mediaBlobs = mediaRecBlobsRef.current;
+    mediaRecBlobsRef.current = [];
+
+    const ctx = audioHub.getContext();
+    let audioBuf: AudioBuffer | null = null;
+    const totalLen = chunks.reduce((acc, c) => acc + c.length, 0);
+
+    if (totalLen >= 1024) {
+      const buf = ctx.createBuffer(1, totalLen, ctx.sampleRate);
+      const out = buf.getChannelData(0);
+      let offset = 0;
+      for (const c of chunks) {
+        out.set(c, offset);
+        offset += c.length;
+      }
+      audioBuf = buf;
+    } else if (mediaBlobs.length > 0) {
+      try {
+        const mimeType = mediaBlobs[0]?.type || 'audio/webm';
+        const combined = new Blob(mediaBlobs, { type: mimeType });
+        const ab = await combined.arrayBuffer();
+        if (ab.byteLength > 256) {
+          audioBuf = await ctx.decodeAudioData(ab.slice(0));
+        }
+      } catch {
+        audioBuf = null;
+      }
+    }
+
+    if (!audioBuf || audioBuf.length < 512) {
+      setRecordFeedback('No mic signal captured — allow microphone access and sing/speak while Rec is active.');
+      window.setTimeout(() => setRecordFeedback(null), 4000);
+      return;
+    }
+
+    const blobId = makeId('aud');
+    audioBufferMap.current.set(blobId, audioBuf);
+    const takeName = `Vocal Take ${targetTrack.clips.length + 1}`;
+    if (onRegisterRecordedBuffer) {
+      await onRegisterRecordedBuffer(blobId, takeName, audioBuf);
+    }
+
+    const clip: AudioClip = {
+      id: makeId('clp'),
+      name: takeName,
+      startSec,
+      offsetSec: 0,
+      durationSec: audioBuf.duration,
+      sourceDurationSec: audioBuf.duration,
+      audioBlobId: blobId,
+      peaks: computeWaveformPeaks(audioBuf, 120),
+    };
+
+    const nextTracks = projectRef.current.tracks.map((t) =>
+      t.id === targetTrack.id ? { ...t, clips: [...t.clips, clip] } : t
+    );
+    projectRef.current = { ...projectRef.current, tracks: nextTracks };
+
+    onUpdateProject((prev) => ({
+      ...prev,
+      tracks: prev.tracks.map((t) =>
+        t.id === targetTrack.id ? { ...t, clips: [...t.clips, clip] } : t
+      ),
+    }));
+    setSelectedClipRef({ trackId: targetTrack.id, clipId: clip.id });
+    setMicError(null);
+    setRecordFeedback(`✓ ${takeName} recorded and saved to "${targetTrack.name}".`);
+    window.setTimeout(() => setRecordFeedback(null), 3500);
+
+    if (isPlayingRef.current) {
+      scheduleAudioClipsFrom(playheadRef.current);
+    }
+  }, [audioBufferMap, onRegisterRecordedBuffer, onUpdateProject, scheduleAudioClipsFrom, selectedTrackId]);
 
   const handleStop = useCallback(() => {
     if (isRecordingRef.current) {
@@ -1256,28 +1359,64 @@ export const StudioView: React.FC<StudioViewProps> = ({
     }
     if (isRecordingRef.current) {
       await finalizeRecording();
+      handlePause();
       return;
     }
 
     const armedTrack =
       projectRef.current.tracks.find((t) => t.armed) ||
-      projectRef.current.tracks.find((t) => t.id === selectedTrackId) ||
-      projectRef.current.tracks[0];
+      projectRef.current.tracks.find((t) => t.id === selectedTrackId);
 
-    if (armedTrack) {
+    let targetTrack: StudioTrack | undefined;
+    if (armedTrack?.type === 'synth') {
+      targetTrack = armedTrack;
       setSelectedTrackId(armedTrack.id);
-      if (armedTrack.type === 'mic') setRackTab('vocal');
-      else if (armedTrack.type === 'synth') setRackTab('synth');
-    }
+      setRackTab('synth');
+    } else {
+      targetTrack =
+        (armedTrack?.type === 'mic' ? armedTrack : undefined) ||
+        projectRef.current.tracks.find((t) => t.type === 'mic');
 
-    if ((armedTrack?.type === 'mic' || armedTrack?.type === 'audio') && !micActive) {
-      const micOk = await enableMic();
-      if (!micOk) {
-        setRackTab('vocal');
-        return;
+      if (!targetTrack) {
+        const freshMic = createTrack('mic', projectRef.current.tracks.length, 'Lead Vocals');
+        freshMic.armed = true;
+        targetTrack = freshMic;
+        const nextTracks = [
+          ...projectRef.current.tracks.map((t) => ({ ...t, armed: false })),
+          freshMic,
+        ];
+        projectRef.current = { ...projectRef.current, tracks: nextTracks };
+        onUpdateProject((prev) => ({
+          ...prev,
+          tracks: [...prev.tracks.map((t) => ({ ...t, armed: false })), freshMic],
+        }));
+      } else if (!targetTrack.armed) {
+        const targetId = targetTrack.id;
+        const nextTracks = projectRef.current.tracks.map((t) => ({
+          ...t,
+          armed: t.id === targetId,
+        }));
+        projectRef.current = { ...projectRef.current, tracks: nextTracks };
+        onUpdateProject((prev) => ({
+          ...prev,
+          tracks: prev.tracks.map((t) => ({ ...t, armed: t.id === targetId })),
+        }));
+      }
+
+      setSelectedTrackId(targetTrack.id);
+      setRackTab('vocal');
+
+      if (!micActive || !micStreamRef.current) {
+        const micOk = await enableMic();
+        if (!micOk) {
+          setRecordFeedback('Microphone blocked — please allow mic permission to record vocals.');
+          window.setTimeout(() => setRecordFeedback(null), 4000);
+          return;
+        }
       }
     }
 
+    recordingTargetTrackIdRef.current = targetTrack.id;
     manualTimelineScrollUntilRef.current = 0;
     followPlayheadInScrollView(playheadRef.current, true);
 
@@ -1292,8 +1431,28 @@ export const StudioView: React.FC<StudioViewProps> = ({
       onSeek: (sec) => seekToSec(sec),
     });
     recordedChunksRef.current = [];
+    mediaRecBlobsRef.current = [];
     recordedMidiNotesRef.current = [];
     recordStartSecRef.current = playheadRef.current;
+
+    if (targetTrack.type !== 'synth' && typeof MediaRecorder !== 'undefined') {
+      const recStream = mediaDestRef.current?.stream || micStreamRef.current;
+      if (recStream) {
+        try {
+          const rec = new MediaRecorder(recStream);
+          rec.ondataavailable = (ev) => {
+            if (ev.data && ev.data.size > 0) {
+              mediaRecBlobsRef.current.push(ev.data);
+            }
+          };
+          rec.start(250);
+          mediaRecorderRef.current = rec;
+        } catch {
+          mediaRecorderRef.current = null;
+        }
+      }
+    }
+
     isRecordingRef.current = true;
     setIsRecording(true);
 
@@ -1308,8 +1467,10 @@ export const StudioView: React.FC<StudioViewProps> = ({
     finalizeRecording,
     followPlayheadInScrollView,
     getTimelineMaxSec,
+    handlePause,
     handleStop,
     micActive,
+    onUpdateProject,
     scheduleAudioClipsFrom,
     seekToSec,
     selectedTrackId,
@@ -1384,7 +1545,7 @@ export const StudioView: React.FC<StudioViewProps> = ({
         const nextTracks = prev.tracks.map((t) => {
           if (t.id !== trackId) return t;
           const updated = { ...t, ...patch };
-          // Keep single Beat Maker clip synced with live 16-step edits, swing, and per-row mix
+          // Keep Beat Maker clips synced with live 16-step edits, swing, and per-row mix
           if (
             updated.type === 'drums' &&
             (patch.drumPattern ||
@@ -1392,19 +1553,26 @@ export const StudioView: React.FC<StudioViewProps> = ({
               patch.drumSwing !== undefined ||
               patch.drumRowVolumes ||
               patch.drumRowMuted) &&
-            updated.clips.length === 1 &&
-            updated.clips[0].drumPattern
+            updated.clips.length >= 1
           ) {
-            updated.clips = [
-              {
-                ...updated.clips[0],
-                drumPattern: updated.drumPattern,
-                drumKit: updated.drumKit,
-                drumSwing: updated.drumSwing,
-                drumRowVolumes: updated.drumRowVolumes,
-                drumRowMuted: updated.drumRowMuted,
-              },
-            ];
+            updated.clips = updated.clips.map((c) =>
+              c.drumPattern
+                ? {
+                    ...c,
+                    drumPattern: updated.drumPattern,
+                    drumKit: updated.drumKit,
+                    drumSwing: updated.drumSwing,
+                    drumRowVolumes: updated.drumRowVolumes,
+                    drumRowMuted: updated.drumRowMuted,
+                  }
+                : c
+            );
+          }
+          // Keep Piano track clips synced when Synth Preset changes
+          if (updated.type === 'synth' && patch.synthPreset && updated.clips.length >= 1) {
+            updated.clips = updated.clips.map((c) =>
+              c.synthNotes ? { ...c, synthPreset: updated.synthPreset } : c
+            );
           }
           return updated;
         });
@@ -1413,6 +1581,44 @@ export const StudioView: React.FC<StudioViewProps> = ({
       });
     },
     [onUpdateProject]
+  );
+
+  const ensureTrackOfType = useCallback(
+    (type: 'drums' | 'synth'): StudioTrack => {
+      const existing = projectRef.current.tracks.find((t) => t.type === type);
+      if (existing) {
+        setSelectedTrackId(existing.id);
+        return existing;
+      }
+      const label = type === 'synth' ? 'Piano / Keys' : 'Beat Maker';
+      const created = createTrack(type, projectRef.current.tracks.length, label);
+      created.armed = false;
+      const nextTracks = [...projectRef.current.tracks, created];
+      projectRef.current = { ...projectRef.current, tracks: nextTracks };
+      onUpdateProject((prev) => ({
+        ...prev,
+        tracks: prev.tracks.some((t) => t.type === type) ? prev.tracks : [...prev.tracks, created],
+      }));
+      setSelectedTrackId(created.id);
+      return created;
+    },
+    [onUpdateProject]
+  );
+
+  const handleEnsureSynthTrack = useCallback(() => ensureTrackOfType('synth'), [ensureTrackOfType]);
+
+  const handleSelectRackTab = useCallback(
+    (tab: RackTab) => {
+      setRackTab(tab);
+      if (tab === 'synth') {
+        const synthTr = ensureTrackOfType('synth');
+        setSelectedTrackId(synthTr.id);
+      } else if (tab === 'drums') {
+        const drumTr = ensureTrackOfType('drums');
+        setSelectedTrackId(drumTr.id);
+      }
+    },
+    [ensureTrackOfType]
   );
 
   const handleCommitDrumClip = useCallback(
@@ -1444,6 +1650,112 @@ export const StudioView: React.FC<StudioViewProps> = ({
         tracks: prev.tracks.map((t) => (t.id === trackId ? { ...t, clips: [...t.clips, clip] } : t)),
       }));
       setSelectedClipRef({ trackId, clipId: clip.id });
+    },
+    [onUpdateProject]
+  );
+
+  const handleSyncSynthPhrase = useCallback(
+    (trackId: string, notes: SynthNoteEvent[], totalSec: number, label = 'Piano Phrase') => {
+      const tr = projectRef.current.tracks.find((t) => t.id === trackId);
+      if (!tr) return;
+      const dur = Math.max(1, totalSec);
+      const peaks = Array.from({ length: 64 }, (_, i) => {
+        const t = (i / 64) * dur;
+        const active = notes.some((n) => t >= n.startSec && t <= n.startSec + n.durationSec);
+        return active ? 0.82 : 0.18;
+      });
+
+      const autoClipIdx = tr.clips.findIndex(
+        (c) => c.synthNotes && (c.name.startsWith('Piano Phrase') || c.name.endsWith('Keys'))
+      );
+
+      let targetClipId: string;
+      const nextTracks = projectRef.current.tracks.map((t) => {
+        if (t.id !== trackId) return t;
+        if (autoClipIdx >= 0) {
+          const existing = t.clips[autoClipIdx];
+          targetClipId = existing.id;
+          const updatedClip: AudioClip = {
+            ...existing,
+            name: label,
+            durationSec: dur,
+            sourceDurationSec: dur,
+            peaks,
+            synthNotes: notes,
+            synthPreset: t.synthPreset,
+          };
+          return {
+            ...t,
+            clips: t.clips.map((c, idx) => (idx === autoClipIdx ? updatedClip : c)),
+          };
+        }
+        const newClip: AudioClip = {
+          id: makeId('clp'),
+          name: label,
+          startSec: 0,
+          offsetSec: 0,
+          durationSec: dur,
+          sourceDurationSec: dur,
+          peaks,
+          synthNotes: notes,
+          synthPreset: t.synthPreset,
+        };
+        targetClipId = newClip.id;
+        return { ...t, clips: [...t.clips, newClip] };
+      });
+
+      projectRef.current = { ...projectRef.current, tracks: nextTracks };
+      onUpdateProject((prev) => ({ ...prev, tracks: nextTracks }));
+      scheduledSynthNotesRef.current.clear();
+      setSelectedClipRef((prev) => prev || { trackId, clipId: targetClipId! });
+    },
+    [onUpdateProject]
+  );
+
+  const handleCommitSynthClip = useCallback(
+    (trackId: string, notes: SynthNoteEvent[], totalSec: number, label: string) => {
+      const tr = projectRef.current.tracks.find((t) => t.id === trackId);
+      if (!tr) return;
+      const dur = Math.max(1, totalSec);
+      const peaks = Array.from({ length: 64 }, (_, i) => {
+        const t = (i / 64) * dur;
+        const active = notes.some((n) => t >= n.startSec && t <= n.startSec + n.durationSec);
+        return active ? 0.85 : 0.22;
+      });
+      const clip: AudioClip = {
+        id: makeId('clp'),
+        name: label,
+        startSec: playheadRef.current,
+        offsetSec: 0,
+        durationSec: dur,
+        sourceDurationSec: dur,
+        peaks,
+        synthNotes: notes,
+        synthPreset: tr.synthPreset,
+      };
+      const nextTracks = projectRef.current.tracks.map((t) =>
+        t.id === trackId ? { ...t, clips: [...t.clips, clip] } : t
+      );
+      projectRef.current = { ...projectRef.current, tracks: nextTracks };
+      onUpdateProject((prev) => ({
+        ...prev,
+        tracks: prev.tracks.map((t) => (t.id === trackId ? { ...t, clips: [...t.clips, clip] } : t)),
+      }));
+      scheduledSynthNotesRef.current.clear();
+      setSelectedClipRef({ trackId, clipId: clip.id });
+    },
+    [onUpdateProject]
+  );
+
+  const handleClearSynthClips = useCallback(
+    (trackId: string) => {
+      const nextTracks = projectRef.current.tracks.map((t) =>
+        t.id === trackId ? { ...t, clips: [] } : t
+      );
+      projectRef.current = { ...projectRef.current, tracks: nextTracks };
+      onUpdateProject((prev) => ({ ...prev, tracks: nextTracks }));
+      scheduledSynthNotesRef.current.clear();
+      setSelectedClipRef((prev) => (prev?.trackId === trackId ? null : prev));
     },
     [onUpdateProject]
   );
@@ -1989,9 +2301,14 @@ export const StudioView: React.FC<StudioViewProps> = ({
   const handleExportWav = async () => {
     setIsExporting(true);
     try {
-      const rendered = await renderProjectMixdown(project, audioBufferMap.current);
+      if (onExportWav) {
+        await onExportWav();
+        return;
+      }
+      const target = projectRef.current;
+      const rendered = await renderProjectMixdown(target, audioBufferMap.current);
       const wavBlob = encodeAudioBufferToWav(rendered);
-      const safeName = (project.name || 'infinitystudio-mix').replace(/[^a-z0-9-_]+/gi, '_');
+      const safeName = (target.name || 'infinitystudio-mix').replace(/[^a-z0-9-_]+/gi, '_');
       triggerBlobDownload(wavBlob, `${safeName}_mastered.wav`);
       void sendStudioNotification(
         'Export Complete',
@@ -2466,6 +2783,15 @@ export const StudioView: React.FC<StudioViewProps> = ({
                     </div>
 
                     <div className="flex items-center gap-1 shrink-0" onClick={(e) => e.stopPropagation()}>
+                      {(track.type === 'drums' || track.type === 'synth' || track.type === 'mic') && (
+                        <button
+                          type="button"
+                          onClick={() => handleSelectTrack(track)}
+                          className="px-2 h-7 rounded-md bg-[#18181D] border border-[#26262E] text-[10px] font-semibold text-zinc-200 hover:border-[#00E5FF]/60 cursor-pointer"
+                        >
+                          {track.type === 'drums' ? 'Beats' : track.type === 'synth' ? 'Piano' : 'FX'}
+                        </button>
+                      )}
                       <button
                         type="button"
                         onClick={() => updateTrack(track.id, { muted: !track.muted })}
@@ -2855,6 +3181,16 @@ export const StudioView: React.FC<StudioViewProps> = ({
                         </div>
 
                         <div className="flex items-center gap-1 shrink-0" onClick={(e) => e.stopPropagation()}>
+                          {(track.type === 'drums' || track.type === 'synth' || track.type === 'mic') && (
+                            <button
+                              type="button"
+                              onClick={() => handleSelectTrack(track)}
+                              title={`Open ${track.type === 'drums' ? 'Beat Maker' : track.type === 'synth' ? 'Piano & Synth' : 'Vocal FX'}`}
+                              className="px-1.5 h-6 rounded-md bg-[#18181D] border border-[#26262E] text-[10px] font-semibold text-zinc-200 hover:border-[#00E5FF]/60 cursor-pointer"
+                            >
+                              {track.type === 'drums' ? 'Beats' : track.type === 'synth' ? 'Piano' : 'FX'}
+                            </button>
+                          )}
                           <button
                             type="button"
                             onClick={() => updateTrack(track.id, { muted: !track.muted })}
@@ -3154,7 +3490,7 @@ export const StudioView: React.FC<StudioViewProps> = ({
         <div className="px-3 sm:px-4 py-2 border-b border-[#26262E] flex items-center gap-1.5 overflow-x-auto no-scrollbar bg-[#09090B]">
           <button
             type="button"
-            onClick={() => setRackTab('drums')}
+            onClick={() => handleSelectRackTab('drums')}
             className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold border whitespace-nowrap inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
               rackTab === 'drums'
                 ? 'bg-[#18181D] border-[#00E5FF]/60 text-white'
@@ -3166,7 +3502,7 @@ export const StudioView: React.FC<StudioViewProps> = ({
           </button>
           <button
             type="button"
-            onClick={() => setRackTab('synth')}
+            onClick={() => handleSelectRackTab('synth')}
             className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold border whitespace-nowrap inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
               rackTab === 'synth'
                 ? 'bg-[#18181D] border-amber-400/60 text-white'
@@ -3178,7 +3514,7 @@ export const StudioView: React.FC<StudioViewProps> = ({
           </button>
           <button
             type="button"
-            onClick={() => setRackTab('vocal')}
+            onClick={() => handleSelectRackTab('vocal')}
             className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold border whitespace-nowrap inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
               rackTab === 'vocal'
                 ? 'bg-[#18181D] border-[#F12C4C]/60 text-white'
@@ -3190,7 +3526,7 @@ export const StudioView: React.FC<StudioViewProps> = ({
           </button>
           <button
             type="button"
-            onClick={() => setRackTab('livefx')}
+            onClick={() => handleSelectRackTab('livefx')}
             className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold border whitespace-nowrap inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
               rackTab === 'livefx'
                 ? 'bg-[#18181D] border-[#00E5FF]/60 text-white'
@@ -3223,9 +3559,19 @@ export const StudioView: React.FC<StudioViewProps> = ({
                 ? selectedTrack
                 : project.tracks.find((t) => t.type === 'synth')
             }
+            bpm={project.bpm}
+            musicalKey={project.musicalKey}
+            musicalScale={project.musicalScale}
             isRecording={isRecording}
             onUpdateTrack={updateTrack}
             onRecordMidiNote={handleRecordMidiNote}
+            onSyncSynthPhrase={handleSyncSynthPhrase}
+            onCommitSynthClip={handleCommitSynthClip}
+            onClearSynthClips={handleClearSynthClips}
+            onEnsureSynthTrack={handleEnsureSynthTrack}
+            onRegisterFlushHeldNotes={(fn) => {
+              flushHeldSynthNotesRef.current = fn;
+            }}
           />
         )}
 

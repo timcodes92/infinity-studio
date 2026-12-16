@@ -9,7 +9,12 @@ import {
   renderSingleStemBuffer,
   SixStemId,
 } from './audio/stemAnalyzer';
-import { encodeAudioBufferToWav, renderProjectMixdown, triggerBlobDownload } from './audio/wavExporter';
+import {
+  encodeAudioBufferToWav,
+  renderProjectMixdown,
+  renderStemMixdown,
+  triggerBlobDownload,
+} from './audio/wavExporter';
 import { GlobalMiniPlayer } from './components/GlobalMiniPlayer';
 import { Header } from './components/Header';
 import { MobileBottomNav } from './components/MobileBottomNav';
@@ -343,8 +348,18 @@ export default function App() {
 
     let allOk = true;
     for (const id of neededIds) {
-      // Virtual stem buffers are reconstructed deterministically from their source audio,
-      // unless the user already has a standalone stem buffer without source audio.
+      // Virtual stem buffers (stem_<sourceId>_<stemId>) reconstruct deterministically from source audio
+      const stemMatch = id.match(/^stem_(.+)_(vocals|bass|drums|melody|percussion|backing)$/);
+      if (stemMatch) {
+        const sourceId = stemMatch[1];
+        const hasSource =
+          rawAudioBufferMap.current.has(sourceId) ||
+          Boolean(await loadAudioBufferFromInfinityDB(sourceId));
+        if (hasSource) {
+          continue;
+        }
+      }
+
       const raw = rawAudioBufferMap.current.get(id);
       if (raw && raw.arrayBuffer.byteLength > 0) {
         const saved = await saveAudioBufferToInfinityDB({
@@ -392,6 +407,35 @@ export default function App() {
       }
     }
     return allOk;
+  }, []);
+
+  const resolveLatestProjectVersion = useCallback(async (proj: StudioProject): Promise<StudioProject> => {
+    const candidates: StudioProject[] = [proj];
+    if (activeProjectRef.current.id === proj.id) {
+      candidates.push(activeProjectRef.current);
+    }
+    const fromVault = vaultProjectsRef.current.find((p) => p.id === proj.id);
+    if (fromVault) {
+      candidates.push(fromVault);
+    }
+    const fullFromDb = await loadSingleProjectFromInfinityDB(proj.id);
+    if (fullFromDb) {
+      candidates.push(fullFromDb);
+    }
+
+    let best = candidates[0];
+    for (const cand of candidates) {
+      const candTime = cand.updatedAt || 0;
+      const bestTime = best.updatedAt || 0;
+      if (candTime > bestTime) {
+        best = cand;
+      } else if (candTime === bestTime) {
+        if (cand === activeProjectRef.current || cand === fullFromDb) {
+          best = cand;
+        }
+      }
+    }
+    return best;
   }, []);
 
   // Load saved projects list from InfinityProjectsDB and hydrate ONLY the active session's audio
@@ -602,9 +646,8 @@ export default function App() {
       globalAudio.stopAll();
       audioHub.stopActivePlayback();
 
-      // Prefer the complete unstripped project record stored in InfinityProjectsDB
-      const fullFromDb = await loadSingleProjectFromInfinityDB(proj.id);
-      const source = fullFromDb || proj;
+      // Always resolve the newest version across memory & InfinityProjectsDB
+      const source = await resolveLatestProjectVersion(proj);
       const restored = JSON.parse(JSON.stringify(source)) as StudioProject;
 
       await ensureProjectAudioHydrated(restored);
@@ -628,7 +671,7 @@ export default function App() {
       setActiveMode('studio');
       showVaultToast(`Loaded "${restored.name}" in Studio — ready to play.`);
     },
-    [ensureProjectAudioHydrated, showVaultToast]
+    [ensureProjectAudioHydrated, resolveLatestProjectVersion, showVaultToast]
   );
 
   const handleImportProjectJson = useCallback(
@@ -701,12 +744,25 @@ export default function App() {
     [profileReady, showVaultToast, user]
   );
 
-  const handleExportVaultProjectWav = useCallback(
-    async (proj: StudioProject) => {
-      const fullFromDb = await loadSingleProjectFromInfinityDB(proj.id);
-      const target = fullFromDb || proj;
+  const exportProjectAudioWav = useCallback(
+    async (proj: StudioProject, preferMode?: 'studio' | 'stems') => {
+      const target = await resolveLatestProjectVersion(proj);
       await ensureProjectAudioHydrated(target);
-      const rendered = await renderProjectMixdown(target, audioBufferMap.current);
+
+      const stemBlobId = target.stemData?.audioBlobId;
+      const stemBuf = stemBlobId ? audioBufferMap.current.get(stemBlobId) : undefined;
+      const hasStudioAudioClips = target.tracks.some((tr) =>
+        tr.clips.some((c) => Boolean(c.audioBlobId))
+      );
+      const useStemExport =
+        Boolean(stemBuf) &&
+        (preferMode === 'stems' || (!hasStudioAudioClips && preferMode !== 'studio'));
+
+      const rendered =
+        useStemExport && stemBuf
+          ? await renderStemMixdown(target, stemBuf)
+          : await renderProjectMixdown(target, audioBufferMap.current);
+
       const wavBlob = encodeAudioBufferToWav(rendered);
       const safeName = (target.name || 'infinitystudio-mix').replace(/[^a-z0-9-_]+/gi, '_');
       triggerBlobDownload(wavBlob, `${safeName}_mastered.wav`);
@@ -716,7 +772,14 @@ export default function App() {
         'wav-export'
       );
     },
-    [ensureProjectAudioHydrated]
+    [ensureProjectAudioHydrated, resolveLatestProjectVersion]
+  );
+
+  const handleExportVaultProjectWav = useCallback(
+    async (proj: StudioProject) => {
+      await exportProjectAudioWav(proj);
+    },
+    [exportProjectAudioWav]
   );
 
   const resolveSharedBuffer = useCallback(async (entry: SharedTrackEntry): Promise<AudioBuffer | null> => {
@@ -959,16 +1022,9 @@ export default function App() {
   const handleQuickExportMixdown = async () => {
     setIsExportingDrawer(true);
     try {
-      const current = activeProjectRef.current;
-      await ensureProjectAudioHydrated(current);
-      const rendered = await renderProjectMixdown(current, audioBufferMap.current);
-      const wavBlob = encodeAudioBufferToWav(rendered);
-      const safeName = (current.name || 'infinitystudio-mix').replace(/[^a-z0-9-_]+/gi, '_');
-      triggerBlobDownload(wavBlob, `${safeName}_mastered.wav`);
-      void sendStudioNotification(
-        'Export Complete',
-        'Export Complete: Your studio master is ready!',
-        'wav-export'
+      await exportProjectAudioWav(
+        activeProjectRef.current,
+        activeMode === 'stems' ? 'stems' : activeMode === 'studio' ? 'studio' : undefined
       );
     } finally {
       setIsExportingDrawer(false);
@@ -1065,6 +1121,7 @@ export default function App() {
                 sourceBlobId: entry.id,
               });
             }}
+            onExportWav={() => exportProjectAudioWav(activeProjectRef.current, 'studio')}
           />
         </div>
 

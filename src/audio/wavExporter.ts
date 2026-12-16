@@ -1,7 +1,7 @@
 import { StudioProject } from '../types/studio';
 import { buildMasteringChain, CHANNEL_HEADROOM_GAIN } from './audioContext';
+import { buildSixStemGraph, SixStemId } from './stemAnalyzer';
 import { DRUM_ROWS, triggerDrumHit, triggerSynthNote } from './synthAndDrums';
-import { buildVocalFxChain } from './vocalFx';
 
 export function encodeAudioBufferToWav(buffer: AudioBuffer): Blob {
   const numChannels = Math.min(2, buffer.numberOfChannels);
@@ -68,17 +68,24 @@ export async function renderProjectMixdown(
   audioBufferMap: Map<string, AudioBuffer>
 ): Promise<AudioBuffer> {
   const sampleRate = 44100;
-  let maxEndSec = 8;
+  let maxEndSec = 0;
 
   const hasSolo = project.tracks.some((t) => t.solo);
   const activeTracks = project.tracks.filter((t) => (hasSolo ? t.solo : !t.muted));
 
-  const stepSec = 60 / project.bpm / 4;
+  const stepSec = 60 / Math.max(40, project.bpm) / 4;
   const barDur = stepSec * 16;
 
   activeTracks.forEach((track) => {
     track.clips.forEach((clip) => {
-      const end = clip.startSec + clip.durationSec;
+      let dur = clip.durationSec;
+      if (clip.audioBlobId) {
+        const buf = audioBufferMap.get(clip.audioBlobId);
+        if (buf && (!dur || dur <= 0)) {
+          dur = buf.duration;
+        }
+      }
+      const end = Math.max(0, clip.startSec) + Math.max(0, dur);
       if (end > maxEndSec) maxEndSec = end;
     });
     if (track.type === 'drums' && track.clips.length === 0) {
@@ -88,6 +95,10 @@ export async function renderProjectMixdown(
       }
     }
   });
+
+  if (maxEndSec <= 0) {
+    maxEndSec = 8;
+  }
 
   // Add slight tail for reverb/release
   const totalSec = Math.min(600, maxEndSec + 1.5);
@@ -102,27 +113,25 @@ export async function renderProjectMixdown(
     const trackPan = offline.createStereoPanner();
     trackPan.pan.value = track.pan;
 
-    if (track.type === 'mic') {
-      const vocalChain = buildVocalFxChain(offline, track.vocalFx);
-      trackGain.connect(vocalChain.input);
-      vocalChain.output.connect(trackPan);
-    } else {
-      trackGain.connect(trackPan);
-    }
+    // Live Studio playback plays recorded mic clips as already-captured post-FX audio;
+    // avoid double-applying Vocal FX during offline mixdown so export matches live playback.
+    trackGain.connect(trackPan);
     trackPan.connect(mastering.input);
 
     if (track.type === 'drums' && track.clips.length === 0) {
       const hasSteps = DRUM_ROWS.some((r) => track.drumPattern?.[r.id]?.some(Boolean));
       if (hasSteps) {
-        for (let r = 0; r < 4; r++) {
+        const totalDrumBars = Math.max(4, Math.ceil(maxEndSec / barDur));
+        for (let r = 0; r < totalDrumBars; r++) {
           for (let s = 0; s < 16; s++) {
             const swingOffset = s % 2 === 1 ? track.drumSwing * stepSec : 0;
             const hitTime = r * barDur + s * stepSec + swingOffset;
+            if (hitTime >= maxEndSec) break;
             DRUM_ROWS.forEach((row) => {
               if (track.drumRowMuted?.[row.id]) return;
               if (track.drumPattern?.[row.id]?.[s]) {
                 const rowVol = track.drumRowVolumes?.[row.id] ?? 1;
-                triggerDrumHit(offline, trackGain, row.id, track.drumKit, hitTime, 0.92 * rowVol);
+                triggerDrumHit(offline, trackGain, row.id, track.drumKit, hitTime, 0.88 * rowVol);
               }
             });
           }
@@ -133,11 +142,14 @@ export async function renderProjectMixdown(
     track.clips.forEach((clip) => {
       if (clip.audioBlobId) {
         const buf = audioBufferMap.get(clip.audioBlobId);
-        if (buf) {
+        if (buf && buf.duration > 0.02) {
           const src = offline.createBufferSource();
           src.buffer = buf;
           src.connect(trackGain);
-          src.start(clip.startSec, clip.offsetSec, clip.durationSec);
+          const maxBufOffset = Math.max(0, buf.duration - 0.015);
+          const playOffset = Math.max(0, Math.min(maxBufOffset, clip.offsetSec));
+          const playDur = Math.max(0.01, Math.min(clip.durationSec, buf.duration - playOffset));
+          src.start(Math.max(0, clip.startSec), playOffset, playDur);
         }
       }
 
@@ -156,7 +168,7 @@ export async function renderProjectMixdown(
               if (rowMuted?.[row.id]) return;
               if (clip.drumPattern?.[row.id]?.[s]) {
                 const rowVol = rowVols?.[row.id] ?? 1;
-                triggerDrumHit(offline, trackGain, row.id, kit, hitTime, 0.92 * rowVol);
+                triggerDrumHit(offline, trackGain, row.id, kit, hitTime, 0.88 * rowVol);
               }
             });
           }
@@ -167,7 +179,7 @@ export async function renderProjectMixdown(
         const preset = clip.synthPreset || track.synthPreset;
         clip.synthNotes.forEach((n) => {
           if (n.startSec >= clip.offsetSec && n.startSec < clip.offsetSec + clip.durationSec) {
-            const when = clip.startSec + (n.startSec - clip.offsetSec);
+            const when = Math.max(0, clip.startSec + (n.startSec - clip.offsetSec));
             triggerSynthNote(offline, trackGain, n.midi, preset, when, n.durationSec, n.velocity);
           }
         });
@@ -175,5 +187,54 @@ export async function renderProjectMixdown(
     });
   });
 
+  return offline.startRendering();
+}
+
+export async function renderStemMixdown(
+  project: StudioProject,
+  sourceBuffer: AudioBuffer
+): Promise<AudioBuffer> {
+  const sampleRate = sourceBuffer.sampleRate || 44100;
+  const speed = Math.max(0.5, Math.min(1.5, project.stemData.playbackSpeed ?? 1));
+  const totalSec = Math.min(600, sourceBuffer.duration / speed + 0.5);
+  const offline = new OfflineAudioContext(2, Math.ceil(totalSec * sampleRate), sampleRate);
+
+  const graph = buildSixStemGraph(offline, null);
+  const headroomGain = offline.createGain();
+  headroomGain.gain.value = CHANNEL_HEADROOM_GAIN;
+  const mastering = buildMasteringChain(offline, project.mastering);
+
+  const stemIds: SixStemId[] = ['vocals', 'bass', 'drums', 'melody', 'percussion', 'backing'];
+  const stemSolo = project.stemData.stemSolo;
+  const stemMute = project.stemData.stemMute;
+  const stemVol = project.stemData.stemVol;
+  const anySolo = stemSolo ? stemIds.some((id) => Boolean(stemSolo[id])) : false;
+
+  const effective: Record<SixStemId, number> = {
+    vocals: 1,
+    bass: 1,
+    drums: 1,
+    melody: 1,
+    percussion: 1,
+    backing: 1,
+  };
+  stemIds.forEach((id) => {
+    const isMuted = Boolean(stemMute?.[id]);
+    const isSolo = Boolean(stemSolo?.[id]);
+    const audible = anySolo ? isSolo : !isMuted;
+    effective[id] = audible ? (stemVol?.[id] ?? 1) : 0;
+  });
+  graph.setStemLevels(effective);
+
+  const src = offline.createBufferSource();
+  src.buffer = sourceBuffer;
+  src.playbackRate.value = speed;
+
+  src.connect(graph.input);
+  graph.output.connect(headroomGain);
+  headroomGain.connect(mastering.input);
+  mastering.output.connect(offline.destination);
+
+  src.start(0);
   return offline.startRendering();
 }

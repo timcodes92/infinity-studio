@@ -39,7 +39,7 @@ import {
   SixStemGraph,
   SixStemId,
 } from '../../audio/stemAnalyzer';
-import { encodeAudioBufferToWav, triggerBlobDownload } from '../../audio/wavExporter';
+import { encodeAudioBufferToWav, renderStemMixdown, triggerBlobDownload } from '../../audio/wavExporter';
 import { sendStudioNotification } from '../../utils/studioNotifications';
 import {
   MusicalKey,
@@ -1164,11 +1164,23 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
     []
   );
 
-  const handleExportCurrentStemMix = () => {
+  const handleExportCurrentStemMix = async () => {
     if (!audioBuffer) return;
-    const wav = encodeAudioBufferToWav(audioBuffer);
-    const safe = project.stemData.trackName.replace(/[^a-z0-9-_]+/gi, '_');
-    triggerBlobDownload(wav, `${safe}.wav`);
+    const snapshot: StudioProject = {
+      ...project,
+      stemData: {
+        ...project.stemData,
+        stemVol,
+        stemMute,
+        stemSolo,
+        pitchSemitones,
+        playbackSpeed,
+      },
+    };
+    const rendered = await renderStemMixdown(snapshot, audioBuffer);
+    const wav = encodeAudioBufferToWav(rendered);
+    const safe = (project.stemData.trackName || project.name || 'infinity-stems').replace(/[^a-z0-9-_]+/gi, '_');
+    triggerBlobDownload(wav, `${safe}_stems_mastered.wav`);
     void sendStudioNotification(
       'Export Complete',
       'Export Complete: Your studio master is ready!',

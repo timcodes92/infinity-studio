@@ -1,17 +1,26 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { ChevronDown, ChevronUp, Keyboard } from 'lucide-react';
-import { audioHub } from '../../audio/audioContext';
-import { midiToNoteName } from '../../audio/musicTheory';
+import { Check, ChevronDown, ChevronUp, Keyboard, Layers, RotateCcw, Sparkles } from 'lucide-react';
+import { audioHub, CHANNEL_HEADROOM_GAIN } from '../../audio/audioContext';
+import { makeId } from '../../audio/defaultProject';
+import { midiToNoteName, MUSICAL_KEYS } from '../../audio/musicTheory';
 import { ActiveSynthVoice, SYNTH_PRESETS, triggerSynthNote } from '../../audio/synthAndDrums';
-import { StudioTrack, SynthPresetId } from '../../types/studio';
+import { MusicalKey, MusicalScale, StudioTrack, SynthNoteEvent, SynthPresetId } from '../../types/studio';
 import { PianoKeysIcon } from '../BandLabIcons';
 import { ProUnlockedBadge } from '../ProUnlockedBadge';
 
 interface VirtualSynthRackProps {
   track: StudioTrack | undefined;
+  bpm: number;
+  musicalKey: MusicalKey;
+  musicalScale: MusicalScale;
   isRecording: boolean;
   onUpdateTrack: (trackId: string, patch: Partial<StudioTrack>) => void;
   onRecordMidiNote: (midi: number, durationSec: number) => void;
+  onSyncSynthPhrase: (trackId: string, notes: SynthNoteEvent[], totalSec: number, label?: string) => void;
+  onCommitSynthClip: (trackId: string, notes: SynthNoteEvent[], totalSec: number, label: string) => void;
+  onClearSynthClips: (trackId: string) => void;
+  onEnsureSynthTrack: () => StudioTrack;
+  onRegisterFlushHeldNotes?: (flushFn: () => void) => void;
 }
 
 const KEYBOARD_MAP: Record<string, number> = {
@@ -37,34 +46,151 @@ const KEYBOARD_MAP: Record<string, number> = {
 
 const BLACK_OFFSETS = new Set([1, 3, 6, 8, 10, 13, 15, 18, 20, 22]);
 
+function buildDiatonicChordNotes(
+  musicalKey: MusicalKey,
+  musicalScale: MusicalScale,
+  bpm: number,
+  octave: number
+): { notes: SynthNoteEvent[]; totalSec: number; label: string } {
+  const keyIdx = Math.max(0, MUSICAL_KEYS.indexOf(musicalKey));
+  const rootMidi = (octave + 1) * 12 + keyIdx;
+  const barSec = (60 / Math.max(40, bpm)) * 4;
+  const beatSec = 60 / Math.max(40, bpm);
+  const isMinorMode =
+    musicalScale === 'Minor' || musicalScale === 'Dorian' || musicalScale === 'Pentatonic';
+  const degrees = isMinorMode
+    ? [
+        [0, 3, 7, 10],
+        [-4, 0, 3, 7],
+        [-9, -5, -2, 3],
+        [-5, -2, 2, 7],
+      ]
+    : [
+        [0, 4, 7, 11],
+        [-3, 0, 4, 7],
+        [-7, -3, 0, 4],
+        [-5, -1, 2, 7],
+      ];
+
+  const notes: SynthNoteEvent[] = [];
+  degrees.forEach((intervals, barIdx) => {
+    const barStart = barIdx * barSec;
+    intervals.forEach((semi) => {
+      notes.push({
+        id: makeId('note'),
+        midi: Math.max(36, Math.min(84, rootMidi + semi)),
+        startSec: barStart,
+        durationSec: beatSec * 3.4,
+        velocity: 0.65,
+      });
+    });
+  });
+
+  return {
+    notes,
+    totalSec: barSec * 4,
+    label: `${musicalKey} ${musicalScale} Keys`,
+  };
+}
+
 export const VirtualSynthRack: React.FC<VirtualSynthRackProps> = ({
   track,
+  bpm,
+  musicalKey,
+  musicalScale,
   isRecording,
   onUpdateTrack,
   onRecordMidiNote,
+  onSyncSynthPhrase,
+  onCommitSynthClip,
+  onClearSynthClips,
+  onEnsureSynthTrack,
+  onRegisterFlushHeldNotes,
 }) => {
   const [octave, setOctave] = useState(3);
   const [activeNotes, setActiveNotes] = useState<Set<number>>(new Set());
+  const [sentFeedback, setSentFeedback] = useState(false);
+  const [capturedCount, setCapturedCount] = useState(0);
+
   const activeVoicesRef = useRef<Map<number, { voice: ActiveSynthVoice; startMs: number }>>(new Map());
   const pendingNotesRef = useRef<Set<number>>(new Set());
+  const phraseStartMsRef = useRef<number>(0);
+  const lastNoteMsRef = useRef<number>(0);
+  const phraseNotesRef = useRef<SynthNoteEvent[]>([]);
+  const sentTimerRef = useRef<number | null>(null);
+  const trackRef = useRef(track);
+  trackRef.current = track;
 
   const preset: SynthPresetId = track?.synthPreset || 'rhodes';
+
+  useEffect(() => {
+    return () => {
+      if (sentTimerRef.current) window.clearTimeout(sentTimerRef.current);
+    };
+  }, []);
+
+  const getAuditionVelocity = useCallback(() => {
+    const tr = trackRef.current;
+    if (!tr) return CHANNEL_HEADROOM_GAIN * 1.1;
+    if (tr.muted) return 0;
+    return Math.min(1.15, tr.volume) * CHANNEL_HEADROOM_GAIN * 1.15;
+  }, []);
+
+  const appendPhraseNote = useCallback(
+    (midi: number, startMs: number, durSec: number) => {
+      const tr = trackRef.current || onEnsureSynthTrack();
+      if (phraseNotesRef.current.length === 0 || startMs - lastNoteMsRef.current > 6000) {
+        phraseNotesRef.current = [];
+        phraseStartMsRef.current = startMs;
+      }
+      lastNoteMsRef.current = startMs;
+      const relStart = Math.max(0, (startMs - phraseStartMsRef.current) / 1000);
+      phraseNotesRef.current.push({
+        id: makeId('note'),
+        midi,
+        startSec: relStart,
+        durationSec: Math.max(0.14, durSec),
+        velocity: 0.78,
+      });
+      setCapturedCount(phraseNotesRef.current.length);
+
+      const barSec = (60 / Math.max(40, bpm)) * 4;
+      const rawEnd = Math.max(
+        ...phraseNotesRef.current.map((n) => n.startSec + n.durationSec),
+        barSec
+      );
+      const snappedBars = Math.max(1, Math.ceil(rawEnd / barSec));
+      onSyncSynthPhrase(
+        tr.id,
+        [...phraseNotesRef.current],
+        snappedBars * barSec,
+        `Piano Phrase (${SYNTH_PRESETS.find((p) => p.id === (tr.synthPreset || preset))?.label || 'Keys'})`
+      );
+    },
+    [bpm, onEnsureSynthTrack, onSyncSynthPhrase, preset]
+  );
 
   const noteOn = useCallback(
     (midi: number) => {
       if (activeVoicesRef.current.has(midi) || pendingNotesRef.current.has(midi)) return;
+      const vel = getAuditionVelocity();
       const ctx = audioHub.getContext();
       if (ctx.state === 'running') {
-        const voice = triggerSynthNote(
-          ctx,
-          audioHub.getMasterInput(),
-          midi,
-          preset,
-          ctx.currentTime + 0.005,
-          undefined,
-          0.82
-        );
-        activeVoicesRef.current.set(midi, { voice, startMs: performance.now() });
+        const startMs = performance.now();
+        if (vel > 0.002) {
+          const voice = triggerSynthNote(
+            ctx,
+            audioHub.getMasterInput(),
+            midi,
+            preset,
+            ctx.currentTime + 0.005,
+            undefined,
+            vel
+          );
+          activeVoicesRef.current.set(midi, { voice, startMs });
+        } else {
+          activeVoicesRef.current.set(midi, { voice: { stop: () => {} }, startMs });
+        }
         setActiveNotes((prev) => new Set(prev).add(midi));
       } else {
         pendingNotesRef.current.add(midi);
@@ -72,36 +198,45 @@ export const VirtualSynthRack: React.FC<VirtualSynthRackProps> = ({
         void audioHub.resumeContext().then((resumed) => {
           const stillHeld = pendingNotesRef.current.has(midi);
           pendingNotesRef.current.delete(midi);
+          const nowMs = performance.now();
+          const currentVel = getAuditionVelocity();
           if (stillHeld) {
-            const voice = triggerSynthNote(
-              resumed,
-              audioHub.getMasterInput(),
-              midi,
-              preset,
-              resumed.currentTime + 0.005,
-              undefined,
-              0.82
-            );
-            activeVoicesRef.current.set(midi, { voice, startMs: performance.now() });
+            if (currentVel > 0.002) {
+              const voice = triggerSynthNote(
+                resumed,
+                audioHub.getMasterInput(),
+                midi,
+                preset,
+                resumed.currentTime + 0.005,
+                undefined,
+                currentVel
+              );
+              activeVoicesRef.current.set(midi, { voice, startMs: nowMs });
+            } else {
+              activeVoicesRef.current.set(midi, { voice: { stop: () => {} }, startMs: nowMs });
+            }
           } else {
-            // Finger lifted during first-tap AudioContext unlock: play crisp short pluck
-            triggerSynthNote(
-              resumed,
-              audioHub.getMasterInput(),
-              midi,
-              preset,
-              resumed.currentTime + 0.005,
-              0.22,
-              0.82
-            );
+            if (currentVel > 0.002) {
+              triggerSynthNote(
+                resumed,
+                audioHub.getMasterInput(),
+                midi,
+                preset,
+                resumed.currentTime + 0.005,
+                0.22,
+                currentVel
+              );
+            }
             if (isRecording) {
               onRecordMidiNote(midi, 0.22);
+            } else {
+              appendPhraseNote(midi, nowMs, 0.22);
             }
           }
         });
       }
     },
-    [preset, isRecording, onRecordMidiNote]
+    [appendPhraseNote, getAuditionVelocity, isRecording, onRecordMidiNote, preset]
   );
 
   const noteOff = useCallback(
@@ -128,10 +263,21 @@ export const VirtualSynthRack: React.FC<VirtualSynthRackProps> = ({
       });
       if (isRecording) {
         onRecordMidiNote(midi, durSec);
+      } else {
+        appendPhraseNote(midi, entry.startMs, durSec);
       }
     },
-    [isRecording, onRecordMidiNote]
+    [appendPhraseNote, isRecording, onRecordMidiNote]
   );
+
+  const flushHeldNotes = useCallback(() => {
+    const held = Array.from(activeVoicesRef.current.keys());
+    held.forEach((m) => noteOff(m));
+  }, [noteOff]);
+
+  useEffect(() => {
+    onRegisterFlushHeldNotes?.(flushHeldNotes);
+  }, [flushHeldNotes, onRegisterFlushHeldNotes]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -161,6 +307,93 @@ export const VirtualSynthRack: React.FC<VirtualSynthRackProps> = ({
     };
   }, [octave, noteOn, noteOff]);
 
+  const handleLoadKeyChords = () => {
+    const targetTrack = trackRef.current || onEnsureSynthTrack();
+    const { notes, totalSec, label } = buildDiatonicChordNotes(
+      musicalKey,
+      musicalScale,
+      bpm,
+      octave
+    );
+    phraseNotesRef.current = notes;
+    phraseStartMsRef.current = performance.now();
+    lastNoteMsRef.current = performance.now();
+    setCapturedCount(notes.length);
+    onSyncSynthPhrase(targetTrack.id, notes, totalSec, label);
+
+    // Audition the opening chord softly
+    const vel = getAuditionVelocity();
+    if (vel > 0.002) {
+      void audioHub.resumeContext().then((ctx) => {
+        notes
+          .filter((n) => n.startSec === 0)
+          .forEach((n) => {
+            triggerSynthNote(
+              ctx,
+              audioHub.getMasterInput(),
+              n.midi,
+              targetTrack.synthPreset || preset,
+              ctx.currentTime + 0.01,
+              0.55,
+              vel * 0.72
+            );
+          });
+      });
+    }
+  };
+
+  const handleClearPiano = () => {
+    phraseNotesRef.current = [];
+    setCapturedCount(0);
+    if (trackRef.current) {
+      onClearSynthClips(trackRef.current.id);
+    }
+  };
+
+  const handleAddClipToTimeline = () => {
+    const targetTrack = trackRef.current || onEnsureSynthTrack();
+    const barSec = (60 / Math.max(40, bpm)) * 4;
+    let notes = phraseNotesRef.current;
+    let totalSec = barSec * 4;
+    let label = `Piano 4-Bar (${targetTrack.synthPreset || preset})`;
+
+    if (notes.length === 0) {
+      const existingClip = targetTrack.clips.find((c) => c.synthNotes && c.synthNotes.length > 0);
+      if (existingClip?.synthNotes?.length) {
+        notes = existingClip.synthNotes;
+        totalSec = existingClip.durationSec;
+        label = existingClip.name;
+      } else {
+        const built = buildDiatonicChordNotes(musicalKey, musicalScale, bpm, octave);
+        notes = built.notes;
+        totalSec = built.totalSec;
+        label = built.label;
+      }
+    } else {
+      const phraseLen = Math.max(...notes.map((n) => n.startSec + n.durationSec), barSec);
+      const unitBars = Math.max(1, Math.ceil(phraseLen / barSec));
+      const unitSec = unitBars * barSec;
+      const looped: SynthNoteEvent[] = [];
+      const reps = Math.max(1, Math.floor((barSec * 4) / unitSec));
+      for (let r = 0; r < reps; r++) {
+        notes.forEach((n) => {
+          looped.push({
+            ...n,
+            id: makeId('note'),
+            startSec: n.startSec + r * unitSec,
+          });
+        });
+      }
+      notes = looped;
+      totalSec = Math.max(barSec * 4, unitSec);
+    }
+
+    onCommitSynthClip(targetTrack.id, notes, totalSec, label);
+    setSentFeedback(true);
+    if (sentTimerRef.current) window.clearTimeout(sentTimerRef.current);
+    sentTimerRef.current = window.setTimeout(() => setSentFeedback(false), 1600);
+  };
+
   const baseMidi = (octave + 1) * 12; // C3 = 48 when octave=3
   const keys = Array.from({ length: 24 }, (_, idx) => ({
     offset: idx,
@@ -181,6 +414,9 @@ export const VirtualSynthRack: React.FC<VirtualSynthRackProps> = ({
     return count;
   };
 
+  const savedClipNotesCount =
+    track?.clips.reduce((sum, c) => sum + (c.synthNotes?.length || 0), 0) || 0;
+
   return (
     <div className="p-3 sm:p-4 space-y-3 w-full max-w-full min-w-0">
       <div className="flex flex-wrap items-center justify-between gap-2.5 sm:gap-3">
@@ -191,13 +427,12 @@ export const VirtualSynthRack: React.FC<VirtualSynthRackProps> = ({
             </span>
             <h3 className="font-display text-sm font-bold text-white">Virtual MIDI Piano &amp; Synth</h3>
           </div>
-          <ProUnlockedBadge label="PRO SYNTHS UNLOCKED" />
+          <ProUnlockedBadge label="AUTO-SYNCED TO PLAY & SAVE" />
           <select
             value={preset}
             onChange={(e) => {
-              if (track) {
-                onUpdateTrack(track.id, { synthPreset: e.target.value as SynthPresetId });
-              }
+              const targetTrack = track || onEnsureSynthTrack();
+              onUpdateTrack(targetTrack.id, { synthPreset: e.target.value as SynthPresetId });
             }}
             aria-label="Synth Preset"
             className="bg-[#18181D] border border-[#26262E] rounded-lg px-3 py-1 text-xs font-medium text-white focus:outline-none focus:border-[#00E5FF] cursor-pointer"
@@ -232,15 +467,55 @@ export const VirtualSynthRack: React.FC<VirtualSynthRackProps> = ({
           </div>
         </div>
 
-        <div className="flex items-center gap-2 text-xs text-zinc-400 flex-wrap">
+        <div className="flex items-center gap-2 flex-wrap">
+          <button
+            type="button"
+            onClick={handleLoadKeyChords}
+            className="px-3 py-1.5 rounded-lg bg-[#18181D] hover:bg-[#222229] border border-[#26262E] text-xs font-medium text-zinc-100 inline-flex items-center gap-1.5 cursor-pointer"
+          >
+            <Sparkles className="w-3.5 h-3.5 text-amber-400" />
+            <span>Load {musicalKey} {musicalScale} Chords</span>
+          </button>
+          <button
+            type="button"
+            onClick={handleClearPiano}
+            className="px-3 py-1.5 rounded-lg bg-[#18181D] hover:bg-[#222229] border border-[#26262E] text-xs font-medium text-zinc-300 inline-flex items-center gap-1.5 cursor-pointer"
+          >
+            <RotateCcw className="w-3.5 h-3.5" />
+            <span>Clear</span>
+          </button>
+          <button
+            type="button"
+            onClick={handleAddClipToTimeline}
+            className={`px-4 py-1.5 rounded-lg text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
+              sentFeedback
+                ? 'bg-emerald-500 text-[#09090B]'
+                : 'bg-[#F12C4C] hover:bg-[#ff3b5c] text-white'
+            }`}
+          >
+            {sentFeedback ? <Check className="w-3.5 h-3.5" /> : <Layers className="w-3.5 h-3.5" />}
+            <span>{sentFeedback ? 'Added 4-Bar Clip!' : 'Add 4-Bar Clip to Timeline'}</span>
+          </button>
+        </div>
+      </div>
+
+      <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-zinc-400">
+        <div className="flex items-center gap-2 flex-wrap">
           <Keyboard className="w-3.5 h-3.5 text-[#00E5FF]" />
-          <span>Tap keys or use QWERTY (A–L, W/E/T/Y/U)</span>
+          <span>Tap keys or play QWERTY (A–L) — auto-saved to your Piano track on timeline</span>
           {activeNotes.size > 0 && (
-            <span className="font-mono-tabular text-[#00E5FF] font-semibold ml-1">
+            <span className="font-mono-tabular text-[#00E5FF] font-semibold">
               {Array.from(activeNotes).map(midiToNoteName).join(' ')}
             </span>
           )}
         </div>
+        {(savedClipNotesCount > 0 || capturedCount > 0) && (
+          <span className="font-mono-tabular text-[11px] text-emerald-400 font-semibold">
+            {savedClipNotesCount > 0
+              ? `${savedClipNotesCount} note${savedClipNotesCount === 1 ? '' : 's'} synced on "${track?.name || 'Piano'}"`
+              : `${capturedCount} notes ready`}
+          </span>
+        )}
       </div>
 
       {/* 2-Octave Keyboard (scrollable on narrow phones for comfortable touch width) */}

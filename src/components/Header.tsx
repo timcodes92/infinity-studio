@@ -6,7 +6,6 @@ import {
   Check,
   Cloud,
   Download,
-  ExternalLink,
   FolderOpen,
   HelpCircle,
   LogIn,
@@ -23,6 +22,7 @@ import { useAuth } from '../context/AuthContext';
 import { usePWAInstall } from '../hooks/usePWAInstall';
 import { StudioMode } from '../types/studio';
 import { StudioNotificationPermission } from '../utils/studioNotifications';
+import { AuthErrorNotice } from './AuthErrorNotice';
 import { MultiTrackIcon, StemLayersIcon } from './BandLabIcons';
 import { HelpModal } from './HelpModal';
 import { InfinityLogo } from './InfinityLogo';
@@ -66,8 +66,7 @@ export const Header: React.FC<HeaderProps> = ({
   onImportAudioClick,
   onExportMixdown,
 }) => {
-  const { user, isSigningIn, authError, authErrorCode, clearAuthError, signInWithGoogle, signOutUser } = useAuth();
-  const isEmbeddedIframe = typeof window !== 'undefined' && window.self !== window.top;
+  const { user, isSigningIn, authError, signInWithGoogle, signOutUser } = useAuth();
   const { isInstallable, isInstalled, isIOS, install } = usePWAInstall();
   const [showInstallModal, setShowInstallModal] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
@@ -267,33 +266,9 @@ export const Header: React.FC<HeaderProps> = ({
               </div>
             )}
 
-            {authError && !drawerOpen && (
-              <div className="absolute right-0 top-12 z-50 w-[min(90vw,340px)] rounded-xl bg-[#16161C] border border-rose-500/45 p-3 text-[11px] text-rose-200 shadow-2xl space-y-2">
-                <div className="flex items-start justify-between gap-2">
-                  <span className="leading-relaxed">{authError}</span>
-                  <button
-                    type="button"
-                    onClick={clearAuthError}
-                    aria-label="Close sign-in error"
-                    className="text-rose-200 hover:text-white shrink-0 cursor-pointer"
-                  >
-                    <X className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-                {isEmbeddedIframe &&
-                  (authErrorCode === 'popup-blocked' ||
-                    authErrorCode === 'iframe-restricted' ||
-                    authErrorCode === 'unauthorized-domain') && (
-                    <a
-                      href={window.location.href}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white text-[#040406] text-[11px] font-bold hover:bg-zinc-100"
-                    >
-                      <ExternalLink className="w-3 h-3" />
-                      <span>Open in Full Browser Tab</span>
-                    </a>
-                  )}
+            {authError && !drawerOpen && activeMode !== 'projects' && (
+              <div className="absolute right-0 top-12 z-50 w-[min(92vw,370px)]">
+                <AuthErrorNotice className="shadow-2xl" />
               </div>
             )}
           </div>
@@ -403,34 +378,7 @@ export const Header: React.FC<HeaderProps> = ({
                 </div>
               )}
 
-              {authError && (
-                <div className="rounded-lg bg-rose-500/10 border border-rose-500/30 p-2.5 text-[11px] text-rose-200 space-y-2">
-                  <div className="flex items-start justify-between gap-2">
-                    <span className="leading-relaxed">{authError}</span>
-                    <button
-                      type="button"
-                      onClick={clearAuthError}
-                      className="text-rose-200 hover:text-white shrink-0 cursor-pointer"
-                    >
-                      <X className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-                  {isEmbeddedIframe &&
-                    (authErrorCode === 'popup-blocked' ||
-                      authErrorCode === 'iframe-restricted' ||
-                      authErrorCode === 'unauthorized-domain') && (
-                      <a
-                        href={window.location.href}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white text-[#040406] text-[11px] font-bold hover:bg-zinc-100"
-                      >
-                        <ExternalLink className="w-3 h-3" />
-                        <span>Open in Full Browser Tab</span>
-                      </a>
-                    )}
-                </div>
-              )}
+              <AuthErrorNotice />
             </div>
 
             {/* Help & User Guide (English Only) */}

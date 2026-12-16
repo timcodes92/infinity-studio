@@ -7,7 +7,6 @@ import {
   Cloud,
   Download,
   Edit3,
-  ExternalLink,
   FileJson,
   FolderOpen,
   Layers,
@@ -23,6 +22,7 @@ import {
 import { useAuth } from '../context/AuthContext';
 import { StudioProject } from '../types/studio';
 import { triggerBlobDownload } from '../audio/wavExporter';
+import { AuthErrorNotice } from './AuthErrorNotice';
 
 interface ProjectsViewProps {
   vaultProjects: StudioProject[];
@@ -71,8 +71,7 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
   onExportProjectWav,
   onDeleteProject,
 }) => {
-  const { user, isSigningIn, authError, authErrorCode, clearAuthError, signInWithGoogle, signOutUser } = useAuth();
-  const isEmbeddedIframe = typeof window !== 'undefined' && window.self !== window.top;
+  const { user, isSigningIn, signInWithGoogle, signOutUser } = useAuth();
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [renameDraft, setRenameDraft] = useState('');
   const [exportingId, setExportingId] = useState<string | null>(null);
@@ -305,35 +304,7 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
               </div>
             )}
 
-            {authError && (
-              <div className="rounded-xl bg-rose-500/10 border border-rose-500/35 p-2.5 text-[11px] text-rose-200 space-y-2">
-                <div className="flex items-start justify-between gap-2">
-                  <span className="leading-relaxed">{authError}</span>
-                  <button
-                    type="button"
-                    onClick={clearAuthError}
-                    aria-label="Dismiss sign-in notice"
-                    className="text-rose-200 hover:text-white shrink-0 cursor-pointer"
-                  >
-                    <X className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-                {isEmbeddedIframe &&
-                  (authErrorCode === 'popup-blocked' ||
-                    authErrorCode === 'iframe-restricted' ||
-                    authErrorCode === 'unauthorized-domain') && (
-                    <a
-                      href={window.location.href}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white text-[#040406] text-[11px] font-bold hover:bg-zinc-100"
-                    >
-                      <ExternalLink className="w-3 h-3" />
-                      <span>Open in Full Browser Tab to Sign In</span>
-                    </a>
-                  )}
-              </div>
-            )}
+            <AuthErrorNotice />
           </div>
         </div>
 

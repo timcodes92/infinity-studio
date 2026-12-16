@@ -157,7 +157,7 @@ export function triggerDrumHit(
 ) {
   if (velocity <= 0.001) return;
   const out = ctx.createGain();
-  out.gain.setValueAtTime(Math.min(1.35, Math.max(0.01, velocity)), time);
+  out.gain.setValueAtTime(Math.min(1.0, Math.max(0.01, velocity)), time);
   out.connect(dest);
 
   if (row === 'kick') {
@@ -165,17 +165,17 @@ export function triggerDrumHit(
     const osc = ctx.createOscillator();
     const bodyGain = ctx.createGain();
     const shaper = ctx.createWaveShaper();
-    shaper.curve = getSaturationCurve(kit === 'trap' || kit === 'drill' ? 6 : 3);
+    shaper.curve = getSaturationCurve(kit === 'trap' || kit === 'drill' ? 4 : 2.2);
 
     osc.type = 'sine';
-    const startFreq = kit === 'trap' || kit === 'drill' ? 165 : kit === 'amapiano' ? 132 : 150;
-    const endFreq = kit === 'hiphop' ? 46 : 40;
-    const decay = kit === 'trap' ? 0.34 : 0.26;
+    const startFreq = kit === 'trap' || kit === 'drill' ? 160 : kit === 'amapiano' ? 128 : 145;
+    const endFreq = kit === 'hiphop' ? 46 : 42;
+    const decay = kit === 'trap' ? 0.30 : 0.24;
 
     osc.frequency.setValueAtTime(startFreq, time);
-    osc.frequency.exponentialRampToValueAtTime(endFreq, time + 0.055);
+    osc.frequency.exponentialRampToValueAtTime(endFreq, time + 0.052);
 
-    bodyGain.gain.setValueAtTime(1.15, time);
+    bodyGain.gain.setValueAtTime(0.72, time);
     bodyGain.gain.exponentialRampToValueAtTime(0.001, time + decay);
 
     osc.connect(shaper);
@@ -190,7 +190,7 @@ export function triggerDrumHit(
     click.type = 'triangle';
     click.frequency.setValueAtTime(1850, time);
     click.frequency.exponentialRampToValueAtTime(220, time + 0.016);
-    clickGain.gain.setValueAtTime(0.32, time);
+    clickGain.gain.setValueAtTime(0.22, time);
     clickGain.gain.exponentialRampToValueAtTime(0.001, time + 0.018);
     click.connect(clickGain);
     clickGain.connect(out);
@@ -200,7 +200,7 @@ export function triggerDrumHit(
   }
 
   if (row === '808') {
-    // Deep 808 Sub-Bass with tight attack transient & warm harmonic saturation
+    // Deep 808 Sub-Bass with tight attack transient & clean harmonic saturation
     const osc = ctx.createOscillator();
     const subHarmonic = ctx.createOscillator();
     const shaper = ctx.createWaveShaper();
@@ -211,10 +211,10 @@ export function triggerDrumHit(
     subHarmonic.type = 'triangle';
     const baseFreq = kit === 'drill' ? 46.25 : kit === 'amapiano' ? 51.91 : 49.0;
 
-    osc.frequency.setValueAtTime(baseFreq * 2.6, time);
-    osc.frequency.exponentialRampToValueAtTime(baseFreq, time + 0.042);
-    subHarmonic.frequency.setValueAtTime(baseFreq * 2.6, time);
-    subHarmonic.frequency.exponentialRampToValueAtTime(baseFreq, time + 0.042);
+    osc.frequency.setValueAtTime(baseFreq * 2.5, time);
+    osc.frequency.exponentialRampToValueAtTime(baseFreq, time + 0.04);
+    subHarmonic.frequency.setValueAtTime(baseFreq * 2.5, time);
+    subHarmonic.frequency.exponentialRampToValueAtTime(baseFreq, time + 0.04);
 
     if (kit === 'drill') {
       osc.frequency.linearRampToValueAtTime(baseFreq * 1.335, time + 0.24);
@@ -222,15 +222,15 @@ export function triggerDrumHit(
     }
 
     const harmGain = ctx.createGain();
-    harmGain.gain.setValueAtTime(0.24, time);
+    harmGain.gain.setValueAtTime(0.2, time);
 
-    shaper.curve = getSaturationCurve(kit === 'trap' || kit === 'drill' ? 11 : 6);
+    shaper.curve = getSaturationCurve(kit === 'trap' || kit === 'drill' ? 5 : 3.5);
     lp.type = 'lowpass';
-    lp.frequency.setValueAtTime(kit === 'trap' || kit === 'drill' ? 480 : 340, time);
+    lp.frequency.setValueAtTime(kit === 'trap' || kit === 'drill' ? 420 : 300, time);
 
     g.gain.setValueAtTime(0.001, time);
-    g.gain.linearRampToValueAtTime(0.95, time + 0.004);
-    g.gain.exponentialRampToValueAtTime(0.001, time + 0.56);
+    g.gain.linearRampToValueAtTime(0.60, time + 0.005);
+    g.gain.exponentialRampToValueAtTime(0.001, time + 0.52);
 
     osc.connect(shaper);
     subHarmonic.connect(harmGain);
@@ -241,13 +241,13 @@ export function triggerDrumHit(
 
     osc.start(time);
     subHarmonic.start(time);
-    osc.stop(time + 0.6);
-    subHarmonic.stop(time + 0.6);
+    osc.stop(time + 0.56);
+    subHarmonic.stop(time + 0.56);
     return;
   }
 
   if (row === 'logdrum') {
-    // Authentic South African Amapiano Log Drum: woody mallet knock + warm resonant mid-sub body
+    // Authentic South African Amapiano Log Drum: woody mallet knock + clean resonant mid-sub body
     const body = ctx.createOscillator();
     const knock = ctx.createOscillator();
     const lp = ctx.createBiquadFilter();
@@ -256,7 +256,7 @@ export function triggerDrumHit(
 
     const baseHz = kit === 'amapiano' ? 69.3 : kit === 'afrobeats' ? 73.4 : 65.4;
     body.type = 'triangle';
-    body.frequency.setValueAtTime(baseHz * 3.8, time);
+    body.frequency.setValueAtTime(baseHz * 3.6, time);
     body.frequency.exponentialRampToValueAtTime(baseHz, time + 0.036);
 
     knock.type = 'sine';
@@ -264,19 +264,19 @@ export function triggerDrumHit(
     knock.frequency.exponentialRampToValueAtTime(baseHz * 2.0, time + 0.028);
 
     const knockGain = ctx.createGain();
-    knockGain.gain.setValueAtTime(0.55, time);
+    knockGain.gain.setValueAtTime(0.38, time);
     knockGain.gain.exponentialRampToValueAtTime(0.001, time + 0.06);
 
     lp.type = 'lowpass';
-    lp.frequency.setValueAtTime(520, time);
-    lp.frequency.exponentialRampToValueAtTime(190, time + 0.16);
-    lp.Q.value = 2.6;
+    lp.frequency.setValueAtTime(500, time);
+    lp.frequency.exponentialRampToValueAtTime(185, time + 0.16);
+    lp.Q.value = 2.2;
 
-    shaper.curve = getSaturationCurve(4);
+    shaper.curve = getSaturationCurve(2.8);
 
     g.gain.setValueAtTime(0.001, time);
-    g.gain.linearRampToValueAtTime(1.0, time + 0.003);
-    g.gain.exponentialRampToValueAtTime(0.001, time + 0.34);
+    g.gain.linearRampToValueAtTime(0.62, time + 0.004);
+    g.gain.exponentialRampToValueAtTime(0.001, time + 0.32);
 
     body.connect(lp);
     knock.connect(knockGain);
@@ -287,7 +287,7 @@ export function triggerDrumHit(
 
     body.start(time);
     knock.start(time);
-    body.stop(time + 0.36);
+    body.stop(time + 0.34);
     knock.stop(time + 0.08);
     return;
   }
@@ -306,7 +306,7 @@ export function triggerDrumHit(
     hp.frequency.setValueAtTime(900, time);
 
     const ng = ctx.createGain();
-    ng.gain.setValueAtTime(0.8, time);
+    ng.gain.setValueAtTime(0.52, time);
     ng.gain.exponentialRampToValueAtTime(0.001, time + 0.16);
 
     noise.connect(hp);
@@ -321,7 +321,7 @@ export function triggerDrumHit(
     body.type = 'triangle';
     body.frequency.setValueAtTime(215, time);
     body.frequency.exponentialRampToValueAtTime(118, time + 0.075);
-    bg.gain.setValueAtTime(0.55, time);
+    bg.gain.setValueAtTime(0.36, time);
     bg.gain.exponentialRampToValueAtTime(0.001, time + 0.105);
     body.connect(bg);
     bg.connect(out);
@@ -340,7 +340,7 @@ export function triggerDrumHit(
 
     const g = ctx.createGain();
     const dur = kit === 'trap' || kit === 'drill' ? 0.055 : 0.078;
-    g.gain.setValueAtTime(0.42, time);
+    g.gain.setValueAtTime(0.28, time);
     g.gain.exponentialRampToValueAtTime(0.001, time + dur);
 
     noise.connect(hp);
@@ -356,7 +356,7 @@ export function triggerDrumHit(
     metal.frequency.setValueAtTime(6420, time);
     metalHp.type = 'highpass';
     metalHp.frequency.setValueAtTime(7500, time);
-    metalGain.gain.setValueAtTime(0.08, time);
+    metalGain.gain.setValueAtTime(0.055, time);
     metalGain.gain.exponentialRampToValueAtTime(0.001, time + dur * 0.7);
     metal.connect(metalHp);
     metalHp.connect(metalGain);
@@ -367,18 +367,18 @@ export function triggerDrumHit(
   }
 
   if (row === 'clap') {
-    // Thick layered 4-burst studio Clap
-    const offsets = [0, 0.01, 0.021, 0.032];
+    // Crisp layered 3-burst studio Clap
+    const offsets = [0, 0.011, 0.023];
     offsets.forEach((off, idx) => {
       const noise = ctx.createBufferSource();
       noise.buffer = getNoiseBuffer(ctx);
       const bp = ctx.createBiquadFilter();
       bp.type = 'bandpass';
-      bp.frequency.setValueAtTime(idx === 3 ? 1650 : 1380, time + off);
+      bp.frequency.setValueAtTime(idx === 2 ? 1650 : 1380, time + off);
       bp.Q.value = 1.45;
       const g = ctx.createGain();
-      const tail = idx === 3 ? 0.16 : 0.028;
-      g.gain.setValueAtTime(idx === 3 ? 0.5 : 0.42, time + off);
+      const tail = idx === 2 ? 0.16 : 0.028;
+      g.gain.setValueAtTime(idx === 2 ? 0.34 : 0.26, time + off);
       g.gain.exponentialRampToValueAtTime(0.001, time + off + tail);
       noise.connect(bp);
       bp.connect(g);
@@ -400,7 +400,7 @@ export function triggerDrumHit(
     bp.type = 'bandpass';
     bp.frequency.setValueAtTime(1600, time);
     bp.Q.value = 2.4;
-    g.gain.setValueAtTime(0.55, time);
+    g.gain.setValueAtTime(0.36, time);
     g.gain.exponentialRampToValueAtTime(0.001, time + 0.06);
 
     osc.connect(bp);
@@ -426,7 +426,18 @@ export function triggerSynthNote(
 ): ActiveSynthVoice {
   const freq = midiToFreq(midi);
   const voiceGain = ctx.createGain();
-  voiceGain.connect(dest);
+
+  // High-pass non-sub presets at 90Hz so piano/synth chords never clash with kick, 808, or song bass
+  if (preset !== '808-sub') {
+    const subCut = ctx.createBiquadFilter();
+    subCut.type = 'highpass';
+    subCut.frequency.value = 90;
+    subCut.Q.value = 0.707;
+    voiceGain.connect(subCut);
+    subCut.connect(dest);
+  } else {
+    voiceGain.connect(dest);
+  }
 
   const oscs: OscillatorNode[] = [];
   let releaseDur = 0.25;
@@ -440,12 +451,12 @@ export function triggerSynthNote(
     osc1.frequency.setValueAtTime(freq, startTime);
     osc2.frequency.setValueAtTime(freq * 2, startTime);
     const osc2Gain = ctx.createGain();
-    osc2Gain.gain.setValueAtTime(0.18, startTime);
+    osc2Gain.gain.setValueAtTime(0.16, startTime);
     osc2Gain.gain.exponentialRampToValueAtTime(0.02, startTime + 0.4);
 
     filter.type = 'lowpass';
-    filter.frequency.setValueAtTime(Math.min(12000, freq * 8), startTime);
-    filter.frequency.exponentialRampToValueAtTime(Math.max(400, freq * 2.5), startTime + 0.5);
+    filter.frequency.setValueAtTime(Math.min(11000, freq * 7.5), startTime);
+    filter.frequency.exponentialRampToValueAtTime(Math.max(400, freq * 2.4), startTime + 0.5);
 
     osc1.connect(filter);
     osc2.connect(osc2Gain);
@@ -453,13 +464,13 @@ export function triggerSynthNote(
     filter.connect(voiceGain);
 
     voiceGain.gain.setValueAtTime(0.001, startTime);
-    voiceGain.gain.linearRampToValueAtTime(0.42 * velocity, startTime + 0.008);
-    voiceGain.gain.exponentialRampToValueAtTime(0.16 * velocity, startTime + 0.6);
+    voiceGain.gain.linearRampToValueAtTime(0.28 * velocity, startTime + 0.008);
+    voiceGain.gain.exponentialRampToValueAtTime(0.11 * velocity, startTime + 0.6);
 
     osc1.start(startTime);
     osc2.start(startTime);
     oscs.push(osc1, osc2);
-    releaseDur = 0.3;
+    releaseDur = 0.28;
   } else if (preset === 'rhodes') {
     const carrier = ctx.createOscillator();
     const mod = ctx.createOscillator();
@@ -469,7 +480,7 @@ export function triggerSynthNote(
     carrier.frequency.setValueAtTime(freq, startTime);
     mod.frequency.setValueAtTime(freq * 7, startTime);
 
-    modGain.gain.setValueAtTime(freq * 1.4, startTime);
+    modGain.gain.setValueAtTime(freq * 1.25, startTime);
     modGain.gain.exponentialRampToValueAtTime(1, startTime + 0.16);
 
     mod.connect(modGain);
@@ -477,23 +488,23 @@ export function triggerSynthNote(
     carrier.connect(voiceGain);
 
     voiceGain.gain.setValueAtTime(0.001, startTime);
-    voiceGain.gain.linearRampToValueAtTime(0.42 * velocity, startTime + 0.006);
-    voiceGain.gain.exponentialRampToValueAtTime(0.15 * velocity, startTime + 0.8);
+    voiceGain.gain.linearRampToValueAtTime(0.28 * velocity, startTime + 0.006);
+    voiceGain.gain.exponentialRampToValueAtTime(0.1 * velocity, startTime + 0.8);
 
     carrier.start(startTime);
     mod.start(startTime);
     oscs.push(carrier, mod);
-    releaseDur = 0.35;
+    releaseDur = 0.32;
   } else if (preset === '808-sub') {
     const osc = ctx.createOscillator();
     osc.type = 'sine';
-    osc.frequency.setValueAtTime(freq * 1.5, startTime);
+    osc.frequency.setValueAtTime(freq * 1.45, startTime);
     osc.frequency.exponentialRampToValueAtTime(freq, startTime + 0.04);
     osc.connect(voiceGain);
 
     voiceGain.gain.setValueAtTime(0.001, startTime);
-    voiceGain.gain.linearRampToValueAtTime(0.62 * velocity, startTime + 0.005);
-    voiceGain.gain.exponentialRampToValueAtTime(0.32 * velocity, startTime + 0.45);
+    voiceGain.gain.linearRampToValueAtTime(0.42 * velocity, startTime + 0.005);
+    voiceGain.gain.exponentialRampToValueAtTime(0.22 * velocity, startTime + 0.45);
     osc.start(startTime);
     oscs.push(osc);
     releaseDur = 0.18;
@@ -501,11 +512,35 @@ export function triggerSynthNote(
     const filter = ctx.createBiquadFilter();
     filter.type = 'lowpass';
     filter.frequency.setValueAtTime(600, startTime);
-    filter.frequency.linearRampToValueAtTime(2600, startTime + 0.6);
-    filter.Q.value = 1.4;
+    filter.frequency.linearRampToValueAtTime(2400, startTime + 0.6);
+    filter.Q.value = 1.2;
     filter.connect(voiceGain);
 
     [-7, 0, 7].forEach((detune) => {
+      const osc = ctx.createOscillator();
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(freq, startTime);
+      osc.detune.setValueAtTime(detune, startTime);
+      const g = ctx.createGain();
+      g.gain.value = 0.14;
+      osc.connect(g);
+      g.connect(filter);
+      osc.start(startTime);
+      oscs.push(osc);
+    });
+
+    voiceGain.gain.setValueAtTime(0.001, startTime);
+    voiceGain.gain.linearRampToValueAtTime(0.2 * velocity, startTime + 0.18);
+    releaseDur = 0.5;
+  } else {
+    // lead-synth
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(4000, startTime);
+    filter.Q.value = 2.6;
+    filter.connect(voiceGain);
+
+    [-5, 5].forEach((detune) => {
       const osc = ctx.createOscillator();
       osc.type = 'sawtooth';
       osc.frequency.setValueAtTime(freq, startTime);
@@ -519,31 +554,7 @@ export function triggerSynthNote(
     });
 
     voiceGain.gain.setValueAtTime(0.001, startTime);
-    voiceGain.gain.linearRampToValueAtTime(0.32 * velocity, startTime + 0.18);
-    releaseDur = 0.55;
-  } else {
-    // lead-synth
-    const filter = ctx.createBiquadFilter();
-    filter.type = 'lowpass';
-    filter.frequency.setValueAtTime(4200, startTime);
-    filter.Q.value = 3.2;
-    filter.connect(voiceGain);
-
-    [-5, 5].forEach((detune) => {
-      const osc = ctx.createOscillator();
-      osc.type = 'sawtooth';
-      osc.frequency.setValueAtTime(freq, startTime);
-      osc.detune.setValueAtTime(detune, startTime);
-      const g = ctx.createGain();
-      g.gain.value = 0.22;
-      osc.connect(g);
-      g.connect(filter);
-      osc.start(startTime);
-      oscs.push(osc);
-    });
-
-    voiceGain.gain.setValueAtTime(0.001, startTime);
-    voiceGain.gain.linearRampToValueAtTime(0.36 * velocity, startTime + 0.015);
+    voiceGain.gain.linearRampToValueAtTime(0.24 * velocity, startTime + 0.015);
     releaseDur = 0.2;
   }
 
