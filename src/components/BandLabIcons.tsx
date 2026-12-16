@@ -1,5 +1,5 @@
 import React from 'react';
-import { AudioLines, Disc, Drum, Mic, Music2, Waves } from 'lucide-react';
+import { AudioLines, Disc, Mic, Music2, Waves } from 'lucide-react';
 import { SixStemId } from '../audio/stemAnalyzer';
 import { TrackType } from '../types/studio';
 
@@ -68,6 +68,86 @@ export const DrumPadsGridIcon: React.FC<React.SVGProps<SVGSVGElement>> = ({ clas
   </svg>
 );
 
+export const DrumMachineBoxIcon: React.FC<React.SVGProps<SVGSVGElement>> = ({ className = 'w-4 h-4', ...props }) => (
+  <svg
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth={1.85}
+    strokeLinecap="round"
+    strokeLinejoin="round"
+    className={className}
+    aria-hidden="true"
+    {...props}
+  >
+    <rect x="3.5" y="4" width="17" height="16" rx="2.8" />
+    <path d="M7 8.5h10" />
+    <circle cx="7.5" cy="12.75" r="1" fill="currentColor" stroke="none" />
+    <circle cx="12" cy="12.75" r="1" fill="currentColor" stroke="none" />
+    <circle cx="16.5" cy="12.75" r="1" fill="currentColor" stroke="none" />
+    <circle cx="7.5" cy="16.25" r="1" fill="currentColor" stroke="none" />
+    <circle cx="12" cy="16.25" r="1" fill="currentColor" stroke="none" />
+    <circle cx="16.5" cy="16.25" r="1" fill="currentColor" stroke="none" />
+  </svg>
+);
+
+export const LooperDotsIcon: React.FC<React.SVGProps<SVGSVGElement>> = ({ className = 'w-4 h-4', ...props }) => (
+  <svg
+    viewBox="0 0 24 24"
+    fill="currentColor"
+    className={className}
+    aria-hidden="true"
+    {...props}
+  >
+    <circle cx="6.5" cy="6.5" r="1.9" />
+    <circle cx="12" cy="6.5" r="1.9" />
+    <circle cx="17.5" cy="6.5" r="1.9" />
+    <circle cx="6.5" cy="12" r="1.9" />
+    <circle cx="12" cy="12" r="1.9" />
+    <circle cx="17.5" cy="12" r="1.9" />
+    <circle cx="6.5" cy="17.5" r="1.9" />
+    <circle cx="12" cy="17.5" r="1.9" />
+    <circle cx="17.5" cy="17.5" r="1.9" />
+  </svg>
+);
+
+export const GuitarNeckIcon: React.FC<React.SVGProps<SVGSVGElement>> = ({ className = 'w-4 h-4', ...props }) => (
+  <svg
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth={1.85}
+    strokeLinecap="round"
+    strokeLinejoin="round"
+    className={className}
+    aria-hidden="true"
+    {...props}
+  >
+    <path d="M16.5 4.5l3 3-2.4 2.4-3-3 2.4-2.4Z" />
+    <path d="M14.1 6.9L7.6 13.4a4.2 4.2 0 1 0 5.9 5.9l6.5-6.5" />
+    <circle cx="9.6" cy="16.4" r="1.25" fill="currentColor" stroke="none" />
+  </svg>
+);
+
+export const SamplerWaveIcon: React.FC<React.SVGProps<SVGSVGElement>> = ({ className = 'w-4 h-4', ...props }) => (
+  <svg
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth={2.1}
+    strokeLinecap="round"
+    className={className}
+    aria-hidden="true"
+    {...props}
+  >
+    <path d="M4.5 10v4" />
+    <path d="M8 7.5v9" />
+    <path d="M12 4.5v15" />
+    <path d="M16 7.5v9" />
+    <path d="M19.5 10v4" />
+  </svg>
+);
+
 export const PianoKeysIcon: React.FC<React.SVGProps<SVGSVGElement>> = ({ className = 'w-4 h-4', ...props }) => (
   <svg
     viewBox="0 0 24 24"
@@ -125,20 +205,28 @@ export const AutoPitchWaveIcon: React.FC<React.SVGProps<SVGSVGElement>> = ({ cla
   </svg>
 );
 
+const DEFAULT_BADGE_COLORS: Record<TrackType, string> = {
+  mic: '#F12C4C',
+  drums: '#FF6D00',
+  synth: '#00C853',
+  audio: '#9333EA',
+};
+
 export const StudioTrackBadge: React.FC<{
   type: TrackType;
   color: string;
   size?: 'sm' | 'md';
 }> = ({ type, color, size = 'md' }) => {
-  const boxClass = size === 'sm' ? 'w-6 h-6 rounded-lg' : 'w-7 h-7 rounded-lg';
-  const iconClass = size === 'sm' ? 'w-3.5 h-3.5' : 'w-4 h-4';
+  const boxClass = size === 'sm' ? 'w-6 h-6 rounded-full' : 'w-7 h-7 rounded-full';
+  const iconClass = size === 'sm' ? 'w-3.5 h-3.5' : 'w-3.5 h-3.5';
+  const fillBg = color || DEFAULT_BADGE_COLORS[type];
 
   const renderIcon = () => {
     switch (type) {
       case 'mic':
         return <Mic className={iconClass} />;
       case 'drums':
-        return <DrumPadsGridIcon className={iconClass} />;
+        return <DrumMachineBoxIcon className={iconClass} />;
       case 'synth':
         return <PianoKeysIcon className={iconClass} />;
       default:
@@ -148,12 +236,10 @@ export const StudioTrackBadge: React.FC<{
 
   return (
     <span
-      className={`${boxClass} shrink-0 inline-flex items-center justify-center border`}
+      className={`${boxClass} shrink-0 inline-flex items-center justify-center text-white`}
       style={{
-        color,
-        backgroundColor: `${color}1F`,
-        borderColor: `${color}55`,
-        boxShadow: `0 0 10px ${color}26`,
+        backgroundColor: fillBg,
+        boxShadow: `0 2px 10px ${fillBg}4D`,
       }}
       aria-hidden="true"
     >
@@ -173,7 +259,7 @@ export const StemChannelBadge: React.FC<{
       case 'bass':
         return <Waves className="w-4 h-4" />;
       case 'drums':
-        return <Drum className="w-4 h-4" />;
+        return <DrumMachineBoxIcon className="w-4 h-4" />;
       case 'melody':
         return <PianoKeysIcon className="w-4 h-4" />;
       case 'percussion':
@@ -186,12 +272,10 @@ export const StemChannelBadge: React.FC<{
 
   return (
     <span
-      className="w-8 h-8 rounded-xl shrink-0 inline-flex items-center justify-center border"
+      className="w-8 h-8 rounded-full shrink-0 inline-flex items-center justify-center text-white"
       style={{
-        color,
-        backgroundColor: `${color}1F`,
-        borderColor: `${color}50`,
-        boxShadow: `0 0 12px ${color}24`,
+        backgroundColor: color,
+        boxShadow: `0 2px 12px ${color}45`,
       }}
       aria-hidden="true"
     >
