@@ -141,6 +141,27 @@ function mergeProjects(...lists: StudioProject[][]): StudioProject[] {
   return Array.from(byId.values()).sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
 }
 
+function getProjectFingerprint(proj: StudioProject): string {
+  try {
+    return JSON.stringify({
+      name: proj.name,
+      bpm: proj.bpm,
+      musicalKey: proj.musicalKey,
+      musicalScale: proj.musicalScale,
+      loopEnabled: proj.loopEnabled,
+      loopStartBar: proj.loopStartBar,
+      loopEndBar: proj.loopEndBar,
+      metronomeEnabled: proj.metronomeEnabled,
+      micLatencyMs: proj.micLatencyMs,
+      tracks: proj.tracks,
+      mastering: proj.mastering,
+      stemData: proj.stemData,
+    });
+  } catch {
+    return String(proj.updatedAt || '');
+  }
+}
+
 export default function App() {
   const { user, authReady, profileReady } = useAuth();
   const [activeMode, setActiveMode] = useState<StudioMode>('projects');
@@ -150,10 +171,15 @@ export default function App() {
   const [activeProject, setActiveProject] = useState<StudioProject>(
     () => loadActiveSessionSnapshot() || createStarterProject()
   );
+  const [savedFingerprint, setSavedFingerprint] = useState<string>(() => {
+    const match = vaultProjects.find((p) => p.id === activeProject.id);
+    return match ? getProjectFingerprint(match) : '';
+  });
   const [isAudioHydrating, setIsAudioHydrating] = useState<boolean>(true);
   const [isSyncingCloud, setIsSyncingCloud] = useState<boolean>(false);
   const [audioHydrationTick, setAudioHydrationTick] = useState<number>(0);
   const [saveModalOpen, setSaveModalOpen] = useState(false);
+  const [saveModalMode, setSaveModalMode] = useState<'save' | 'save-as'>('save-as');
   const [justSaved, setJustSaved] = useState(false);
   const [isAppHidden, setIsAppHidden] = useState(
     () => typeof document !== 'undefined' && document.hidden
@@ -452,24 +478,39 @@ export default function App() {
         const merged = mergeProjects(localProjects, dbProjects);
         setVaultProjects(merged);
 
+        const preHydrateFp = getProjectFingerprint(activeProjectRef.current);
+        const matchingVault = merged.find((p) => p.id === activeProjectRef.current.id);
+        const wasCleanWithVault =
+          Boolean(matchingVault) && getProjectFingerprint(matchingVault!) === preHydrateFp;
+
         await ensureProjectAudioHydrated(activeProjectRef.current);
         if (cancelled) return;
 
-        setActiveProject((prev) => ({
-          ...prev,
-          tracks: prev.tracks.map((tr) => ({
-            ...tr,
-            clips: tr.clips.map((c) => {
-              if (c.peaks.length === 0 && c.audioBlobId) {
-                const buf = audioBufferMap.current.get(c.audioBlobId);
-                if (buf) {
-                  return { ...c, peaks: computeWaveformPeaks(buf, 120) };
+        let hydratedNext: StudioProject | null = null;
+        setActiveProject((prev) => {
+          const next = {
+            ...prev,
+            tracks: prev.tracks.map((tr) => ({
+              ...tr,
+              clips: tr.clips.map((c) => {
+                if (c.peaks.length === 0 && c.audioBlobId) {
+                  const buf = audioBufferMap.current.get(c.audioBlobId);
+                  if (buf) {
+                    return { ...c, peaks: computeWaveformPeaks(buf, 120) };
+                  }
                 }
-              }
-              return c;
-            }),
-          })),
-        }));
+                return c;
+              }),
+            })),
+          };
+          hydratedNext = next;
+          return next;
+        });
+        if (wasCleanWithVault && hydratedNext) {
+          setSavedFingerprint(getProjectFingerprint(hydratedNext));
+        } else if (matchingVault) {
+          setSavedFingerprint((curr) => curr || getProjectFingerprint(matchingVault));
+        }
         setAudioHydrationTick((n) => n + 1);
       } finally {
         if (!cancelled) {
@@ -581,6 +622,7 @@ export default function App() {
 
       activeProjectRef.current = fullProjectToSave;
       setActiveProject(fullProjectToSave);
+      setSavedFingerprint(getProjectFingerprint(fullProjectToSave));
       saveActiveSessionSnapshot(fullProjectToSave);
 
       let syncedCloud = false;
@@ -598,16 +640,26 @@ export default function App() {
 
       if (dbSavedOk || vaultOk || syncedCloud) {
         triggerJustSavedBadge();
-        showVaultToast(
-          syncedCloud
-            ? `✓ Saved "${fullProjectToSave.name}" to InfinityProjectsDB & Google Cloud.`
-            : audioSavedOk && dbSavedOk
-            ? `✓ Saved "${fullProjectToSave.name}" with full audio to Projects.`
-            : `✓ Saved "${fullProjectToSave.name}" to Projects.`
-        );
+        const clipCount = fullProjectToSave.tracks.reduce((acc, tr) => acc + tr.clips.length, 0);
+        const vocalTakeCount = fullProjectToSave.tracks
+          .filter((tr) => tr.type === 'mic')
+          .reduce((acc, tr) => acc + tr.clips.filter((c) => Boolean(c.audioBlobId)).length, 0);
+        const hasStem = Boolean(fullProjectToSave.stemData?.audioBlobId);
+        const contentParts = [
+          `${fullProjectToSave.tracks.length} tracks`,
+          vocalTakeCount > 0 ? `${vocalTakeCount} vocal take${vocalTakeCount === 1 ? '' : 's'}` : `${clipCount} clip${clipCount === 1 ? '' : 's'}`,
+          hasStem ? 'Stems & EQ' : 'Beats & EQ',
+        ];
+        const summary = contentParts.join(' · ');
+        const destination = syncedCloud
+          ? 'Projects & Google Cloud'
+          : audioSavedOk && dbSavedOk
+          ? 'Projects (full audio)'
+          : 'Projects';
+        showVaultToast(`✓ Saved "${fullProjectToSave.name}" (${summary}) to ${destination}.`);
         void sendStudioNotification(
           'Project Saved',
-          `Project Saved: ${fullProjectToSave.name} is safely stored.`,
+          `Saved ${fullProjectToSave.name} (${summary}).`,
           `project-saved-${fullProjectToSave.id}`
         );
       } else {
@@ -620,6 +672,11 @@ export default function App() {
   const handleQuickSaveProject = useCallback(() => {
     void persistProjectToVault(activeProjectRef.current.name, false);
   }, [persistProjectToVault]);
+
+  const openSaveAsModal = useCallback(() => {
+    setSaveModalMode('save-as');
+    setSaveModalOpen(true);
+  }, []);
 
   const handleConfirmSaveProject = useCallback(
     (projectName: string, saveAsNewCopy: boolean) => {
@@ -636,6 +693,7 @@ export default function App() {
     const fresh = createBlankUserProject(`New Track ${String(num).padStart(2, '0')}`);
     activeProjectRef.current = fresh;
     setActiveProject(fresh);
+    setSavedFingerprint('');
     saveActiveSessionSnapshot(fresh);
     setActiveMode('studio');
     showVaultToast(`Started "${fresh.name}" — record vocals, build beats, or import audio.`);
@@ -666,6 +724,7 @@ export default function App() {
 
       activeProjectRef.current = restored;
       setActiveProject(restored);
+      setSavedFingerprint(getProjectFingerprint(restored));
       saveActiveSessionSnapshot(restored);
       setAudioHydrationTick((n) => n + 1);
       setActiveMode('studio');
@@ -707,6 +766,9 @@ export default function App() {
       setActiveProject((prev) => {
         const updated =
           prev.id === id ? { ...prev, name: trimmed, updatedAt: Date.now() } : prev;
+        if (prev.id === id && savedFingerprint === getProjectFingerprint(prev)) {
+          setSavedFingerprint(getProjectFingerprint(updated));
+        }
         activeProjectRef.current = updated;
         return updated;
       });
@@ -715,7 +777,7 @@ export default function App() {
       }
       showVaultToast(`Renamed project to "${trimmed}".`);
     },
-    [profileReady, showVaultToast, user]
+    [profileReady, savedFingerprint, showVaultToast, user]
   );
 
   const handleDeleteVaultProject = useCallback(
@@ -760,7 +822,7 @@ export default function App() {
 
       const rendered =
         useStemExport && stemBuf
-          ? await renderStemMixdown(target, stemBuf)
+          ? await renderStemMixdown(target, stemBuf, audioBufferMap.current)
           : await renderProjectMixdown(target, audioBufferMap.current);
 
       const wavBlob = encodeAudioBufferToWav(rendered);
@@ -1043,6 +1105,8 @@ export default function App() {
     !miniSnapshot.dismissed;
 
   const isActiveInVault = vaultProjects.some((p) => p.id === activeProject.id);
+  const hasUnsavedChanges =
+    !isActiveInVault || getProjectFingerprint(activeProject) !== savedFingerprint;
 
   return (
     <div className="min-h-screen w-full max-w-full overflow-x-clip bg-[#040406] text-zinc-100 flex flex-col relative">
@@ -1054,12 +1118,14 @@ export default function App() {
         vaultCount={vaultProjects.length}
         isExporting={isExportingDrawer}
         justSaved={justSaved}
+        hasUnsavedChanges={hasUnsavedChanges}
         notificationsEnabled={notificationsEnabled}
         notificationPermission={notificationPermission}
         notificationFeedback={notificationFeedback}
         onChangeMode={handleChangeMode}
         onNewProject={handleNewProject}
         onSaveProjectClick={handleQuickSaveProject}
+        onOpenSaveAsModal={openSaveAsModal}
         onToggleNotifications={toggleNotifications}
         onTestNotification={triggerTestNotification}
         onImportAudioClick={() => quickImportInputRef.current?.click()}
@@ -1097,14 +1163,14 @@ export default function App() {
         <div className={activeMode === 'studio' ? 'flex-1 flex flex-col min-w-0' : 'hidden'}>
           <StudioView
             project={activeProject}
-            saveStatus="saved"
+            saveStatus={hasUnsavedChanges ? 'unsaved' : 'saved'}
             justSaved={justSaved}
             audioBufferMap={audioBufferMap}
             audioHydrationTick={audioHydrationTick}
             sharedTracks={sharedTracks}
             isVisible={activeMode === 'studio' && !isAppHidden}
             onSaveChanges={handleQuickSaveProject}
-            onOpenSaveModal={() => setSaveModalOpen(true)}
+            onOpenSaveModal={openSaveAsModal}
             onResolveSharedBuffer={resolveSharedBuffer}
             onUpdateProject={handleUpdateProject}
             onRegisterAudioFile={registerAudioFileToLibrary}
@@ -1135,10 +1201,12 @@ export default function App() {
             onResolveSharedBuffer={resolveSharedBuffer}
             isVisible={activeMode === 'stems' && !isAppHidden}
             justSaved={justSaved}
+            hasUnsavedChanges={hasUnsavedChanges}
             onSaveChanges={handleQuickSaveProject}
-            onOpenSaveModal={() => setSaveModalOpen(true)}
+            onOpenSaveModal={openSaveAsModal}
             onUpdateProject={handleUpdateProject}
             onRegisterAudioFile={registerAudioFileToLibrary}
+            onRegisterRecordedBuffer={registerRecordedAudioBuffer}
             onExplodeStemsToStudio={handleExplodeStemsToStudio}
           />
         </div>
@@ -1148,9 +1216,10 @@ export default function App() {
             vaultProjects={vaultProjects}
             activeProject={activeProject}
             justSaved={justSaved}
+            hasUnsavedChanges={hasUnsavedChanges}
             isSyncingCloud={isSyncingCloud}
             onSaveNow={handleQuickSaveProject}
-            onOpenSaveModal={() => setSaveModalOpen(true)}
+            onOpenSaveModal={openSaveAsModal}
             onNewProject={handleNewProject}
             onOpenStudio={() => setActiveMode('studio')}
             onImportAudioClick={() => quickImportInputRef.current?.click()}
@@ -1174,6 +1243,7 @@ export default function App() {
 
       <SaveProjectModal
         isOpen={saveModalOpen}
+        mode={saveModalMode}
         project={activeProject}
         isAlreadyInVault={isActiveInVault}
         isSignedIn={Boolean(user)}

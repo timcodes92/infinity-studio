@@ -57,7 +57,7 @@ import { VocalFxRack } from './VocalFxRack';
 
 interface StudioViewProps {
   project: StudioProject;
-  saveStatus: 'saved' | 'saving';
+  saveStatus: 'saved' | 'unsaved' | 'saving';
   justSaved?: boolean;
   audioBufferMap: React.MutableRefObject<Map<string, AudioBuffer>>;
   audioHydrationTick?: number;

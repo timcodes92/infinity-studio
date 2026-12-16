@@ -192,11 +192,31 @@ export async function renderProjectMixdown(
 
 export async function renderStemMixdown(
   project: StudioProject,
-  sourceBuffer: AudioBuffer
+  sourceBuffer: AudioBuffer,
+  audioBufferMap?: Map<string, AudioBuffer>
 ): Promise<AudioBuffer> {
   const sampleRate = sourceBuffer.sampleRate || 44100;
   const speed = Math.max(0.5, Math.min(1.5, project.stemData.playbackSpeed ?? 1));
-  const totalSec = Math.min(600, sourceBuffer.duration / speed + 0.5);
+  let maxEndSec = sourceBuffer.duration / speed;
+
+  const micTracks = audioBufferMap
+    ? project.tracks.filter((tr) => tr.type === 'mic' && !tr.muted && tr.clips.length > 0)
+    : [];
+
+  if (audioBufferMap) {
+    micTracks.forEach((tr) => {
+      tr.clips.forEach((clip) => {
+        if (!clip.audioBlobId) return;
+        const buf = audioBufferMap.get(clip.audioBlobId);
+        if (!buf) return;
+        const dur = clip.durationSec > 0 ? clip.durationSec : buf.duration;
+        const endSec = Math.max(0, clip.startSec) / speed + dur / speed;
+        if (endSec > maxEndSec) maxEndSec = endSec;
+      });
+    });
+  }
+
+  const totalSec = Math.min(600, maxEndSec + 0.5);
   const offline = new OfflineAudioContext(2, Math.ceil(totalSec * sampleRate), sampleRate);
 
   const graph = buildSixStemGraph(offline, null);
@@ -236,5 +256,28 @@ export async function renderStemMixdown(
   mastering.output.connect(offline.destination);
 
   src.start(0);
+
+  if (audioBufferMap) {
+    micTracks.forEach((tr) => {
+      const vocalGain = offline.createGain();
+      vocalGain.gain.value = tr.volume * CHANNEL_HEADROOM_GAIN;
+      vocalGain.connect(mastering.input);
+
+      tr.clips.forEach((clip) => {
+        if (!clip.audioBlobId) return;
+        const buf = audioBufferMap.get(clip.audioBlobId);
+        if (!buf || buf.duration <= 0.02) return;
+        const vSrc = offline.createBufferSource();
+        vSrc.buffer = buf;
+        vSrc.playbackRate.value = speed;
+        vSrc.connect(vocalGain);
+        const maxBufOffset = Math.max(0, buf.duration - 0.015);
+        const playOffset = Math.max(0, Math.min(maxBufOffset, clip.offsetSec));
+        const playDur = Math.max(0.01, Math.min(clip.durationSec || buf.duration, buf.duration - playOffset));
+        vSrc.start(Math.max(0, clip.startSec) / speed, playOffset, playDur);
+      });
+    });
+  }
+
   return offline.startRendering();
 }

@@ -35,12 +35,14 @@ interface HeaderProps {
   vaultCount: number;
   isExporting?: boolean;
   justSaved?: boolean;
+  hasUnsavedChanges?: boolean;
   notificationsEnabled: boolean;
   notificationPermission: StudioNotificationPermission;
   notificationFeedback: string | null;
   onChangeMode: (mode: StudioMode) => void;
   onNewProject: () => void;
   onSaveProjectClick: () => void;
+  onOpenSaveAsModal?: () => void;
   onToggleNotifications: () => Promise<void>;
   onTestNotification: () => Promise<void>;
   onImportAudioClick: () => void;
@@ -55,12 +57,14 @@ export const Header: React.FC<HeaderProps> = ({
   vaultCount,
   isExporting = false,
   justSaved = false,
+  hasUnsavedChanges = false,
   notificationsEnabled,
   notificationPermission,
   notificationFeedback,
   onChangeMode,
   onNewProject,
   onSaveProjectClick,
+  onOpenSaveAsModal,
   onToggleNotifications,
   onTestNotification,
   onImportAudioClick,
@@ -183,6 +187,7 @@ export const Header: React.FC<HeaderProps> = ({
             <button
               type="button"
               onClick={onSaveProjectClick}
+              title={`Save all tracks, recordings, stems & EQ into "${projectName}"`}
               className={`h-8 sm:h-9 px-3 sm:px-3.5 rounded-lg text-xs font-bold whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
                 justSaved
                   ? 'bg-emerald-500 text-black'
@@ -197,7 +202,7 @@ export const Header: React.FC<HeaderProps> = ({
               ) : (
                 <>
                   <BookmarkPlus className="w-3.5 h-3.5" />
-                  <span>{activeMode === 'projects' ? 'Save' : 'Save Project'}</span>
+                  <span>{hasUnsavedChanges ? 'Save Changes' : 'Save Project'}</span>
                 </>
               )}
             </button>
@@ -412,11 +417,31 @@ export const Header: React.FC<HeaderProps> = ({
               <button
                 type="button"
                 onClick={() => navigateAndClose(onSaveProjectClick)}
-                className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl bg-[#16161C] border border-[#26262E] hover:border-[#F12C4C]/50 text-zinc-100 flex items-center gap-3 text-left text-sm font-semibold cursor-pointer transition-colors"
+                className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl bg-[#16161C] border border-[#26262E] hover:border-[#F12C4C]/50 text-zinc-100 flex items-center justify-between gap-2 text-left text-sm font-semibold cursor-pointer transition-colors"
               >
-                <BookmarkPlus className="w-4 h-4 text-[#F12C4C] shrink-0" />
-                <span>{justSaved ? 'Saved!' : 'Save Current Project'}</span>
+                <span className="flex items-center gap-3 min-w-0">
+                  <BookmarkPlus className="w-4 h-4 text-[#F12C4C] shrink-0" />
+                  <span className="truncate">
+                    {justSaved ? 'Saved!' : `Save "${projectName}"`}
+                  </span>
+                </span>
+                {hasUnsavedChanges && !justSaved && (
+                  <span className="text-[10px] font-mono-tabular text-amber-400 shrink-0">
+                    Unsaved
+                  </span>
+                )}
               </button>
+
+              {onOpenSaveAsModal && (
+                <button
+                  type="button"
+                  onClick={() => navigateAndClose(onOpenSaveAsModal)}
+                  className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl bg-[#16161C] border border-[#26262E] hover:border-[#00E5FF]/50 text-zinc-100 flex items-center gap-3 text-left text-sm font-semibold cursor-pointer transition-colors"
+                >
+                  <BookmarkPlus className="w-4 h-4 text-[#00E5FF] shrink-0" />
+                  <span>Save As New Copy...</span>
+                </button>
+              )}
 
               <button
                 type="button"

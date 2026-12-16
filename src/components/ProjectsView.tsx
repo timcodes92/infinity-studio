@@ -28,6 +28,7 @@ interface ProjectsViewProps {
   vaultProjects: StudioProject[];
   activeProject: StudioProject;
   justSaved?: boolean;
+  hasUnsavedChanges?: boolean;
   isSyncingCloud?: boolean;
   onSaveNow: () => void;
   onOpenSaveModal: () => void;
@@ -59,6 +60,7 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
   vaultProjects,
   activeProject,
   justSaved = false,
+  hasUnsavedChanges = false,
   isSyncingCloud = false,
   onSaveNow,
   onOpenSaveModal,
@@ -203,8 +205,8 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
                   <span>·</span>
                   <span>{activeProject.tracks.length} tracks</span>
                   <span>·</span>
-                  <span className={isCurrentActiveInVault ? 'text-emerald-400' : 'text-amber-400'}>
-                    {isCurrentActiveInVault ? 'Saved in Vault' : 'Unsaved Changes'}
+                  <span className={isCurrentActiveInVault && !hasUnsavedChanges ? 'text-emerald-400' : 'text-amber-400'}>
+                    {isCurrentActiveInVault && !hasUnsavedChanges ? 'All Edits Saved' : 'Unsaved Edits'}
                   </span>
                 </div>
               </div>
@@ -214,6 +216,7 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
               <button
                 type="button"
                 onClick={onSaveNow}
+                title={`Save tracks, recordings, beats, stems & EQ into "${activeProject.name}"`}
                 className={`h-9 px-3.5 rounded-lg text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
                   justSaved
                     ? 'bg-emerald-500 text-black'
@@ -228,7 +231,7 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
                 ) : (
                   <>
                     <BookmarkPlus className="w-3.5 h-3.5" />
-                    <span>Save Project</span>
+                    <span>{isCurrentActiveInVault && hasUnsavedChanges ? 'Save Updates' : 'Save Project'}</span>
                   </>
                 )}
               </button>
@@ -236,10 +239,11 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
               <button
                 type="button"
                 onClick={onOpenSaveModal}
+                title="Save as a separate new project copy"
                 className="h-9 px-3 rounded-lg bg-[#18181D] border border-[#2D2D38] hover:border-zinc-500 text-zinc-200 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
               >
                 <Edit3 className="w-3.5 h-3.5 text-[#00E5FF]" />
-                <span>Save As...</span>
+                <span>Save As Copy...</span>
               </button>
             </div>
           </div>

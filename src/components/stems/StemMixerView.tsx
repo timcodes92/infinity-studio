@@ -3,11 +3,15 @@ import {
   AlignLeft,
   BookmarkPlus,
   Check,
+  Circle,
   Download,
   Edit3,
   FastForward,
   FileAudio,
   Gauge,
+  Headphones,
+  Mic,
+  MicOff,
   Music2,
   Pause,
   Play,
@@ -19,9 +23,11 @@ import {
   Sparkles,
   Square,
   Upload,
+  Volume2,
 } from 'lucide-react';
 import { StemChannelBadge, StemLayersIcon } from '../BandLabIcons';
 import { audioHub, CHANNEL_HEADROOM_GAIN } from '../../audio/audioContext';
+import { createTrack, makeId } from '../../audio/defaultProject';
 import {
   extractDroppedTrackEntry,
   isSharedTrackDragEvent,
@@ -39,9 +45,11 @@ import {
   SixStemGraph,
   SixStemId,
 } from '../../audio/stemAnalyzer';
+import { buildVocalFxChain, ensureAutoPitchWorklet, VocalChainController } from '../../audio/vocalFx';
 import { encodeAudioBufferToWav, renderStemMixdown, triggerBlobDownload } from '../../audio/wavExporter';
 import { sendStudioNotification } from '../../utils/studioNotifications';
 import {
+  AudioClip,
   MusicalKey,
   MusicalScale,
   SharedTrackEntry,
@@ -59,11 +67,13 @@ interface StemMixerViewProps {
   sharedTracks: SharedTrackEntry[];
   isVisible?: boolean;
   justSaved?: boolean;
+  hasUnsavedChanges?: boolean;
   onSaveChanges?: () => void;
   onOpenSaveModal?: () => void;
   onResolveSharedBuffer: (entry: SharedTrackEntry) => Promise<AudioBuffer | null>;
   onUpdateProject: (updater: (prev: StudioProject) => StudioProject) => void;
   onRegisterAudioFile?: (file: File) => Promise<{ entry: SharedTrackEntry; buffer: AudioBuffer }>;
+  onRegisterRecordedBuffer?: (blobId: string, name: string, buffer: AudioBuffer) => Promise<void>;
   onExplodeStemsToStudio?: (params: {
     sourceBuffer: AudioBuffer;
     trackName: string;
@@ -220,11 +230,13 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
   sharedTracks,
   isVisible = true,
   justSaved = false,
+  hasUnsavedChanges = false,
   onSaveChanges,
   onOpenSaveModal,
   onResolveSharedBuffer,
   onUpdateProject,
   onRegisterAudioFile,
+  onRegisterRecordedBuffer,
   onExplodeStemsToStudio,
 }) => {
   const draggingLibraryTrack = useDraggingSharedTrack();
@@ -284,6 +296,14 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
   // Lyrics Mode (View synced vs Edit)
   const [editingLyrics, setEditingLyrics] = useState(false);
 
+  // Mic vocal overdub recording state inside Stems
+  const [isRecording, setIsRecording] = useState(false);
+  const [micActive, setMicActive] = useState(false);
+  const [micMonitor, setMicMonitor] = useState(false);
+  const [micLevel, setMicLevel] = useState(0);
+  const [micError, setMicError] = useState<string | null>(null);
+  const [recordFeedback, setRecordFeedback] = useState<string | null>(null);
+
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const waveformBoxRef = useRef<HTMLDivElement | null>(null);
   const playedWaveformMaskRef = useRef<HTMLDivElement | null>(null);
@@ -291,8 +311,11 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
   const meterScratchRef = useRef<Float32Array<ArrayBuffer> | null>(null);
   const stemGraphRef = useRef<SixStemGraph | null>(null);
   const sourceNodeRef = useRef<AudioBufferSourceNode | null>(null);
+  const overdubSourcesRef = useRef<AudioBufferSourceNode[]>([]);
+  const overdubGainRef = useRef<GainNode | null>(null);
   const currentSecRef = useRef(0);
   const isPlayingRef = useRef(false);
+  const isRecordingRef = useRef(false);
   const isScrubbingRef = useRef(false);
   const speedRef = useRef(1.0);
   const loopARef = useRef<number | null>(null);
@@ -303,6 +326,25 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
   const playTokenRef = useRef(0);
   const anchorCtxTimeRef = useRef(0);
   const anchorOffsetSecRef = useRef(0);
+
+  // Mic recording refs
+  const micStreamRef = useRef<MediaStream | null>(null);
+  const micSourceRef = useRef<MediaStreamAudioSourceNode | null>(null);
+  const micPreampRef = useRef<GainNode | null>(null);
+  const silentSinkRef = useRef<GainNode | null>(null);
+  const mediaDestRef = useRef<MediaStreamAudioDestinationNode | null>(null);
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const mediaRecBlobsRef = useRef<Blob[]>([]);
+  const micAnalyserRef = useRef<AnalyserNode | null>(null);
+  const micMeterScratchRef = useRef<Float32Array<ArrayBuffer> | null>(null);
+  const micMonitorGainRef = useRef<GainNode | null>(null);
+  const vocalChainRef = useRef<VocalChainController | null>(null);
+  const autoPitchNodeRef = useRef<AudioWorkletNode | null>(null);
+  const recorderProcRef = useRef<ScriptProcessorNode | null>(null);
+  const recordedChunksRef = useRef<Float32Array[]>([]);
+  const recordStartSecRef = useRef(0);
+  const projectRef = useRef(project);
+  projectRef.current = project;
 
   const stemVolRef = useRef(stemVol);
   const stemMuteRef = useRef(stemMute);
@@ -404,7 +446,212 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
       }
       sourceNodeRef.current = null;
     }
+    if (overdubSourcesRef.current.length > 0) {
+      for (const s of overdubSourcesRef.current) {
+        try {
+          s.stop();
+          s.disconnect();
+        } catch {
+          // ignore
+        }
+      }
+      overdubSourcesRef.current = [];
+    }
   }, []);
+
+  const disableMic = useCallback(() => {
+    try {
+      if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
+        mediaRecorderRef.current.stop();
+      }
+      micStreamRef.current?.getTracks().forEach((t) => t.stop());
+      micSourceRef.current?.disconnect();
+      micPreampRef.current?.disconnect();
+      recorderProcRef.current?.disconnect();
+      silentSinkRef.current?.disconnect();
+      mediaDestRef.current?.disconnect();
+      vocalChainRef.current?.dispose();
+    } catch {
+      // ignore
+    }
+    mediaRecorderRef.current = null;
+    mediaDestRef.current = null;
+    micStreamRef.current = null;
+    micSourceRef.current = null;
+    micPreampRef.current = null;
+    silentSinkRef.current = null;
+    recorderProcRef.current = null;
+    vocalChainRef.current = null;
+    autoPitchNodeRef.current = null;
+    setMicActive(false);
+  }, []);
+
+  const enableMic = useCallback(async (): Promise<boolean> => {
+    setMicError(null);
+    if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
+      setMicError('Microphone access is unavailable in this browser/context.');
+      setMicActive(false);
+      return false;
+    }
+    if (micStreamRef.current) {
+      disableMic();
+    }
+    try {
+      const ctx = await audioHub.resumeContext();
+      try {
+        await ensureAutoPitchWorklet(ctx);
+      } catch {
+        // Fallback smoothly without AudioWorklet pitch correction
+      }
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          echoCancellation: false,
+          noiseSuppression: false,
+          autoGainControl: false,
+        },
+      });
+      micStreamRef.current = stream;
+
+      const src = ctx.createMediaStreamSource(stream);
+      micSourceRef.current = src;
+
+      const micPreampGain = ctx.createGain();
+      micPreampGain.gain.value = 1.45;
+      micPreampRef.current = micPreampGain;
+
+      const analyser = ctx.createAnalyser();
+      analyser.fftSize = 512;
+      micAnalyserRef.current = analyser;
+
+      let apNode: AudioWorkletNode | null = null;
+      try {
+        apNode = new AudioWorkletNode(ctx, 'autopitch-processor', {
+          numberOfInputs: 1,
+          numberOfOutputs: 1,
+          outputChannelCount: [2],
+          channelCount: 2,
+          channelCountMode: 'explicit',
+        });
+        autoPitchNodeRef.current = apNode;
+      } catch {
+        apNode = null;
+      }
+
+      const vocalTrack =
+        projectRef.current.tracks.find((t) => t.armed && t.type === 'mic') ||
+        projectRef.current.tracks.find((t) => t.type === 'mic');
+
+      const chain = buildVocalFxChain(ctx, vocalTrack?.vocalFx || 'studio-clean', apNode);
+      vocalChainRef.current = chain;
+      if (vocalTrack) {
+        chain.updateAutoPitch(
+          vocalTrack.autoPitch,
+          projectRef.current.musicalKey,
+          projectRef.current.musicalScale
+        );
+      }
+
+      const monGain = ctx.createGain();
+      monGain.gain.value = micMonitor ? 0.85 : 0;
+      micMonitorGainRef.current = monGain;
+
+      const proc = ctx.createScriptProcessor(2048, 1, 1);
+      proc.onaudioprocess = (ev) => {
+        if (isRecordingRef.current) {
+          const ch = ev.inputBuffer.getChannelData(0);
+          recordedChunksRef.current.push(new Float32Array(ch));
+        }
+      };
+      recorderProcRef.current = proc;
+
+      const mediaDest = ctx.createMediaStreamDestination();
+      mediaDestRef.current = mediaDest;
+
+      src.connect(micPreampGain);
+      micPreampGain.connect(analyser);
+      micPreampGain.connect(chain.input);
+      chain.output.connect(monGain);
+      monGain.connect(audioHub.getMasterInput());
+      chain.output.connect(mediaDest);
+
+      const silent = ctx.createGain();
+      silent.gain.value = 0;
+      silentSinkRef.current = silent;
+      chain.output.connect(proc);
+      proc.connect(silent);
+      silent.connect(ctx.destination);
+
+      setMicActive(true);
+      return true;
+    } catch (err) {
+      setMicError(err instanceof Error ? err.message : 'Microphone permission denied.');
+      setMicActive(false);
+      return false;
+    }
+  }, [disableMic, micMonitor]);
+
+  // Sync live mic monitor gain
+  useEffect(() => {
+    if (micMonitorGainRef.current) {
+      const ctx = audioHub.getContext();
+      micMonitorGainRef.current.gain.setTargetAtTime(micMonitor ? 0.85 : 0, ctx.currentTime, 0.02);
+    }
+  }, [micMonitor]);
+
+  // Sync Vocal FX & AutoPitch with project vocal track & key
+  useEffect(() => {
+    const vocalTrack =
+      project.tracks.find((t) => t.armed && t.type === 'mic') ||
+      project.tracks.find((t) => t.type === 'mic');
+    if (vocalTrack && vocalChainRef.current) {
+      vocalChainRef.current.updateFx(vocalTrack.vocalFx);
+      vocalChainRef.current.updateAutoPitch(
+        vocalTrack.autoPitch,
+        project.musicalKey,
+        project.musicalScale
+      );
+    }
+    if (overdubGainRef.current && vocalTrack) {
+      const ctx = audioHub.getContext();
+      overdubGainRef.current.gain.setTargetAtTime(
+        vocalTrack.muted ? 0 : vocalTrack.volume * CHANNEL_HEADROOM_GAIN,
+        ctx.currentTime,
+        0.02
+      );
+    }
+  }, [project.tracks, project.musicalKey, project.musicalScale]);
+
+  // Live mic input meter animation while mic is active
+  useEffect(() => {
+    if (!micActive || !isVisible) {
+      setMicLevel(0);
+      return;
+    }
+    let id = 0;
+    let lastDraw = 0;
+    const tick = (nowMs: number) => {
+      if (nowMs - lastDraw >= 45) {
+        lastDraw = nowMs;
+        if (micAnalyserRef.current) {
+          const needed = micAnalyserRef.current.fftSize;
+          if (!micMeterScratchRef.current || micMeterScratchRef.current.length !== needed) {
+            micMeterScratchRef.current = new Float32Array(needed);
+          }
+          const arr = micMeterScratchRef.current;
+          micAnalyserRef.current.getFloatTimeDomainData(arr);
+          let peak = 0;
+          for (let i = 0; i < arr.length; i += 2) {
+            const v = Math.abs(arr[i]);
+            if (v > peak) peak = v;
+          }
+          setMicLevel(Math.min(1, peak * 2.2));
+        }
+      }
+      id = requestAnimationFrame(tick);
+    };
+    id = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(id);
+  }, [micActive, isVisible]);
 
   const ensureGraph = useCallback(async () => {
     const ctx = audioHub.getContext();
@@ -608,8 +855,51 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
 
       src.start(startCtxTime, clamped);
       sourceNodeRef.current = src;
+
+      // Schedule recorded mic vocal takes on top of the stems in real time
+      const micTrack = projectRef.current.tracks.find((t) => t.type === 'mic');
+      if (micTrack && !micTrack.muted && micTrack.clips.length > 0) {
+        if (!overdubGainRef.current) {
+          const og = ctx.createGain();
+          og.connect(audioHub.getMasterInput());
+          overdubGainRef.current = og;
+        }
+        overdubGainRef.current.gain.setValueAtTime(
+          micTrack.volume * CHANNEL_HEADROOM_GAIN,
+          ctx.currentTime
+        );
+        const speed = Math.max(0.5, speedRef.current);
+        for (const clip of micTrack.clips) {
+          if (!clip.audioBlobId) continue;
+          const vBuf = audioBufferMap.current.get(clip.audioBlobId);
+          if (!vBuf || vBuf.duration <= 0.02) continue;
+          const clipDur = clip.durationSec > 0 ? clip.durationSec : vBuf.duration;
+          const clipEnd = clip.startSec + clipDur;
+          if (clipEnd <= clamped) continue;
+
+          const vSrc = ctx.createBufferSource();
+          vSrc.buffer = vBuf;
+          vSrc.playbackRate.value = speed;
+          vSrc.connect(overdubGainRef.current);
+          globalAudio.registerSource('stems', vSrc);
+
+          const maxBufOffset = Math.max(0, vBuf.duration - 0.015);
+          if (clamped <= clip.startSec) {
+            const delaySec = (clip.startSec - clamped) / speed;
+            const playOffset = Math.max(0, Math.min(maxBufOffset, clip.offsetSec));
+            const playDur = Math.max(0.01, Math.min(clipDur, vBuf.duration - playOffset));
+            vSrc.start(startCtxTime + delaySec, playOffset, playDur);
+          } else {
+            const passed = clamped - clip.startSec;
+            const playOffset = Math.max(0, Math.min(maxBufOffset, clip.offsetSec + passed));
+            const remaining = Math.max(0.01, Math.min(clipDur - passed, vBuf.duration - playOffset));
+            vSrc.start(startCtxTime, playOffset, remaining);
+          }
+          overdubSourcesRef.current.push(vSrc);
+        }
+      }
     },
-    [stopSource]
+    [audioBufferMap, stopSource]
   );
 
   const startFromOffset = useCallback(
@@ -800,18 +1090,153 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
     return () => {
       playTokenRef.current += 1;
       isPlayingRef.current = false;
+      isRecordingRef.current = false;
       if (rafRef.current) cancelAnimationFrame(rafRef.current);
       if (bgIntervalRef.current !== null) window.clearInterval(bgIntervalRef.current);
       stopSource();
+      disableMic();
       stemGraphRef.current?.dispose();
       stemGraphRef.current = null;
       globalAudio.stopOwner('stems');
     };
-  }, [stopSource]);
+  }, [disableMic, stopSource]);
+
+  const finalizeRecording = useCallback(async () => {
+    if (!isRecordingRef.current) return;
+    isRecordingRef.current = false;
+    setIsRecording(false);
+
+    const mr = mediaRecorderRef.current;
+    mediaRecorderRef.current = null;
+    if (mr && mr.state !== 'inactive') {
+      await new Promise<void>((resolve) => {
+        const prevOnStop = mr.onstop;
+        const timer = window.setTimeout(resolve, 650);
+        mr.onstop = (ev) => {
+          window.clearTimeout(timer);
+          if (prevOnStop) prevOnStop.call(mr, ev);
+          resolve();
+        };
+        try {
+          mr.stop();
+        } catch {
+          window.clearTimeout(timer);
+          resolve();
+        }
+      });
+    }
+
+    const chunks = recordedChunksRef.current;
+    recordedChunksRef.current = [];
+    const mediaBlobs = mediaRecBlobsRef.current;
+    mediaRecBlobsRef.current = [];
+
+    const ctx = audioHub.getContext();
+    let audioBuf: AudioBuffer | null = null;
+    const totalLen = chunks.reduce((acc, c) => acc + c.length, 0);
+
+    if (totalLen >= 1024) {
+      const buf = ctx.createBuffer(1, totalLen, ctx.sampleRate);
+      const out = buf.getChannelData(0);
+      let offset = 0;
+      for (const c of chunks) {
+        out.set(c, offset);
+        offset += c.length;
+      }
+      audioBuf = buf;
+    } else if (mediaBlobs.length > 0) {
+      try {
+        const mimeType = mediaBlobs[0]?.type || 'audio/webm';
+        const combined = new Blob(mediaBlobs, { type: mimeType });
+        const ab = await combined.arrayBuffer();
+        if (ab.byteLength > 256) {
+          audioBuf = await ctx.decodeAudioData(ab.slice(0));
+        }
+      } catch {
+        audioBuf = null;
+      }
+    }
+
+    if (!audioBuf || audioBuf.length < 512) {
+      setRecordFeedback(
+        'No mic signal captured — allow microphone access and sing/speak while Rec is active.'
+      );
+      window.setTimeout(() => setRecordFeedback(null), 4000);
+      return;
+    }
+
+    let targetTrack =
+      projectRef.current.tracks.find((t) => t.armed && t.type === 'mic') ||
+      projectRef.current.tracks.find((t) => t.type === 'mic');
+
+    let addedNewTrack = false;
+    if (!targetTrack) {
+      const freshMic = createTrack('mic', projectRef.current.tracks.length, 'Lead Vocals');
+      freshMic.armed = true;
+      targetTrack = freshMic;
+      addedNewTrack = true;
+    }
+
+    const blobId = makeId('aud');
+    audioBufferMap.current.set(blobId, audioBuf);
+    const takeName = `Vocal Take ${targetTrack.clips.length + 1} (Stems)`;
+    if (onRegisterRecordedBuffer) {
+      await onRegisterRecordedBuffer(blobId, takeName, audioBuf);
+    }
+
+    const clip: AudioClip = {
+      id: makeId('clp'),
+      name: takeName,
+      startSec: Math.max(0, recordStartSecRef.current),
+      offsetSec: 0,
+      durationSec: audioBuf.duration,
+      sourceDurationSec: audioBuf.duration,
+      audioBlobId: blobId,
+      peaks: computeWaveformPeaks(audioBuf, 120),
+    };
+
+    const nextTracks = addedNewTrack
+      ? [
+          ...projectRef.current.tracks.map((t) => ({ ...t, armed: false })),
+          { ...targetTrack, clips: [...targetTrack.clips, clip] },
+        ]
+      : projectRef.current.tracks.map((t) =>
+          t.id === targetTrack!.id ? { ...t, muted: false, clips: [...t.clips, clip] } : t
+        );
+    projectRef.current = { ...projectRef.current, tracks: nextTracks };
+
+    onUpdateProject((prev) => {
+      const existing =
+        prev.tracks.find((t) => t.id === targetTrack!.id) ||
+        prev.tracks.find((t) => t.type === 'mic');
+      if (!existing) {
+        const fresh = { ...targetTrack!, clips: [clip] };
+        return {
+          ...prev,
+          tracks: [...prev.tracks.map((t) => ({ ...t, armed: false })), fresh],
+        };
+      }
+      return {
+        ...prev,
+        tracks: prev.tracks.map((t) =>
+          t.id === existing.id ? { ...t, muted: false, clips: [...t.clips, clip] } : t
+        ),
+      };
+    });
+
+    setMicError(null);
+    setRecordFeedback(
+      `✓ ${takeName} recorded and saved to "${targetTrack.name}" (ready in Stems & Studio).`
+    );
+    window.setTimeout(() => setRecordFeedback(null), 4500);
+  }, [audioBufferMap, onRegisterRecordedBuffer, onUpdateProject]);
 
   const handlePlayPause = async () => {
     if (!audioBuffer) return;
     if (isPlayingRef.current) {
+      if (isRecordingRef.current) {
+        await finalizeRecording();
+      }
       pausePlayback();
       return;
     }
@@ -835,6 +1260,9 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
   };
 
   const handleStop = () => {
+    if (isRecordingRef.current) {
+      void finalizeRecording();
+    }
     playTokenRef.current += 1;
     isPlayingRef.current = false;
     setIsPlaying(false);
@@ -844,6 +1272,70 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
     setCurrentSec(0);
     setStemMeters({ vocals: 0, bass: 0, drums: 0, melody: 0, percussion: 0, backing: 0 });
     globalAudio.clearOwner('stems');
+  };
+
+  const handleToggleRecord = async () => {
+    if (!audioBuffer) return;
+    const ctx = audioHub.getContext();
+    if (ctx.state !== 'running') {
+      await audioHub.resumeContext();
+    }
+    if (isRecordingRef.current) {
+      await finalizeRecording();
+      pausePlayback();
+      return;
+    }
+
+    if (!micActive || !micStreamRef.current) {
+      const ok = await enableMic();
+      if (!ok) {
+        setRecordFeedback('Microphone blocked — please allow mic permission to record over stems.');
+        window.setTimeout(() => setRecordFeedback(null), 4000);
+        return;
+      }
+    }
+
+    recordedChunksRef.current = [];
+    mediaRecBlobsRef.current = [];
+    recordStartSecRef.current = currentSecRef.current;
+
+    if (typeof MediaRecorder !== 'undefined') {
+      const recStream = mediaDestRef.current?.stream || micStreamRef.current;
+      if (recStream) {
+        try {
+          const rec = new MediaRecorder(recStream);
+          rec.ondataavailable = (ev) => {
+            if (ev.data && ev.data.size > 0) {
+              mediaRecBlobsRef.current.push(ev.data);
+            }
+          };
+          rec.start(250);
+          mediaRecorderRef.current = rec;
+        } catch {
+          mediaRecorderRef.current = null;
+        }
+      }
+    }
+
+    isRecordingRef.current = true;
+    setIsRecording(true);
+    setRecordFeedback(null);
+
+    if (!isPlayingRef.current) {
+      globalAudio.claim('stems', () => handleStop(), {
+        title: trackNameRef.current,
+        subtitle: 'AI 6-Stem Isolator (REC)',
+        returnLabel: 'Return to Mixer',
+        currentSec: currentSecRef.current,
+        durationSec: audioBuffer.duration,
+        isPlaying: true,
+        onTogglePlay: () => void handleToggleRecord(),
+        onSeek: (sec) => void handleSeek(sec),
+      });
+      isPlayingRef.current = true;
+      setIsPlaying(true);
+      await startFromOffset(currentSecRef.current);
+    }
   };
 
   const handleSeek = async (sec: number) => {
@@ -1177,7 +1669,7 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
         playbackSpeed,
       },
     };
-    const rendered = await renderStemMixdown(snapshot, audioBuffer);
+    const rendered = await renderStemMixdown(snapshot, audioBuffer, audioBufferMap.current);
     const wav = encodeAudioBufferToWav(rendered);
     const safe = (project.stemData.trackName || project.name || 'infinity-stems').replace(/[^a-z0-9-_]+/gi, '_');
     triggerBlobDownload(wav, `${safe}_stems_mastered.wav`);
@@ -1358,9 +1850,12 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
                 flushStemSettingsSync();
                 onSaveChanges();
               }}
+              title={`Save 6-stem mix, key/speed, mastering & vocal takes into "${project.name}"`}
               className={`px-3.5 py-2 rounded-full border text-xs font-bold inline-flex items-center gap-1.5 transition-colors duration-150 active:scale-95 cursor-pointer ${
                 justSaved
                   ? 'bg-emerald-500 border-emerald-400 text-black'
+                  : hasUnsavedChanges
+                  ? 'bg-[#F12C4C] border-[#F12C4C] text-white hover:bg-[#ff3b5c]'
                   : 'bg-[#12121A] border-[#262634] hover:border-[#F12C4C] text-white'
               }`}
             >
@@ -1371,8 +1866,8 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
                 </>
               ) : (
                 <>
-                  <BookmarkPlus className="w-3.5 h-3.5 text-[#F12C4C]" />
-                  <span>Save Mix</span>
+                  <BookmarkPlus className={`w-3.5 h-3.5 ${hasUnsavedChanges ? 'text-white' : 'text-[#F12C4C]'}`} />
+                  <span>{hasUnsavedChanges ? 'Save Changes' : 'Save Project'}</span>
                 </>
               )}
             </button>
@@ -1384,10 +1879,11 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
                 flushStemSettingsSync();
                 onOpenSaveModal();
               }}
+              title={`Save "${project.name}" as a separate new copy`}
               className="px-3 py-2 rounded-full bg-[#12121A] hover:bg-[#1A1A26] border border-[#262634] hover:border-[#00E5FF]/55 text-xs font-semibold text-zinc-200 inline-flex items-center gap-1.5 transition-colors duration-150 active:scale-95 cursor-pointer"
             >
               <Edit3 className="w-3.5 h-3.5 text-[#00E5FF]" />
-              <span>Save As</span>
+              <span>Save As Copy</span>
             </button>
           )}
         </div>
@@ -1470,6 +1966,33 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
             >
               <span>5s</span>
               <FastForward className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleToggleRecord()}
+              disabled={!audioBuffer || isLoading}
+              title="Record vocals over the stems (saves directly onto Lead Vocals)"
+              className={`h-9 px-3.5 rounded-full border text-xs font-bold inline-flex items-center gap-1.5 disabled:opacity-50 transition-colors duration-150 active:scale-95 cursor-pointer ${
+                isRecording
+                  ? 'bg-[#F12C4C] border-[#F12C4C] text-white'
+                  : 'bg-[#F12C4C]/15 border-[#F12C4C]/45 text-[#F12C4C] hover:bg-[#F12C4C]/25'
+              }`}
+            >
+              <Circle className={`w-3 h-3 fill-current ${isRecording ? 'animate-pulse' : ''}`} />
+              <span>{isRecording ? 'Stop Rec' : 'Rec Vocals'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setMicMonitor((m) => !m)}
+              title="Hear your live mic voice while recording"
+              className={`h-9 px-3 rounded-full border text-xs font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
+                micMonitor
+                  ? 'bg-[#00E5FF]/15 border-[#00E5FF]/55 text-[#00E5FF]'
+                  : 'bg-[#18181D] border-[#26262E] text-zinc-400 hover:text-white'
+              }`}
+            >
+              <Headphones className="w-3.5 h-3.5" />
+              <span>{micMonitor ? 'Monitor On' : 'Monitor'}</span>
             </button>
             <div className="font-mono-tabular text-xs text-zinc-200 bg-[#09090B] border border-[#26262E] rounded-full px-3.5 py-2">
               {formatClock(currentSec)} / {formatClock(duration)}
@@ -1598,6 +2121,104 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
             <div className="w-3 h-3 -ml-[5px] rounded-full bg-white mt-0.5 ring-2 ring-[#00E5FF]" />
           </div>
         </div>
+
+        {/* Vocal Overdub & Mic Recording Status Strip */}
+        {(() => {
+          const micTrack = project.tracks.find((t) => t.type === 'mic');
+          const recordedTakeCount = micTrack
+            ? micTrack.clips.filter((c) => Boolean(c.audioBlobId)).length
+            : 0;
+          if (!micActive && !isRecording && !micError && !recordFeedback && recordedTakeCount === 0) {
+            return null;
+          }
+          return (
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-[#0D0D14] border border-[#222230] px-3.5 py-2.5 text-xs">
+              <div className="flex items-center gap-2.5 flex-wrap min-w-0">
+                <span
+                  className={`h-7 w-7 rounded-lg flex items-center justify-center shrink-0 ${
+                    isRecording
+                      ? 'bg-[#F12C4C] text-white'
+                      : micActive
+                      ? 'bg-[#00E5FF]/15 text-[#00E5FF]'
+                      : 'bg-[#18181D] text-zinc-400'
+                  }`}
+                >
+                  {micActive ? <Mic className="w-3.5 h-3.5" /> : <MicOff className="w-3.5 h-3.5" />}
+                </span>
+
+                {micActive && (
+                  <div className="flex items-center gap-2">
+                    <span className="text-[11px] font-mono-tabular text-zinc-300">
+                      {isRecording ? 'Recording Vocals' : 'Mic Armed'}
+                    </span>
+                    <div className="w-20 h-2 rounded-full bg-[#1B1B24] overflow-hidden">
+                      <div
+                        className="h-full bg-gradient-to-r from-[#00E5FF] to-[#F12C4C] transition-all duration-75"
+                        style={{ width: `${Math.round(micLevel * 100)}%` }}
+                      />
+                    </div>
+                  </div>
+                )}
+
+                {recordedTakeCount > 0 && micTrack && (
+                  <span className="text-zinc-300 font-medium">
+                    My Vocal Takes ({recordedTakeCount}) saved on{' '}
+                    <strong className="text-white">{micTrack.name}</strong>
+                  </span>
+                )}
+
+                {recordFeedback && (
+                  <span className="text-emerald-400 font-semibold">{recordFeedback}</span>
+                )}
+                {micError && <span className="text-rose-400 font-medium">{micError}</span>}
+              </div>
+
+              {micTrack && recordedTakeCount > 0 && (
+                <div className="flex items-center gap-2.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onUpdateProject((prev) => ({
+                        ...prev,
+                        tracks: prev.tracks.map((t) =>
+                          t.id === micTrack.id ? { ...t, muted: !t.muted } : t
+                        ),
+                      }))
+                    }
+                    className={`px-2.5 py-1 rounded-lg border text-[11px] font-semibold cursor-pointer ${
+                      micTrack.muted
+                        ? 'bg-amber-400 border-amber-400 text-[#09090B]'
+                        : 'bg-[#18181D] border-[#2D2D38] text-zinc-200 hover:border-[#00E5FF]/50'
+                    }`}
+                  >
+                    {micTrack.muted ? 'My Vocals Muted' : 'Hear My Vocals'}
+                  </button>
+                  <div className="flex items-center gap-1.5">
+                    <Volume2 className="w-3.5 h-3.5 text-zinc-400" />
+                    <input
+                      type="range"
+                      min={0}
+                      max={1.25}
+                      step={0.01}
+                      value={micTrack.volume}
+                      aria-label="Recorded vocal volume"
+                      onChange={(e) => {
+                        const vol = Number(e.target.value);
+                        onUpdateProject((prev) => ({
+                          ...prev,
+                          tracks: prev.tracks.map((t) =>
+                            t.id === micTrack.id ? { ...t, volume: vol } : t
+                          ),
+                        }));
+                      }}
+                      className="studio-slider w-20"
+                    />
+                  </div>
+                </div>
+              )}
+            </div>
+          );
+        })()}
       </div>
 
       {/* Real-Time Bass Boost (110Hz) & Master Limiter Strip */}
