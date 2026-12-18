@@ -12,6 +12,7 @@ import {
   LogOut,
   Menu,
   Plus,
+  Search,
   Send,
   Sliders,
   Smartphone,
@@ -48,6 +49,7 @@ interface HeaderProps {
   onTestNotification: () => Promise<void>;
   onImportAudioClick: () => void;
   onExportMixdown: () => void;
+  onOpenSearchClick: () => void;
 }
 
 export const Header: React.FC<HeaderProps> = ({
@@ -71,6 +73,7 @@ export const Header: React.FC<HeaderProps> = ({
   onTestNotification,
   onImportAudioClick,
   onExportMixdown,
+  onOpenSearchClick,
 }) => {
   const { user, isSigningIn, authError, signInWithGoogle, signOutUser } = useAuth();
   const { isInstallable, isInstalled, isIOS, install } = usePWAInstall();
@@ -135,7 +138,7 @@ export const Header: React.FC<HeaderProps> = ({
             className="font-display tracking-tight text-white whitespace-nowrap min-w-0 flex items-center gap-2 sm:gap-2.5 group shrink-0"
           >
             <InfinityLogo className="w-7 h-7 sm:w-8 sm:h-8 shrink-0 transition-transform duration-150 group-hover:scale-105" />
-            <span className="text-[16px] sm:text-[18px] font-extrabold tracking-tight leading-none truncate max-w-[160px] sm:max-w-none">
+            <span className="text-[15px] sm:text-[18px] font-extrabold tracking-tight leading-none truncate max-w-[125px] sm:max-w-none">
               {locationDisplay}
             </span>
           </a>
@@ -187,14 +190,25 @@ export const Header: React.FC<HeaderProps> = ({
             </button>
           </nav>
 
-          {/* Zone 3: Quick Actions + Google User Chip + 3-Line Menu (Desktop & Mobile) */}
-          <div className="flex items-center gap-2 shrink-0 relative">
+          {/* Zone 3: Search + Quick Actions + Google User Chip + 3-Line Menu (Desktop & Mobile) */}
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0 relative">
+            {/* Global Search Trigger */}
+            <button
+              type="button"
+              onClick={onOpenSearchClick}
+              aria-label="Search projects, tracks, and studio tools"
+              title="Search projects, tracks & tools (Ctrl/Cmd + K)"
+              className="h-8 w-8 sm:h-9 sm:w-9 rounded-lg bg-[#141418] border border-[#26262E] hover:border-[#00E5FF]/60 text-zinc-200 hover:text-white flex items-center justify-center shrink-0 cursor-pointer transition-colors"
+            >
+              <Search className="w-4 h-4" />
+            </button>
+
             {/* Desktop Save CTA */}
             <button
               type="button"
               onClick={onSaveProjectClick}
               title={`Save all tracks, recordings, stems & EQ into "${projectName}"`}
-              className={`h-8 sm:h-9 px-3 sm:px-3.5 rounded-lg text-xs font-bold whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
+              className={`h-8 sm:h-9 px-2.5 sm:px-3.5 rounded-lg text-xs font-bold whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
                 justSaved
                   ? 'bg-emerald-500 text-black'
                   : 'bg-[#F12C4C] hover:bg-[#ff3b5c] text-white'

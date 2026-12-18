@@ -75,6 +75,7 @@ interface StudioViewProps {
   onExplodeTrackToStems?: (entry: SharedTrackEntry) => Promise<void>;
   onExportWav?: () => Promise<void>;
   onActiveSectionChange?: (sectionLabel: string) => void;
+  focusRequest?: { nonce: number; rackTab: RackTab; trackId?: string } | null;
 }
 
 type RackTab = 'drums' | 'synth' | 'vocal' | 'livefx';
@@ -133,6 +134,7 @@ export const StudioView: React.FC<StudioViewProps> = ({
   onExplodeTrackToStems,
   onExportWav,
   onActiveSectionChange,
+  focusRequest,
 }) => {
   const draggingLibraryTrack = useDraggingSharedTrack();
   const [dropLanePreview, setDropLanePreview] = useState<{
@@ -147,6 +149,7 @@ export const StudioView: React.FC<StudioViewProps> = ({
   const [selectedTrackId, setSelectedTrackId] = useState<string>(project.tracks[0]?.id || '');
   const [selectedClipRef, setSelectedClipRef] = useState<{ trackId: string; clipId: string } | null>(null);
   const [rackTab, setRackTab] = useState<RackTab>('drums');
+  const rackSectionRef = useRef<HTMLDivElement | null>(null);
   const [isExporting, setIsExporting] = useState(false);
   const [snapToGrid, setSnapToGrid] = useState(true);
   const [splitPopoverOpen, setSplitPopoverOpen] = useState(false);
@@ -364,6 +367,20 @@ export const StudioView: React.FC<StudioViewProps> = ({
     };
     onActiveSectionChange(rackLabels[rackTab] || 'Studio');
   }, [rackTab, onActiveSectionChange]);
+
+  useEffect(() => {
+    if (!focusRequest) return;
+    setRackTab(focusRequest.rackTab);
+    if (focusRequest.trackId && project.tracks.some((t) => t.id === focusRequest.trackId)) {
+      setSelectedTrackId(focusRequest.trackId);
+    }
+    const scrollTimer = window.setTimeout(() => {
+      if (!focusRequest.trackId) {
+        rackSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      }
+    }, 60);
+    return () => window.clearTimeout(scrollTimer);
+  }, [focusRequest, project.tracks]);
 
   // Sync Vocal FX & AutoPitch when vocal track settings change
   useEffect(() => {
@@ -3524,7 +3541,10 @@ export const StudioView: React.FC<StudioViewProps> = ({
       />
 
       {/* Bottom Docked Instrument & Vocal FX Rack */}
-      <div className="mx-2 sm:mx-3 lg:mx-4 mb-3 rounded-2xl border border-[#26262E] bg-[#111115] min-w-0 overflow-clip">
+      <div
+        ref={rackSectionRef}
+        className="mx-2 sm:mx-3 lg:mx-4 mb-3 rounded-2xl border border-[#26262E] bg-[#111115] min-w-0 overflow-clip"
+      >
         <div className="px-3 sm:px-4 py-2 border-b border-[#26262E] flex items-center gap-1.5 overflow-x-auto no-scrollbar bg-[#09090B]">
           <button
             type="button"

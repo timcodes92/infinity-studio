@@ -20,6 +20,7 @@ import { Header } from './components/Header';
 import { MobileBottomNav } from './components/MobileBottomNav';
 import { ProjectsView } from './components/ProjectsView';
 import { SaveProjectModal } from './components/SaveProjectModal';
+import { SearchModal, StudioRackTarget } from './components/SearchModal';
 import { SharedTrackLibraryBar } from './components/SharedTrackLibraryBar';
 import { StemMixerView } from './components/stems/StemMixerView';
 import { StudioView } from './components/studio/StudioView';
@@ -181,6 +182,12 @@ export default function App() {
   const [saveModalOpen, setSaveModalOpen] = useState(false);
   const [saveModalMode, setSaveModalMode] = useState<'save' | 'save-as'>('save-as');
   const [studioSectionLabel, setStudioSectionLabel] = useState<string>('Studio · Beats');
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [studioFocusRequest, setStudioFocusRequest] = useState<{
+    nonce: number;
+    rackTab: StudioRackTarget;
+    trackId?: string;
+  } | null>(null);
   const [justSaved, setJustSaved] = useState(false);
   const [isAppHidden, setIsAppHidden] = useState(
     () => typeof document !== 'undefined' && document.hidden
@@ -228,6 +235,18 @@ export default function App() {
   // Verify Firestore connection once on mount
   useEffect(() => {
     void testConnection();
+  }, []);
+
+  // Keyboard shortcut (Cmd/Ctrl + K) to open Global Search
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setSearchOpen((prev) => !prev);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
   }, []);
 
   // Load & merge user's Google Cloud projects when signed in & user profile doc exists
@@ -588,6 +607,11 @@ export default function App() {
 
   const handleChangeMode = useCallback((mode: StudioMode) => {
     setActiveMode(mode);
+  }, []);
+
+  const handleOpenStudioFocus = useCallback((rackTab: StudioRackTarget, trackId?: string) => {
+    setActiveMode('studio');
+    setStudioFocusRequest({ nonce: Date.now(), rackTab, trackId });
   }, []);
 
   // Save & Save As: persist full project + all audio ArrayBuffers into InfinityProjectsDB + localStorage + optional Cloud
@@ -1139,6 +1163,7 @@ export default function App() {
         onTestNotification={triggerTestNotification}
         onImportAudioClick={() => quickImportInputRef.current?.click()}
         onExportMixdown={() => void handleQuickExportMixdown()}
+        onOpenSearchClick={() => setSearchOpen(true)}
       />
       <input
         ref={quickImportInputRef}
@@ -1198,6 +1223,7 @@ export default function App() {
             }}
             onExportWav={() => exportProjectAudioWav(activeProjectRef.current, 'studio')}
             onActiveSectionChange={setStudioSectionLabel}
+            focusRequest={studioFocusRequest}
           />
         </div>
 
@@ -1259,6 +1285,21 @@ export default function App() {
         isSignedIn={Boolean(user)}
         onClose={() => setSaveModalOpen(false)}
         onConfirmSave={handleConfirmSaveProject}
+      />
+
+      <SearchModal
+        isOpen={searchOpen}
+        activeProject={activeProject}
+        vaultProjects={vaultProjects}
+        sharedTracks={sharedTracks}
+        onClose={() => setSearchOpen(false)}
+        onOpenMode={handleChangeMode}
+        onLoadProject={(proj) => void handleLoadVaultProject(proj)}
+        onOpenStudioFocus={handleOpenStudioFocus}
+        onAddSharedTrackToStudio={(entry) => void handleAddLibraryTrackToStudio(entry)}
+        onSplitSharedTrackStems={(entry) => void handleSplitStemsFromLibrary(entry)}
+        onImportAudioClick={() => quickImportInputRef.current?.click()}
+        onSaveProjectClick={handleQuickSaveProject}
       />
 
       {vaultToast && (
