@@ -184,7 +184,8 @@ export function computeDrumClipPeaks(
     logdrum: { weight: 0.9, decaySec: 0.22 },
     snare: { weight: 0.85, decaySec: 0.14 },
     clap: { weight: 0.78, decaySec: 0.13 },
-    rimshot: { weight: 0.65, decaySec: 0.08 },
+    rimshot: { weight: 0.72, decaySec: 0.08 },
+    stabs: { weight: 0.88, decaySec: 0.24 },
     hihat: { weight: 0.45, decaySec: 0.06 },
   };
 

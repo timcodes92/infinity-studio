@@ -106,11 +106,24 @@ function buildStemBankInternal(
   const input = ctx.createGain();
   const output = ctx.createGain();
 
-  // Phase-coherent dry stereo bypass path for 100% crystal-clear unmodified audio when all stems are at 1.0
+  // Safety soft limiter on stem sum so boosted solo/karaoke stems never clip or buzz
+  const wetLimiter = ctx.createDynamicsCompressor();
+  wetLimiter.threshold.value = -1.5;
+  wetLimiter.knee.value = 3;
+  wetLimiter.ratio.value = 12;
+  wetLimiter.attack.value = 0.002;
+  wetLimiter.release.value = 0.08;
+  wetLimiter.connect(output);
+
+  // 1) Phase-coherent dry stereo bypass path for 100% unmodified audio when all stems are flat (~1.0)
   const dryBypassGain = ctx.createGain();
   dryBypassGain.gain.value = 1;
+  // 2) Individual 6-stem filter bank bus
   const wetMasterGain = ctx.createGain();
   wetMasterGain.gain.value = 0;
+  // 3) Dedicated phase-coherent Karaoke (No Vocals) instrumental bus
+  const karaokeMasterGain = ctx.createGain();
+  karaokeMasterGain.gain.value = 0;
 
   const pitchOut = ctx.createGain();
   if (pitchNode) {
@@ -126,7 +139,11 @@ function buildStemBankInternal(
   const splitter = ctx.createChannelSplitter(2);
   const stereoMerger = ctx.createChannelMerger(2);
   stereoMerger.connect(wetMasterGain);
-  wetMasterGain.connect(output);
+  wetMasterGain.connect(wetLimiter);
+
+  const karaokeMerger = ctx.createChannelMerger(2);
+  karaokeMerger.connect(karaokeMasterGain);
+  karaokeMasterGain.connect(wetLimiter);
 
   pitchOut.connect(splitter);
 
@@ -153,88 +170,190 @@ function buildStemBankInternal(
   lToSide.connect(sideSum);
   rToSide.connect(sideSum);
 
-  // 1. LEAD VOCALS: Center-channel voice band (240Hz - 5.8kHz + subtle air/presence)
+  // --- DEDICATED PHASE-COHERENT KARAOKE INSTRUMENTAL BUS ---
+  // Keeps full stereo sub/bass (<185Hz) + full stereo Side instruments (185Hz-6kHz) + crisp stereo air (>5.8kHz)
+  // + tight kick/snare anchor, cleanly cancelling center Lead Vocals without comb filtering or muddy bleed.
+  const kLowLp1L = ctx.createBiquadFilter();
+  kLowLp1L.type = 'lowpass';
+  kLowLp1L.frequency.value = 185;
+  kLowLp1L.Q.value = 0.707;
+  const kLowLp2L = ctx.createBiquadFilter();
+  kLowLp2L.type = 'lowpass';
+  kLowLp2L.frequency.value = 185;
+  kLowLp2L.Q.value = 0.707;
+
+  const kLowLp1R = ctx.createBiquadFilter();
+  kLowLp1R.type = 'lowpass';
+  kLowLp1R.frequency.value = 185;
+  kLowLp1R.Q.value = 0.707;
+  const kLowLp2R = ctx.createBiquadFilter();
+  kLowLp2R.type = 'lowpass';
+  kLowLp2R.frequency.value = 185;
+  kLowLp2R.Q.value = 0.707;
+
+  const kLowGainL = ctx.createGain();
+  const kLowGainR = ctx.createGain();
+
+  splitter.connect(kLowLp1L, 0);
+  kLowLp1L.connect(kLowLp2L);
+  kLowLp2L.connect(kLowGainL);
+  kLowGainL.connect(karaokeMerger, 0, 0);
+
+  splitter.connect(kLowLp1R, 1);
+  kLowLp1R.connect(kLowLp2R);
+  kLowLp2R.connect(kLowGainR);
+  kLowGainR.connect(karaokeMerger, 0, 1);
+
+  const kSideHp = ctx.createBiquadFilter();
+  kSideHp.type = 'highpass';
+  kSideHp.frequency.value = 185;
+  kSideHp.Q.value = 0.707;
+  const kSideLp = ctx.createBiquadFilter();
+  kSideLp.type = 'lowpass';
+  kSideLp.frequency.value = 6200;
+  kSideLp.Q.value = 0.707;
+  const kSideWarm = ctx.createBiquadFilter();
+  kSideWarm.type = 'peaking';
+  kSideWarm.frequency.value = 380;
+  kSideWarm.Q.value = 0.75;
+  kSideWarm.gain.value = 1.6;
+  const kSideToL = ctx.createGain();
+  const kSideToR = ctx.createGain();
+
+  sideSum.connect(kSideHp);
+  kSideHp.connect(kSideLp);
+  kSideLp.connect(kSideWarm);
+  kSideWarm.connect(kSideToL);
+  kSideWarm.connect(kSideToR);
+  kSideToL.connect(karaokeMerger, 0, 0);
+  kSideToR.connect(karaokeMerger, 0, 1);
+
+  const kHighHpL = ctx.createBiquadFilter();
+  kHighHpL.type = 'highpass';
+  kHighHpL.frequency.value = 5800;
+  kHighHpL.Q.value = 0.707;
+  const kHighHpR = ctx.createBiquadFilter();
+  kHighHpR.type = 'highpass';
+  kHighHpR.frequency.value = 5800;
+  kHighHpR.Q.value = 0.707;
+  const kHighGainL = ctx.createGain();
+  const kHighGainR = ctx.createGain();
+
+  splitter.connect(kHighHpL, 0);
+  kHighHpL.connect(kHighGainL);
+  kHighGainL.connect(karaokeMerger, 0, 0);
+
+  splitter.connect(kHighHpR, 1);
+  kHighHpR.connect(kHighGainR);
+  kHighGainR.connect(karaokeMerger, 0, 1);
+
+  // Clean center snare/kick snap (avoids vocal core 240Hz-3.8kHz completely)
+  const kSnareSnapHp = ctx.createBiquadFilter();
+  kSnareSnapHp.type = 'highpass';
+  kSnareSnapHp.frequency.value = 4100;
+  kSnareSnapHp.Q.value = 0.707;
+  const kSnareSnapLp = ctx.createBiquadFilter();
+  kSnareSnapLp.type = 'lowpass';
+  kSnareSnapLp.frequency.value = 6000;
+  kSnareSnapLp.Q.value = 0.707;
+  const kSnareSnapGain = ctx.createGain();
+  midSum.connect(kSnareSnapHp);
+  kSnareSnapHp.connect(kSnareSnapLp);
+  kSnareSnapLp.connect(kSnareSnapGain);
+  kSnareSnapGain.connect(karaokeMerger, 0, 0);
+  kSnareSnapGain.connect(karaokeMerger, 0, 1);
+
+  // --- 6 INDIVIDUAL STEM CHANNELS ---
+  // 1. LEAD VOCALS: Center-channel voice band (230Hz - 5.6kHz + presence)
   const vocalHp = ctx.createBiquadFilter();
   vocalHp.type = 'highpass';
-  vocalHp.frequency.value = 240;
+  vocalHp.frequency.value = 230;
   vocalHp.Q.value = 0.707;
   const vocalLp = ctx.createBiquadFilter();
   vocalLp.type = 'lowpass';
-  vocalLp.frequency.value = 5800;
+  vocalLp.frequency.value = 5600;
   vocalLp.Q.value = 0.707;
   const vocalPresence = ctx.createBiquadFilter();
   vocalPresence.type = 'peaking';
-  vocalPresence.frequency.value = 2600;
-  vocalPresence.Q.value = 0.9;
-  vocalPresence.gain.value = 2.2;
+  vocalPresence.frequency.value = 2650;
+  vocalPresence.Q.value = 0.85;
+  vocalPresence.gain.value = 2.0;
   const vocalsGain = ctx.createGain();
 
-  // 2. SUB & BASSLINE: Clean Linkwitz-Riley 4th-order low-pass 20Hz - 175Hz
+  // 2. SUB & BASSLINE: Clean Linkwitz-Riley 4th-order low-pass 22Hz - 180Hz
   const bassHp = ctx.createBiquadFilter();
   bassHp.type = 'highpass';
   bassHp.frequency.value = 22;
   bassHp.Q.value = 0.707;
   const bassLp1 = ctx.createBiquadFilter();
   bassLp1.type = 'lowpass';
-  bassLp1.frequency.value = 175;
+  bassLp1.frequency.value = 180;
   bassLp1.Q.value = 0.707;
   const bassLp2 = ctx.createBiquadFilter();
   bassLp2.type = 'lowpass';
-  bassLp2.frequency.value = 175;
+  bassLp2.frequency.value = 180;
   bassLp2.Q.value = 0.707;
   const bassTrim = ctx.createGain();
-  bassTrim.gain.value = 1.1;
+  bassTrim.gain.value = 1.08;
   const bassGain = ctx.createGain();
 
-  // 3. KICK & SNARE (DRUMS): Punch body (80Hz) + snare crack (220Hz) + attack snap (1.8kHz)
-  const kickPunchBp = ctx.createBiquadFilter();
-  kickPunchBp.type = 'bandpass';
-  kickPunchBp.frequency.value = 80;
-  kickPunchBp.Q.value = 1.0;
+  // 3. KICK & SNARE (DRUMS): Clean low kick (<140Hz) + smooth snare body & transient snap (zero ringing)
+  const kickHp = ctx.createBiquadFilter();
+  kickHp.type = 'highpass';
+  kickHp.frequency.value = 38;
+  kickHp.Q.value = 0.707;
+  const kickLp = ctx.createBiquadFilter();
+  kickLp.type = 'lowpass';
+  kickLp.frequency.value = 140;
+  kickLp.Q.value = 0.707;
   const kickPunchGain = ctx.createGain();
-  kickPunchGain.gain.value = 1.1;
+  kickPunchGain.gain.value = 0.95;
 
   const snareCrackBp = ctx.createBiquadFilter();
   snareCrackBp.type = 'bandpass';
-  snareCrackBp.frequency.value = 225;
-  snareCrackBp.Q.value = 1.25;
+  snareCrackBp.frequency.value = 215;
+  snareCrackBp.Q.value = 0.65;
   const snareCrackGain = ctx.createGain();
-  snareCrackGain.gain.value = 1.05;
+  snareCrackGain.gain.value = 0.65;
 
   const snareSnapBp = ctx.createBiquadFilter();
   snareSnapBp.type = 'bandpass';
-  snareSnapBp.frequency.value = 1800;
-  snareSnapBp.Q.value = 1.2;
+  snareSnapBp.frequency.value = 2600;
+  snareSnapBp.Q.value = 0.65;
   const snareSnapGain = ctx.createGain();
-  snareSnapGain.gain.value = 0.55;
+  snareSnapGain.gain.value = 0.42;
 
   const drumsGain = ctx.createGain();
 
-  // 4. GUITAR / PIANO / MELODY: Clean stereo L/R midrange (280Hz - 3.6kHz) + side focus
+  // 4. GUITAR / PIANO / MELODY: Clean stereo Side midrange (220Hz - 5.4kHz) + light mono warmth
   const melodyHp = ctx.createBiquadFilter();
   melodyHp.type = 'highpass';
-  melodyHp.frequency.value = 280;
+  melodyHp.frequency.value = 220;
   melodyHp.Q.value = 0.707;
   const melodyLp = ctx.createBiquadFilter();
   melodyLp.type = 'lowpass';
-  melodyLp.frequency.value = 3600;
+  melodyLp.frequency.value = 5400;
   melodyLp.Q.value = 0.707;
   const melodyPresence = ctx.createBiquadFilter();
   melodyPresence.type = 'peaking';
-  melodyPresence.frequency.value = 1350;
-  melodyPresence.Q.value = 0.75;
-  melodyPresence.gain.value = 1.8;
+  melodyPresence.frequency.value = 1450;
+  melodyPresence.Q.value = 0.7;
+  melodyPresence.gain.value = 1.6;
+  const melodySideToL = ctx.createGain();
+  melodySideToL.gain.value = 1.05;
+  const melodySideToR = ctx.createGain();
+  melodySideToR.gain.value = -1.05;
 
   const melodyMonoBp = ctx.createBiquadFilter();
   melodyMonoBp.type = 'bandpass';
-  melodyMonoBp.frequency.value = 920;
-  melodyMonoBp.Q.value = 0.75;
+  melodyMonoBp.frequency.value = 900;
+  melodyMonoBp.Q.value = 0.6;
   const melodyMonoBleed = ctx.createGain();
-  melodyMonoBleed.gain.value = 0.25;
+  melodyMonoBleed.gain.value = 0.14;
 
   const melodyGain = ctx.createGain();
 
-  // 5. HI-HATS & SPARKLE PERCUSSION: Crisp stereo highs 5.2kHz - 16.5kHz
+  // 5. HI-HATS & SPARKLE PERCUSSION: Crisp stereo highs 5.2kHz - 18kHz (no gap with melody 5.4kHz)
   const percHpL = ctx.createBiquadFilter();
   percHpL.type = 'highpass';
   percHpL.frequency.value = 5200;
@@ -246,41 +365,26 @@ function buildStemBankInternal(
   const percSparkleL = ctx.createBiquadFilter();
   percSparkleL.type = 'highshelf';
   percSparkleL.frequency.value = 9500;
-  percSparkleL.gain.value = 3.0;
+  percSparkleL.gain.value = 2.4;
   const percSparkleR = ctx.createBiquadFilter();
   percSparkleR.type = 'highshelf';
   percSparkleR.frequency.value = 9500;
-  percSparkleR.gain.value = 3.0;
+  percSparkleR.gain.value = 2.4;
   const percussionGain = ctx.createGain();
   const percGateL = ctx.createGain();
   const percGateR = ctx.createGain();
 
-  // 6. BACKING / STRINGS / PADS: True stereo ambient harmonic bed (no Haas comb smear!)
-  const backingHpL = ctx.createBiquadFilter();
-  backingHpL.type = 'highpass';
-  backingHpL.frequency.value = 190;
-  backingHpL.Q.value = 0.707;
-  const backingLpL = ctx.createBiquadFilter();
-  backingLpL.type = 'lowpass';
-  backingLpL.frequency.value = 4200;
-  backingLpL.Q.value = 0.707;
-
-  const backingHpR = ctx.createBiquadFilter();
-  backingHpR.type = 'highpass';
-  backingHpR.frequency.value = 190;
-  backingHpR.Q.value = 0.707;
-  const backingLpR = ctx.createBiquadFilter();
-  backingLpR.type = 'lowpass';
-  backingLpR.frequency.value = 4200;
-  backingLpR.Q.value = 0.707;
-
-  const backingSideBoost = ctx.createGain();
-  backingSideBoost.gain.value = 0.75;
-  const backingSideLp = ctx.createBiquadFilter();
-  backingSideLp.type = 'lowpass';
-  backingSideLp.frequency.value = 4200;
-  const backingGateL = ctx.createGain();
-  const backingGateR = ctx.createGain();
+  // 6. BACKING / STRINGS / PADS: Pure stereo Side harmonic layer (175Hz - 6.8kHz) with zero center vocal leak
+  const backingHp = ctx.createBiquadFilter();
+  backingHp.type = 'highpass';
+  backingHp.frequency.value = 175;
+  backingHp.Q.value = 0.707;
+  const backingLp = ctx.createBiquadFilter();
+  backingLp.type = 'lowpass';
+  backingLp.frequency.value = 6800;
+  backingLp.Q.value = 0.707;
+  const backingSideToL = ctx.createGain();
+  const backingSideToR = ctx.createGain();
   const backingGain = ctx.createGain();
 
   const gains: Record<SixStemId, GainNode> = {
@@ -329,8 +433,9 @@ function buildStemBankInternal(
   connectMonoToStereoOut(bassGain);
 
   // 3. Kick & Snare (Drums) path
-  midSum.connect(kickPunchBp);
-  kickPunchBp.connect(kickPunchGain);
+  midSum.connect(kickHp);
+  kickHp.connect(kickLp);
+  kickLp.connect(kickPunchGain);
   kickPunchGain.connect(drumsGain);
 
   midSum.connect(snareCrackBp);
@@ -344,16 +449,21 @@ function buildStemBankInternal(
   if (includeAnalysers) drumsGain.connect(analysers.drums);
   connectMonoToStereoOut(drumsGain);
 
-  // 4. Guitar / Piano / Melody path
+  // 4. Guitar / Piano / Melody path (true stereo Side reconstruction + tiny mid anchor)
   sideSum.connect(melodyHp);
   melodyHp.connect(melodyLp);
   melodyLp.connect(melodyPresence);
   melodyPresence.connect(melodyGain);
+  melodyGain.connect(melodySideToL);
+  melodyGain.connect(melodySideToR);
+  melodySideToL.connect(stereoMerger, 0, 0);
+  melodySideToR.connect(stereoMerger, 0, 1);
+
   midSum.connect(melodyMonoBp);
   melodyMonoBp.connect(melodyMonoBleed);
-  melodyMonoBleed.connect(melodyGain);
+  melodyMonoBleed.connect(stereoMerger, 0, 0);
+  melodyMonoBleed.connect(stereoMerger, 0, 1);
   if (includeAnalysers) melodyGain.connect(analysers.melody);
-  connectMonoToStereoOut(melodyGain);
 
   // 5. Hi-Hats & Sparkle Percussion (true stereo L/R)
   splitter.connect(percHpL, 0);
@@ -369,25 +479,15 @@ function buildStemBankInternal(
   percSparkleL.connect(percussionGain);
   if (includeAnalysers) percussionGain.connect(analysers.percussion);
 
-  // 6. Backing / Strings / Pads (true stereo L/R + wide side layer, zero Haas phase cancellation)
-  splitter.connect(backingHpL, 0);
-  backingHpL.connect(backingLpL);
-  backingLpL.connect(backingGateL);
-  backingGateL.connect(stereoMerger, 0, 0);
-
-  splitter.connect(backingHpR, 1);
-  backingHpR.connect(backingLpR);
-  backingLpR.connect(backingGateR);
-  backingGateR.connect(stereoMerger, 0, 1);
-
-  sideSum.connect(backingSideLp);
-  backingSideLp.connect(backingSideBoost);
-  backingSideBoost.connect(backingGain);
-  backingGain.connect(stereoMerger, 0, 0);
-  backingGain.connect(stereoMerger, 0, 1);
-  if (includeAnalysers) {
-    backingLpL.connect(analysers.backing);
-  }
+  // 6. Backing / Strings / Pads (true stereo Side only, clean vocal rejection)
+  sideSum.connect(backingHp);
+  backingHp.connect(backingLp);
+  backingLp.connect(backingGain);
+  backingGain.connect(backingSideToL);
+  backingGain.connect(backingSideToR);
+  backingSideToL.connect(stereoMerger, 0, 0);
+  backingSideToR.connect(stereoMerger, 0, 1);
+  if (includeAnalysers) backingGain.connect(analysers.backing);
 
   return {
     input,
@@ -406,23 +506,47 @@ function buildStemBankInternal(
         (id) => Math.abs((levels[id] ?? 1) - 1) <= 0.03
       );
 
-      // Keep stem gains active so LED peak meters respond smoothly in both flat & isolated modes
+      // Detect Karaoke / instrumental-only mode (vocals attenuated while >=3 instrumental stems remain up)
+      const instrumentalKeys: SixStemId[] = ['bass', 'drums', 'melody', 'percussion', 'backing'];
+      const activeInstrCount = instrumentalKeys.filter((id) => (levels[id] ?? 0) >= 0.4).length;
+      const isKaraokeMode = !allFlat && (levels.vocals ?? 1) <= 0.15 && activeInstrCount >= 3;
+
+      // Keep stem gains active so LED peak meters respond accurately in all modes
       gains.vocals.gain.setTargetAtTime(levels.vocals, t, 0.02);
       gains.bass.gain.setTargetAtTime(levels.bass, t, 0.02);
       gains.drums.gain.setTargetAtTime(levels.drums, t, 0.02);
       gains.melody.gain.setTargetAtTime(levels.melody, t, 0.02);
+      melodyMonoBleed.gain.setTargetAtTime(levels.melody * 0.14, t, 0.02);
       gains.percussion.gain.setTargetAtTime(levels.percussion, t, 0.02);
       percGateL.gain.setTargetAtTime(levels.percussion, t, 0.02);
       percGateR.gain.setTargetAtTime(levels.percussion, t, 0.02);
-      gains.backing.gain.setTargetAtTime(levels.backing * 0.4, t, 0.02);
-      backingGateL.gain.setTargetAtTime(levels.backing * 0.72, t, 0.02);
-      backingGateR.gain.setTargetAtTime(levels.backing * 0.72, t, 0.02);
+      gains.backing.gain.setTargetAtTime(levels.backing, t, 0.02);
+      backingSideToL.gain.setTargetAtTime(1.1, t, 0.02);
+      backingSideToR.gain.setTargetAtTime(-1.1, t, 0.02);
+
+      // Drive Karaoke instrumental bus gains smoothly
+      const lowLvl = Math.max(levels.bass, levels.drums * 0.9);
+      const sideLvl = Math.min(1.4, 0.62 * levels.melody + 0.52 * levels.backing);
+      const airLvl = Math.min(1.35, 0.78 * levels.percussion + 0.25 * levels.melody);
+      kLowGainL.gain.setTargetAtTime(lowLvl, t, 0.02);
+      kLowGainR.gain.setTargetAtTime(lowLvl, t, 0.02);
+      kSideToL.gain.setTargetAtTime(sideLvl, t, 0.02);
+      kSideToR.gain.setTargetAtTime(-sideLvl, t, 0.02);
+      kHighGainL.gain.setTargetAtTime(airLvl, t, 0.02);
+      kHighGainR.gain.setTargetAtTime(airLvl, t, 0.02);
+      kSnareSnapGain.gain.setTargetAtTime(levels.drums * 0.34, t, 0.02);
 
       if (allFlat) {
         dryBypassGain.gain.setTargetAtTime(1, t, 0.02);
+        karaokeMasterGain.gain.setTargetAtTime(0, t, 0.02);
+        wetMasterGain.gain.setTargetAtTime(0, t, 0.02);
+      } else if (isKaraokeMode) {
+        dryBypassGain.gain.setTargetAtTime(0, t, 0.02);
+        karaokeMasterGain.gain.setTargetAtTime(1, t, 0.02);
         wetMasterGain.gain.setTargetAtTime(0, t, 0.02);
       } else {
         dryBypassGain.gain.setTargetAtTime(0, t, 0.02);
+        karaokeMasterGain.gain.setTargetAtTime(0, t, 0.02);
         wetMasterGain.gain.setTargetAtTime(1, t, 0.02);
       }
     },

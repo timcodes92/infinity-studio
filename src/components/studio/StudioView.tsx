@@ -47,7 +47,7 @@ import {
   midiToNoteName,
   MUSICAL_KEYS,
 } from '../../audio/musicTheory';
-import { DRUM_ROWS, triggerDrumHit, triggerSynthNote } from '../../audio/synthAndDrums';
+import { createDrumMasterBus, DRUM_ROWS, DrumMasterBus, triggerDrumHit, triggerSynthNote } from '../../audio/synthAndDrums';
 import { buildVocalFxChain, ensureAutoPitchWorklet, VocalChainController } from '../../audio/vocalFx';
 import { encodeAudioBufferToWav, renderProjectMixdown, triggerBlobDownload } from '../../audio/wavExporter';
 import { sendStudioNotification } from '../../utils/studioNotifications';
@@ -270,10 +270,13 @@ export const StudioView: React.FC<StudioViewProps> = ({
   const activeNodesRef = useRef<{
     sources: AudioBufferSourceNode[];
     trackGains: Map<string, { gain: GainNode; pan: StereoPannerNode }>;
+    drumBuses: Map<string, DrumMasterBus>;
   }>({
     sources: [],
     trackGains: new Map(),
+    drumBuses: new Map(),
   });
+  const lastDropScheduledBarRef = useRef<Map<string, number>>(new Map());
   const nextStepToScheduleRef = useRef<number>(0);
   const scheduledSynthNotesRef = useRef<Set<string>>(new Set());
 
@@ -854,6 +857,9 @@ export const StudioView: React.FC<StudioViewProps> = ({
         p.connect(masterIn);
         nodes = { gain: g, pan: p };
         activeNodesRef.current.trackGains.set(tr.id, nodes);
+        if (tr.type === 'drums' && !activeNodesRef.current.drumBuses.has(tr.id)) {
+          activeNodesRef.current.drumBuses.set(tr.id, createDrumMasterBus(ctx, g));
+        }
       }
       if (!nodes) return;
       const audible = hasSolo ? tr.solo : !tr.muted;
@@ -868,6 +874,7 @@ export const StudioView: React.FC<StudioViewProps> = ({
     const isRunning = ctx.state === 'running';
     const sourcesToStop = activeNodesRef.current.sources;
     const oldGains = Array.from(activeNodesRef.current.trackGains.values());
+    const oldBuses = Array.from(activeNodesRef.current.drumBuses.values());
 
     if (isRunning && sourcesToStop.length > 0) {
       // 6ms linear anti-click micro-fade out before stopping sources
@@ -898,6 +905,9 @@ export const StudioView: React.FC<StudioViewProps> = ({
           }
         }
       });
+      window.setTimeout(() => {
+        oldBuses.forEach((b) => b.dispose());
+      }, 24);
     } else {
       sourcesToStop.forEach((s) => {
         try {
@@ -907,9 +917,12 @@ export const StudioView: React.FC<StudioViewProps> = ({
           // ignore
         }
       });
+      oldBuses.forEach((b) => b.dispose());
     }
     activeNodesRef.current.sources = [];
     activeNodesRef.current.trackGains.clear();
+    activeNodesRef.current.drumBuses.clear();
+    lastDropScheduledBarRef.current.clear();
   }, []);
 
   const scheduleAudioClipsFrom = useCallback(
@@ -933,6 +946,10 @@ export const StudioView: React.FC<StudioViewProps> = ({
         tGain.connect(tPan);
         tPan.connect(masterIn);
         activeNodesRef.current.trackGains.set(track.id, { gain: tGain, pan: tPan });
+
+        if (track.type === 'drums') {
+          activeNodesRef.current.drumBuses.set(track.id, createDrumMasterBus(ctx, tGain));
+        }
 
         track.clips.forEach((clip) => {
           if (!clip.audioBlobId) return;
@@ -1123,19 +1140,44 @@ export const StudioView: React.FC<StudioViewProps> = ({
           const swing = activeClip?.drumSwing ?? track.drumSwing;
           const rowVols = activeClip?.drumRowVolumes ?? track.drumRowVolumes;
           const rowMuted = activeClip?.drumRowMuted ?? track.drumRowMuted;
+          const hatRolls = activeClip?.drumHatRolls || track.drumHatRolls;
+          const stepVelocities = activeClip?.drumStepVelocities || track.drumStepVelocities;
+          const glideSteps = activeClip?.drum808GlideSteps || track.drum808GlideSteps;
+          const dropFxEnabled = activeClip?.drumDropFxEnabled ?? track.drumDropFxEnabled ?? false;
           const swingDelay = stepInBar % 2 === 1 ? swing * stepSec : 0;
           const gNode = activeNodesRef.current.trackGains.get(track.id)?.gain || masterIn;
+          const drumBus = activeNodesRef.current.drumBuses.get(track.id);
+
+          const wrappedBarNum = Math.floor(wrappedStepTimelineSec / barSec + 0.001);
+          const globalBarNum = Math.floor(stepTimelineSec / barSec + 0.001);
+          if (
+            dropFxEnabled &&
+            stepInBar === 14 &&
+            (wrappedBarNum + 1) % 4 === 0 &&
+            lastDropScheduledBarRef.current.get(track.id) !== globalBarNum
+          ) {
+            lastDropScheduledBarRef.current.set(track.id, globalBarNum);
+            drumBus?.scheduleTapeStopDropAt(Math.max(ctx.currentTime + 0.01, exactBaseCtxTime + stepSec * 2), stepSec);
+          }
+
           DRUM_ROWS.forEach((row) => {
             if (rowMuted?.[row.id]) return;
             if (patternToUse[row.id]?.[stepInBar]) {
-              const vel = 0.88 * (rowVols?.[row.id] ?? 1);
+              const stepVelMod = stepVelocities?.[row.id]?.[stepInBar] ?? 1;
+              const vel = 0.88 * (rowVols?.[row.id] ?? 1) * stepVelMod;
               triggerDrumHit(
                 ctx,
                 gNode,
                 row.id,
                 kit,
                 Math.max(ctx.currentTime + 0.002, exactBaseCtxTime + swingDelay),
-                vel
+                vel,
+                {
+                  bus: drumBus,
+                  glideSemitones: row.id === '808' ? (glideSteps?.[stepInBar] ?? 0) : 0,
+                  hihatRoll: row.id === 'hihat' && Boolean(hatRolls?.[stepInBar]),
+                  stepSec,
+                }
               );
             }
           });
@@ -1167,20 +1209,43 @@ export const StudioView: React.FC<StudioViewProps> = ({
             const swing = activeClip?.drumSwing ?? track.drumSwing;
             const rowVols = activeClip?.drumRowVolumes ?? track.drumRowVolumes;
             const rowMuted = activeClip?.drumRowMuted ?? track.drumRowMuted;
+            const hatRolls = activeClip?.drumHatRolls || track.drumHatRolls;
+            const stepVelocities = activeClip?.drumStepVelocities || track.drumStepVelocities;
+            const glideSteps = activeClip?.drum808GlideSteps || track.drum808GlideSteps;
+            const dropFxEnabled = activeClip?.drumDropFxEnabled ?? track.drumDropFxEnabled ?? false;
             const swingDelay = stepInBar % 2 === 1 ? swing * stepSec : 0;
             const gNode = activeNodesRef.current.trackGains.get(track.id)?.gain || masterIn;
+            const drumBus = activeNodesRef.current.drumBuses.get(track.id);
+
+            const globalBarNum = Math.floor(globalStep / 16);
+            if (
+              dropFxEnabled &&
+              stepInBar === 14 &&
+              (globalBarNum + 1) % 4 === 0 &&
+              lastDropScheduledBarRef.current.get(track.id) !== globalBarNum
+            ) {
+              lastDropScheduledBarRef.current.set(track.id, globalBarNum);
+              drumBus?.scheduleTapeStopDropAt(Math.max(ctx.currentTime + 0.01, exactBaseCtxTime + stepSec * 2), stepSec);
+            }
 
             DRUM_ROWS.forEach((row) => {
               if (rowMuted?.[row.id]) return;
               if (patternToUse[row.id]?.[stepInBar]) {
-                const vel = 0.88 * (rowVols?.[row.id] ?? 1);
+                const stepVelMod = stepVelocities?.[row.id]?.[stepInBar] ?? 1;
+                const vel = 0.88 * (rowVols?.[row.id] ?? 1) * stepVelMod;
                 triggerDrumHit(
                   ctx,
                   gNode,
                   row.id,
                   kit,
                   Math.max(ctx.currentTime + 0.002, exactBaseCtxTime + swingDelay),
-                  vel
+                  vel,
+                  {
+                    bus: drumBus,
+                    glideSemitones: row.id === '808' ? (glideSteps?.[stepInBar] ?? 0) : 0,
+                    hihatRoll: row.id === 'hihat' && Boolean(hatRolls?.[stepInBar]),
+                    stepSec,
+                  }
                 );
               }
             });
@@ -1839,14 +1904,19 @@ export const StudioView: React.FC<StudioViewProps> = ({
         const nextTracks = prev.tracks.map((t) => {
           if (t.id !== trackId) return t;
           const updated = { ...t, ...patch };
-          // Keep Beat Maker clips synced with live 16-step edits, swing, and per-row mix
+          // Keep Beat Maker clips synced with live 16-step edits, swing, rolls, 808 glides, and per-row mix
           if (
             updated.type === 'drums' &&
             (patch.drumPattern ||
               patch.drumKit ||
+              patch.drumPreset !== undefined ||
               patch.drumSwing !== undefined ||
               patch.drumRowVolumes ||
-              patch.drumRowMuted) &&
+              patch.drumRowMuted ||
+              patch.drumHatRolls ||
+              patch.drumStepVelocities ||
+              patch.drum808GlideSteps ||
+              patch.drumDropFxEnabled !== undefined) &&
             updated.clips.length >= 1
           ) {
             updated.clips = updated.clips.map((c) =>
@@ -1863,9 +1933,14 @@ export const StudioView: React.FC<StudioViewProps> = ({
                     ),
                     drumPattern: updated.drumPattern,
                     drumKit: updated.drumKit,
+                    drumPreset: updated.drumPreset,
                     drumSwing: updated.drumSwing,
                     drumRowVolumes: updated.drumRowVolumes,
                     drumRowMuted: updated.drumRowMuted,
+                    drumHatRolls: updated.drumHatRolls,
+                    drumStepVelocities: updated.drumStepVelocities,
+                    drum808GlideSteps: updated.drum808GlideSteps,
+                    drumDropFxEnabled: updated.drumDropFxEnabled,
                   }
                 : c
             );
@@ -1946,9 +2021,16 @@ export const StudioView: React.FC<StudioViewProps> = ({
         ),
         drumPattern: JSON.parse(JSON.stringify(tr.drumPattern)),
         drumKit: tr.drumKit,
+        drumPreset: tr.drumPreset,
         drumSwing: tr.drumSwing,
         drumRowVolumes: tr.drumRowVolumes ? { ...tr.drumRowVolumes } : undefined,
         drumRowMuted: tr.drumRowMuted ? { ...tr.drumRowMuted } : undefined,
+        drumHatRolls: tr.drumHatRolls ? [...tr.drumHatRolls] : undefined,
+        drumStepVelocities: tr.drumStepVelocities
+          ? (JSON.parse(JSON.stringify(tr.drumStepVelocities)) as StudioTrack['drumStepVelocities'])
+          : undefined,
+        drum808GlideSteps: tr.drum808GlideSteps ? [...tr.drum808GlideSteps] : undefined,
+        drumDropFxEnabled: tr.drumDropFxEnabled,
       };
       const nextTracks = projectRef.current.tracks.map((t) =>
         t.id === trackId ? { ...t, clips: [...t.clips, clip] } : t
@@ -1962,6 +2044,42 @@ export const StudioView: React.FC<StudioViewProps> = ({
     },
     [onUpdateProject]
   );
+
+  const handleTriggerLiveDropFx = useCallback((trackId: string) => {
+    const ctx = audioHub.getContext();
+    const stepSec = 60 / Math.max(40, projectRef.current.bpm) / 4;
+    const tr = projectRef.current.tracks.find((t) => t.id === trackId);
+    const bus = activeNodesRef.current.drumBuses.get(trackId);
+    const doTrigger = (audioCtx: AudioContext) => {
+      if (bus) {
+        bus.scheduleTapeStopDropAt(audioCtx.currentTime + stepSec * 1.6, stepSec);
+        return;
+      }
+      const tempBus = createDrumMasterBus(audioCtx, audioHub.getMasterInput());
+      const now = audioCtx.currentTime + 0.01;
+      const dropTime = now + stepSec * 1.6;
+      const kit = tr?.drumKit || 'grime';
+      triggerDrumHit(audioCtx, audioHub.getMasterInput(), 'snare', kit, now, 0.82, { bus: tempBus });
+      triggerDrumHit(audioCtx, audioHub.getMasterInput(), 'hihat', kit, now + stepSec * 0.4, 0.9, {
+        bus: tempBus,
+        hihatRoll: true,
+        stepSec,
+      });
+      tempBus.scheduleTapeStopDropAt(dropTime, stepSec);
+      triggerDrumHit(audioCtx, audioHub.getMasterInput(), 'kick', kit, dropTime, 1.05, { bus: tempBus });
+      triggerDrumHit(audioCtx, audioHub.getMasterInput(), '808', kit, dropTime, 1.05, {
+        bus: tempBus,
+        glideSemitones: 12,
+      });
+      triggerDrumHit(audioCtx, audioHub.getMasterInput(), 'stabs', kit, dropTime, 0.95, { bus: tempBus });
+      window.setTimeout(() => tempBus.dispose(), Math.ceil((stepSec * 1.6 + 1.2) * 1000));
+    };
+    if (ctx.state === 'running') {
+      doTrigger(ctx);
+    } else {
+      void audioHub.resumeContext().then(doTrigger);
+    }
+  }, []);
 
   const handleSyncSynthPhrase = useCallback(
     (trackId: string, notes: SynthNoteEvent[], totalSec: number, label = 'Piano Phrase') => {
@@ -3972,10 +4090,14 @@ export const StudioView: React.FC<StudioViewProps> = ({
                 ? selectedTrack
                 : project.tracks.find((t) => t.type === 'drums')
             }
+            bpm={project.bpm}
+            mastering={project.mastering}
             activeStep={activeStep}
             isPlaying={isPlaying}
             onUpdateTrack={updateTrack}
+            onChangeBpm={(nextBpm) => onUpdateProject((prev) => ({ ...prev, bpm: nextBpm }))}
             onCommitDrumClip={handleCommitDrumClip}
+            onTriggerLiveDropFx={handleTriggerLiveDropFx}
           />
         )}
 

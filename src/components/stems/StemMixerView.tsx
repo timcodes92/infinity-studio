@@ -282,7 +282,7 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
   const [loopA, setLoopA] = useState<number | null>(null);
   const [loopB, setLoopB] = useState<number | null>(null);
   const [abLoopEnabled, setAbLoopEnabled] = useState(false);
-  const [activePreset, setActivePreset] = useState<
+  type StemPresetMode =
     | 'all'
     | 'karaoke'
     | 'vocals-only'
@@ -292,9 +292,45 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
     | 'bass-only'
     | 'drums-only'
     | 'percussion-only'
-    | 'backing-only'
-    | null
-  >('all');
+    | 'backing-only';
+
+  const inferStemPreset = useCallback(
+    (mute: Record<StemId, boolean>, solo: Record<StemId, boolean>): StemPresetMode | null => {
+      const anySolo = Object.values(solo).some(Boolean);
+      const anyMute = Object.values(mute).some(Boolean);
+      if (!anySolo && !anyMute) return 'all';
+      if (
+        !anySolo &&
+        mute.vocals &&
+        !mute.bass &&
+        !mute.drums &&
+        !mute.melody &&
+        !mute.percussion &&
+        !mute.backing
+      ) {
+        return 'karaoke';
+      }
+      const soloKeys = (Object.keys(solo) as StemId[]).filter((k) => solo[k]);
+      if (soloKeys.length === 1) {
+        const k = soloKeys[0];
+        if (k === 'vocals') return 'vocals-only';
+        if (k === 'bass') return 'bass-only';
+        if (k === 'drums') return 'drums-only';
+        if (k === 'melody') return 'piano-only';
+        if (k === 'percussion') return 'percussion-only';
+        if (k === 'backing') return 'backing-only';
+      }
+      return null;
+    },
+    []
+  );
+
+  const [activePreset, setActivePreset] = useState<StemPresetMode | null>(() =>
+    inferStemPreset(
+      project.stemData.stemMute || { ...DEFAULT_STEM_FLAGS },
+      project.stemData.stemSolo || { ...DEFAULT_STEM_FLAGS }
+    )
+  );
 
   // Lyrics Mode (View synced vs Edit)
   const [editingLyrics, setEditingLyrics] = useState(false);
@@ -394,13 +430,16 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
   useEffect(() => {
     if (loadedProjectIdRef.current !== project.id) {
       loadedProjectIdRef.current = project.id;
+      const nextMute = project.stemData.stemMute || { ...DEFAULT_STEM_FLAGS };
+      const nextSolo = project.stemData.stemSolo || { ...DEFAULT_STEM_FLAGS };
       setStemVol(project.stemData.stemVol || { ...DEFAULT_STEM_VOL });
-      setStemMute(project.stemData.stemMute || { ...DEFAULT_STEM_FLAGS });
-      setStemSolo(project.stemData.stemSolo || { ...DEFAULT_STEM_FLAGS });
+      setStemMute(nextMute);
+      setStemSolo(nextSolo);
       setPitchSemitones(project.stemData.pitchSemitones ?? 0);
       setPlaybackSpeed(project.stemData.playbackSpeed ?? 1.0);
+      setActivePreset(inferStemPreset(nextMute, nextSolo));
     }
-  }, [project.id, project.stemData]);
+  }, [project.id, project.stemData, inferStemPreset]);
 
   const stemPersistTimerRef = useRef<number | null>(null);
 
@@ -2489,16 +2528,16 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
               <div className="flex items-center gap-1.5 flex-wrap">
                 {(
                   [
-                    { id: 'all', label: 'All Stems', accent: false },
-                    { id: 'karaoke', label: 'Karaoke (No Vocals)', accent: true },
-                    { id: 'vocals-only', label: 'Lead Vocals Only', accent: false },
-                    { id: 'backing-vocals-only', label: 'Backing Vocals Only', accent: false },
-                    { id: 'piano-only', label: 'Piano / Keys Only', accent: false },
-                    { id: 'melody-only', label: 'Guitar / Melody Only', accent: false },
-                    { id: 'bass-only', label: 'Bassline Only', accent: false },
-                    { id: 'drums-only', label: 'Drums Only', accent: false },
-                    { id: 'percussion-only', label: 'Hi-Hats & Percussion Only', accent: false },
-                    { id: 'backing-only', label: 'Strings / Pads Only', accent: false },
+                    { id: 'all', label: 'All Stems' },
+                    { id: 'karaoke', label: 'Karaoke (No Vocals)' },
+                    { id: 'vocals-only', label: 'Lead Vocals Only' },
+                    { id: 'backing-vocals-only', label: 'Backing Vocals Only' },
+                    { id: 'piano-only', label: 'Piano / Keys Only' },
+                    { id: 'melody-only', label: 'Guitar / Melody Only' },
+                    { id: 'bass-only', label: 'Bassline Only' },
+                    { id: 'drums-only', label: 'Drums Only' },
+                    { id: 'percussion-only', label: 'Hi-Hats & Percussion Only' },
+                    { id: 'backing-only', label: 'Strings / Pads Only' },
                   ] as const
                 ).map((preset) => {
                   const isActive = activePreset === preset.id;
@@ -2506,13 +2545,12 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
                     <button
                       key={preset.id}
                       type="button"
+                      aria-pressed={isActive}
                       onClick={() => applyPracticeMode(preset.id)}
                       className={`px-3 py-1.5 rounded-full border text-[11px] font-medium transition-colors duration-150 active:scale-95 cursor-pointer ${
                         isActive
-                          ? 'bg-[#F12C4C] border-[#F12C4C] text-white font-bold'
-                          : preset.accent
-                            ? 'bg-[#111115] border-[#00E5FF]/40 hover:bg-[#00E5FF]/15 text-[#00E5FF]'
-                            : 'bg-[#18181D] border-[#26262E] hover:border-white/25 hover:bg-[#22222A] text-zinc-200'
+                          ? 'bg-[#F12C4C] border-[#F12C4C] text-white font-bold shadow-[0_0_12px_rgba(241,44,76,0.28)]'
+                          : 'bg-[#18181D] border-[#26262E] hover:border-white/25 hover:bg-[#22222A] text-zinc-200'
                       }`}
                     >
                       {preset.label}

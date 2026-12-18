@@ -5,8 +5,9 @@ export type MusicalScale = 'Major' | 'Minor' | 'Dorian' | 'Mixolydian' | 'Pentat
 
 export type TrackType = 'mic' | 'drums' | 'synth' | 'audio';
 
-export type DrumKitId = 'afrobeats' | 'amapiano' | 'trap' | 'drill' | 'hiphop';
-export type DrumRowId = 'kick' | '808' | 'snare' | 'logdrum' | 'hihat' | 'clap' | 'rimshot';
+export type DrumKitId = 'afrobeats' | 'amapiano' | 'trap' | 'drill' | 'grime' | 'hiphop';
+export type DrumRowId = 'kick' | '808' | 'snare' | 'logdrum' | 'hihat' | 'clap' | 'rimshot' | 'stabs';
+export type BeatPresetId = 'grime-drop' | 'edit-stutter' | 'sub-heavy';
 
 export type SynthPresetId = 'grand-piano' | 'rhodes' | '808-sub' | 'warm-pad' | 'lead-synth';
 
@@ -52,6 +53,11 @@ export interface AudioClip {
   drumSwing?: number;
   drumRowVolumes?: Partial<Record<DrumRowId, number>>;
   drumRowMuted?: Partial<Record<DrumRowId, boolean>>;
+  drumPreset?: BeatPresetId;
+  drumHatRolls?: boolean[];
+  drumStepVelocities?: Partial<Record<DrumRowId, number[]>>;
+  drumDropFxEnabled?: boolean;
+  drum808GlideSteps?: number[];
 }
 
 export interface StudioTrack {
@@ -72,6 +78,12 @@ export interface StudioTrack {
   drumSwing: number; // 0 to 0.4
   drumRowVolumes?: Partial<Record<DrumRowId, number>>;
   drumRowMuted?: Partial<Record<DrumRowId, boolean>>;
+  drumPreset?: BeatPresetId;
+  drumHatRolls?: boolean[];
+  drumStepVelocities?: Partial<Record<DrumRowId, number[]>>;
+  drumDropFxEnabled?: boolean;
+  drum808GlideSteps?: number[];
+  drumCustomSampleNames?: Partial<Record<DrumRowId, string>>;
   clips: AudioClip[];
 }
 

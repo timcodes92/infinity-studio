@@ -1,7 +1,7 @@
-import { StudioProject } from '../types/studio';
+import { MasteringSettings, StudioProject, StudioTrack } from '../types/studio';
 import { buildMasteringChain, CHANNEL_HEADROOM_GAIN } from './audioContext';
 import { buildSixStemGraph, SixStemId } from './stemAnalyzer';
-import { DRUM_ROWS, triggerDrumHit, triggerSynthNote } from './synthAndDrums';
+import { createDrumMasterBus, DRUM_ROWS, DrumMasterBus, triggerDrumHit, triggerSynthNote } from './synthAndDrums';
 
 export function encodeAudioBufferToWav(buffer: AudioBuffer): Blob {
   const numChannels = Math.min(2, buffer.numberOfChannels);
@@ -118,11 +118,22 @@ export async function renderProjectMixdown(
     trackGain.connect(trackPan);
     trackPan.connect(mastering.input);
 
+    const drumBus: DrumMasterBus | null =
+      track.type === 'drums' ? createDrumMasterBus(offline, trackGain) : null;
+
     if (track.type === 'drums' && track.clips.length === 0) {
       const hasSteps = DRUM_ROWS.some((r) => track.drumPattern?.[r.id]?.some(Boolean));
       if (hasSteps) {
         const totalDrumBars = Math.max(4, Math.ceil(maxEndSec / barDur));
+        const hatRolls = track.drumHatRolls;
+        const stepVels = track.drumStepVelocities;
+        const glides = track.drum808GlideSteps;
+        const dropFx = Boolean(track.drumDropFxEnabled);
+
         for (let r = 0; r < totalDrumBars; r++) {
+          if (dropFx && r > 0 && r % 4 === 0) {
+            drumBus?.scheduleTapeStopDropAt(r * barDur, stepSec);
+          }
           for (let s = 0; s < 16; s++) {
             const swingOffset = s % 2 === 1 ? track.drumSwing * stepSec : 0;
             const hitTime = r * barDur + s * stepSec + swingOffset;
@@ -131,7 +142,13 @@ export async function renderProjectMixdown(
               if (track.drumRowMuted?.[row.id]) return;
               if (track.drumPattern?.[row.id]?.[s]) {
                 const rowVol = track.drumRowVolumes?.[row.id] ?? 1;
-                triggerDrumHit(offline, trackGain, row.id, track.drumKit, hitTime, 0.88 * rowVol);
+                const stepVel = stepVels?.[row.id]?.[s] ?? 1;
+                triggerDrumHit(offline, trackGain, row.id, track.drumKit, hitTime, 0.88 * rowVol * stepVel, {
+                  bus: drumBus || undefined,
+                  glideSemitones: row.id === '808' ? (glides?.[s] ?? 0) : 0,
+                  hihatRoll: row.id === 'hihat' ? Boolean(hatRolls?.[s]) : false,
+                  stepSec,
+                });
               }
             });
           }
@@ -158,8 +175,15 @@ export async function renderProjectMixdown(
         const swing = clip.drumSwing ?? track.drumSwing;
         const rowVols = clip.drumRowVolumes ?? track.drumRowVolumes;
         const rowMuted = clip.drumRowMuted ?? track.drumRowMuted;
+        const hatRolls = clip.drumHatRolls ?? track.drumHatRolls;
+        const stepVels = clip.drumStepVelocities ?? track.drumStepVelocities;
+        const glides = clip.drum808GlideSteps ?? track.drum808GlideSteps;
+        const dropFx = clip.drumDropFxEnabled ?? Boolean(track.drumDropFxEnabled);
         const reps = Math.max(1, Math.ceil(clip.durationSec / barDur));
         for (let r = 0; r < reps; r++) {
+          if (dropFx && r > 0 && r % 4 === 0) {
+            drumBus?.scheduleTapeStopDropAt(clip.startSec + r * barDur, stepSec);
+          }
           for (let s = 0; s < 16; s++) {
             const swingOffset = s % 2 === 1 ? swing * stepSec : 0;
             const hitTime = clip.startSec + r * barDur + s * stepSec + swingOffset;
@@ -168,7 +192,13 @@ export async function renderProjectMixdown(
               if (rowMuted?.[row.id]) return;
               if (clip.drumPattern?.[row.id]?.[s]) {
                 const rowVol = rowVols?.[row.id] ?? 1;
-                triggerDrumHit(offline, trackGain, row.id, kit, hitTime, 0.88 * rowVol);
+                const stepVel = stepVels?.[row.id]?.[s] ?? 1;
+                triggerDrumHit(offline, trackGain, row.id, kit, hitTime, 0.88 * rowVol * stepVel, {
+                  bus: drumBus || undefined,
+                  glideSemitones: row.id === '808' ? (glides?.[s] ?? 0) : 0,
+                  hihatRoll: row.id === 'hihat' ? Boolean(hatRolls?.[s]) : false,
+                  stepSec,
+                });
               }
             });
           }
@@ -186,6 +216,54 @@ export async function renderProjectMixdown(
       }
     });
   });
+
+  return offline.startRendering();
+}
+
+export async function renderBeatMakerWav(
+  track: StudioTrack,
+  bpm: number,
+  mastering: MasteringSettings,
+  bars = 8
+): Promise<AudioBuffer> {
+  const sampleRate = 44100;
+  const stepSec = 60 / Math.max(40, bpm) / 4;
+  const barDur = stepSec * 16;
+  const totalSec = Math.min(180, bars * barDur + 1.0);
+  const offline = new OfflineAudioContext(2, Math.ceil(totalSec * sampleRate), sampleRate);
+
+  const master = buildMasteringChain(offline, mastering);
+  master.output.connect(offline.destination);
+
+  const trackGain = offline.createGain();
+  trackGain.gain.value = Math.max(0.4, track.volume) * CHANNEL_HEADROOM_GAIN;
+  trackGain.connect(master.input);
+
+  const drumBus = createDrumMasterBus(offline, trackGain);
+  const dropFx = Boolean(track.drumDropFxEnabled);
+
+  for (let r = 0; r < bars; r++) {
+    if (dropFx && r > 0 && r % 4 === 0) {
+      drumBus.scheduleTapeStopDropAt(r * barDur, stepSec);
+    }
+    for (let s = 0; s < 16; s++) {
+      const swingOffset = s % 2 === 1 ? (track.drumSwing ?? 0.08) * stepSec : 0;
+      const hitTime = r * barDur + s * stepSec + swingOffset;
+      DRUM_ROWS.forEach((row) => {
+        if (track.drumRowMuted?.[row.id]) return;
+        if (track.drumPattern?.[row.id]?.[s]) {
+          const rowVol = track.drumRowVolumes?.[row.id] ?? 1;
+          const stepVel = track.drumStepVelocities?.[row.id]?.[s] ?? 1;
+          triggerDrumHit(offline, trackGain, row.id, track.drumKit, hitTime, 0.92 * rowVol * stepVel, {
+            bus: drumBus,
+            glideSemitones: row.id === '808' ? (track.drum808GlideSteps?.[s] ?? 0) : 0,
+            hihatRoll: row.id === 'hihat' ? Boolean(track.drumHatRolls?.[s]) : false,
+            stepSec,
+          });
+        }
+      });
+    }
+  }
 
   return offline.startRendering();
 }
