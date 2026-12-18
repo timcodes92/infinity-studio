@@ -33,11 +33,8 @@ function resamplePeaks(peaks: number[], targetPoints: number): number[] {
       samples.push(Math.max(0, Math.min(1, localMax)));
     }
   } else if (len === 1) {
-    const base = Math.max(0.1, Math.min(1, peaks[0] || 0));
-    samples = Array.from({ length: targetPoints }, (_, i) => {
-      const micro = 0.25 + 0.75 * Math.abs(Math.sin(i * 0.83) * Math.cos(i * 0.37));
-      return base * micro;
-    });
+    const base = Math.max(0.05, Math.min(1, peaks[0] || 0));
+    samples = Array.from({ length: targetPoints }, () => base);
   } else {
     samples = [];
     for (let i = 0; i < targetPoints; i++) {
@@ -46,13 +43,7 @@ function resamplePeaks(peaks: number[], targetPoints: number): number[] {
       const hi = Math.min(len - 1, lo + 1);
       const frac = pos - lo;
       const interp = (peaks[lo] || 0) * (1 - frac) + (peaks[hi] || 0) * frac;
-      // Add crisp transient articulation when upsampling sparse envelopes
-      const densityRatio = targetPoints / Math.max(1, len);
-      const articulation =
-        densityRatio > 1.35
-          ? 0.32 + 0.68 * Math.abs(Math.sin(i * 1.618 + lo * 0.41) * Math.cos(i * 0.67))
-          : 1;
-      samples.push(Math.max(0, Math.min(1, interp * articulation)));
+      samples.push(Math.max(0, Math.min(1, interp)));
     }
   }
 

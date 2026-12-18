@@ -1,4 +1,5 @@
 import { createDefaultMastering } from '../audio/audioContext';
+import { computeDrumClipPeaks, computeSynthClipPeaks } from '../audio/musicTheory';
 import {
   createDefaultDrumRowMuted,
   createDefaultDrumRowVolumes,
@@ -67,6 +68,8 @@ export function createStarterProject(name = 'Session 1'): StudioProject {
   vocalTrack.autoPitch.enabled = true;
   vocalTrack.vocalFx = 'warm-radio';
 
+  const starterDrumVolumes = createDefaultDrumRowVolumes();
+  const starterDrumMuted = createDefaultDrumRowMuted();
   const drumTrack = createTrack('drums', 1, 'Afrobeats Drums');
   drumTrack.clips = [
     {
@@ -76,12 +79,19 @@ export function createStarterProject(name = 'Session 1'): StudioProject {
       offsetSec: 0,
       durationSec: barSec * 4,
       sourceDurationSec: barSec * 4,
-      peaks: Array.from({ length: 64 }, (_, i) => (i % 4 === 0 ? 0.92 : i % 2 === 0 ? 0.55 : 0.25)),
+      peaks: computeDrumClipPeaks(
+        afrobeatsPattern,
+        barSec * 4,
+        bpm,
+        starterDrumVolumes,
+        starterDrumMuted,
+        192
+      ),
       drumPattern: afrobeatsPattern,
       drumKit: 'afrobeats',
       drumSwing: drumTrack.drumSwing,
-      drumRowVolumes: createDefaultDrumRowVolumes(),
-      drumRowMuted: createDefaultDrumRowMuted(),
+      drumRowVolumes: starterDrumVolumes,
+      drumRowMuted: starterDrumMuted,
     },
   ];
 
@@ -111,7 +121,7 @@ export function createStarterProject(name = 'Session 1'): StudioProject {
       offsetSec: 0,
       durationSec: barSec * 4,
       sourceDurationSec: barSec * 4,
-      peaks: Array.from({ length: 64 }, (_, i) => (i % 16 === 0 ? 0.85 : Math.max(0.2, 0.7 - (i % 16) * 0.03))),
+      peaks: computeSynthClipPeaks(synthNotes, barSec * 4, 192),
       synthNotes,
       synthPreset: 'rhodes',
     },

@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { DrumMachineBoxIcon, PianoKeysIcon, StudioTrackBadge } from './BandLabIcons';
 import { SharedTrackEntry, StudioMode, StudioProject, StudioTrack } from '../types/studio';
+import { normalizeLegacyProjectName } from '../storage/projectVault';
 
 export type StudioRackTarget = 'drums' | 'synth' | 'vocal' | 'livefx';
 type SearchFilter = 'all' | 'projects' | 'tracks' | 'crate' | 'tools';
@@ -149,14 +150,15 @@ export const SearchModal: React.FC<SearchModalProps> = ({
       const stemInfo = proj.stemData?.trackName && proj.stemData.trackName !== 'No Track Loaded'
         ? ` · ${proj.stemData.trackName}`
         : '';
+      const displayProjName = normalizeLegacyProjectName(proj.name);
       const subtitle = `${isCurrent ? 'Current session' : 'Saved project'} · ${proj.bpm} BPM · ${proj.musicalKey} ${proj.musicalScale} · ${trackCount} tracks${stemInfo}`;
-      const keywords = `${proj.name} project session ${proj.bpm} ${proj.musicalKey} ${proj.musicalScale} ${proj.stemData?.trackName || ''}`;
-      const score = scoreMatch(query, proj.name, subtitle, keywords) + (isCurrent ? 4 : 2);
+      const keywords = `${displayProjName} project session ${proj.bpm} ${proj.musicalKey} ${proj.musicalScale} ${proj.stemData?.trackName || ''}`;
+      const score = scoreMatch(query, displayProjName, subtitle, keywords) + (isCurrent ? 4 : 2);
       if (score > 0) {
         items.push({
           id: `proj_${proj.id}`,
           category: 'projects',
-          title: proj.name,
+          title: displayProjName,
           subtitle,
           keywords,
           score,
@@ -192,7 +194,7 @@ export const SearchModal: React.FC<SearchModalProps> = ({
           : track.type === 'synth'
           ? 'Piano & Synth'
           : 'Audio';
-      const subtitle = `${typeLabel} track in ${activeProject.name} · ${clipLabel}${track.muted ? ' · Muted' : ''}`;
+      const subtitle = `${typeLabel} track in ${normalizeLegacyProjectName(activeProject.name)} · ${clipLabel}${track.muted ? ' · Muted' : ''}`;
       const keywords = keywordsForTrack(track);
       const score = scoreMatch(query, track.name, subtitle, keywords) + 3;
       if (score > 0) {
@@ -372,7 +374,7 @@ export const SearchModal: React.FC<SearchModalProps> = ({
         id: 'tool_save',
         category: 'tools',
         title: 'Save Current Project',
-        subtitle: `Save "${activeProject.name}" tracks, takes, beats & EQ`,
+        subtitle: `Save "${normalizeLegacyProjectName(activeProject.name)}" tracks, takes, beats & EQ`,
         keywords: 'save project hifadhi backup cloud',
         icon: (
           <span className="w-8 h-8 rounded-full bg-[#1E1E29] border border-[#2E2E3A] flex items-center justify-center shrink-0 text-emerald-400">

@@ -59,8 +59,8 @@ import {
   StudioProject,
 } from '../../types/studio';
 import { MasterEqLimiterBar } from '../MasterEqLimiterBar';
-import { OrganicWaveform } from '../OrganicWaveform';
 import { ProUnlockedBadge } from '../ProUnlockedBadge';
+import { WaveformCanvas } from '../WaveformCanvas';
 
 interface StemMixerViewProps {
   project: StudioProject;
@@ -1012,6 +1012,7 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
 
     const onTouchStart = (e: TouchEvent) => {
       if (e.touches.length === 2) {
+        e.preventDefault();
         const { dist } = getPinch(e.touches[0], e.touches[1]);
         pinchStartDist = Math.max(12, dist);
         pinchStartZoom = waveformZoomRef.current;
@@ -1037,7 +1038,7 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
     };
 
     scroller.addEventListener('wheel', onWheel, { passive: false });
-    scroller.addEventListener('touchstart', onTouchStart, { passive: true });
+    scroller.addEventListener('touchstart', onTouchStart, { passive: false });
     scroller.addEventListener('touchmove', onTouchMove, { passive: false });
     scroller.addEventListener('touchend', onTouchEnd, { passive: true });
     scroller.addEventListener('touchcancel', onTouchEnd, { passive: true });
@@ -2251,6 +2252,7 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
 
         {/* Interactive Zoomable & Scrubbable Waveform Display */}
         <div
+          data-waveform-scroller="true"
           ref={waveformScrollRef}
           onScroll={() => {
             if (waveformZoomRef.current > 1.02) {
@@ -2288,34 +2290,36 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
               />
             )}
 
-            {/* Base Unplayed Continuous Organic Waveform */}
+            {/* Base Unplayed High-Detail Waveform */}
             <div className="absolute inset-0 px-2 py-1.5 pointer-events-none">
-              <OrganicWaveform
+              <WaveformCanvas
                 peaks={peaks}
-                color="#52525B"
-                fillOpacity={0.36}
-                strokeOpacity={0.55}
-                strokeWidth={0.9}
-                baselineColor="rgba(255,255,255,0.12)"
-                targetPoints={Math.min(520, Math.max(320, Math.round(280 * waveformZoom)))}
+                audioBuffer={audioBuffer}
+                durationSec={duration}
+                color="#71717A"
+                fillOpacity={0.55}
+                baselineColor="rgba(255,255,255,0.14)"
+                barWidth={2}
+                barGap={1}
               />
             </div>
 
-            {/* Played Artist Gradient Continuous Waveform Overlay (clipped smoothly at 60fps) */}
+            {/* Played Artist Gradient High-Detail Waveform Overlay (clipped smoothly at 60fps) */}
             <div
               ref={playedWaveformMaskRef}
               style={{ clipPath: `inset(0 ${100 - progressPct}% 0 0)` }}
               className="absolute inset-0 px-2 py-1.5 pointer-events-none"
             >
-              <OrganicWaveform
+              <WaveformCanvas
                 peaks={peaks}
+                audioBuffer={audioBuffer}
+                durationSec={duration}
                 color="#00E5FF"
                 gradientStops={['#F12C4C', '#38BDF8', '#00E5FF']}
-                fillOpacity={0.95}
-                strokeOpacity={1}
-                strokeWidth={1.1}
-                baselineColor="rgba(0,229,255,0.45)"
-                targetPoints={Math.min(520, Math.max(320, Math.round(280 * waveformZoom)))}
+                fillOpacity={0.98}
+                baselineColor="rgba(0,229,255,0.48)"
+                barWidth={2}
+                barGap={1}
               />
             </div>
 

@@ -137,7 +137,7 @@ export const SaveProjectModal: React.FC<SaveProjectModalProps> = ({
               autoFocus
               value={name}
               onChange={(e) => setName(e.target.value)}
-              placeholder="e.g. Midnight Bongo Beat v2"
+              placeholder="e.g. Session 2"
               className="w-full px-3.5 py-2.5 rounded-xl bg-[#040406] border border-[#222230] focus:border-[#F12C4C] outline-none text-sm text-white placeholder:text-zinc-600"
             />
           </div>

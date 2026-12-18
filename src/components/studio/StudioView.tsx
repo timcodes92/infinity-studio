@@ -40,8 +40,9 @@ import {
 } from '../../audio/dragTrackStore';
 import { globalAudio } from '../../audio/globalAudioManager';
 import {
+  computeDrumClipPeaks,
+  computeSynthClipPeaks,
   computeWaveformPeaks,
-  computeWaveformSlicePeaks,
   freqToMidi,
   midiToNoteName,
   MUSICAL_KEYS,
@@ -60,7 +61,7 @@ import {
 } from '../../types/studio';
 import { MasterEqLimiterBar } from '../MasterEqLimiterBar';
 import { TransportBar } from '../TransportBar';
-import { OrganicWaveform } from '../OrganicWaveform';
+import { WaveformCanvas } from '../WaveformCanvas';
 import { DrumMachineRack } from './DrumMachineRack';
 import { LiveFxPerformanceRack } from './LiveFxPerformanceRack';
 import { NewTrackModal } from './NewTrackModal';
@@ -95,29 +96,53 @@ const MAX_PIXELS_PER_SEC = 240;
 const LOOKAHEAD_SEC = 0.11;
 
 const ClipWaveformBars: React.FC<{
-  peaks: number[];
+  clip: AudioClip;
   color: string;
-  widthPx: number;
-  offsetSec: number;
-  durationSec: number;
+  bpm: number;
   audioBuffer?: AudioBuffer;
-}> = React.memo(({ peaks, color, widthPx, offsetSec, durationSec, audioBuffer }) => {
-  const targetPoints = Math.min(480, Math.max(120, Math.round(widthPx / 2.2)));
+}> = React.memo(({ clip, color, bpm, audioBuffer }) => {
   const resolvedPeaks = React.useMemo(() => {
-    if (audioBuffer && durationSec > 0) {
-      return computeWaveformSlicePeaks(audioBuffer, offsetSec, durationSec, targetPoints);
+    if (clip.audioBlobId && audioBuffer) {
+      return clip.peaks;
     }
-    return peaks;
-  }, [audioBuffer, offsetSec, durationSec, targetPoints, peaks]);
+    if (clip.drumPattern) {
+      return computeDrumClipPeaks(
+        clip.drumPattern,
+        clip.durationSec,
+        bpm,
+        clip.drumRowVolumes,
+        clip.drumRowMuted,
+        240
+      );
+    }
+    if (clip.synthNotes && clip.synthNotes.length > 0) {
+      return computeSynthClipPeaks(clip.synthNotes, clip.durationSec, 240);
+    }
+    return clip.peaks;
+  }, [
+    clip.audioBlobId,
+    clip.peaks,
+    clip.drumPattern,
+    clip.durationSec,
+    clip.drumRowVolumes,
+    clip.drumRowMuted,
+    clip.synthNotes,
+    bpm,
+    audioBuffer,
+  ]);
 
   return (
     <div className="flex-1 min-h-0 px-1 py-1 relative flex items-center overflow-hidden pointer-events-none">
-      <OrganicWaveform
+      <WaveformCanvas
         peaks={resolvedPeaks}
+        audioBuffer={audioBuffer}
+        offsetSec={clip.offsetSec}
+        durationSec={clip.durationSec}
         color={color}
-        fillOpacity={0.92}
-        baselineColor={`${color}99`}
-        targetPoints={targetPoints}
+        fillOpacity={0.94}
+        baselineColor={`${color}80`}
+        barWidth={2}
+        barGap={1}
         className="w-full h-full"
       />
     </div>
@@ -366,14 +391,60 @@ export const StudioView: React.FC<StudioViewProps> = ({
   useEffect(() => {
     const el = desktopTimelineScrollRef.current;
     if (!el) return;
+    let pinchStartDist = 0;
+    let pinchStartPx = DEFAULT_PIXELS_PER_SEC;
+
+    const getTouchDistAndMidX = (t1: Touch, t2: Touch) => ({
+      dist: Math.hypot(t1.clientX - t2.clientX, t1.clientY - t2.clientY),
+      midX: (t1.clientX + t2.clientX) * 0.5,
+    });
+
     const onWheel = (e: WheelEvent) => {
       if (!e.ctrlKey && !e.metaKey && !e.altKey) return;
       e.preventDefault();
       const factor = Math.exp(-e.deltaY * 0.0045);
       zoomTimelineTo(pixelsPerSecRef.current * factor, e.clientX, false);
     };
+
+    const onTouchStart = (e: TouchEvent) => {
+      if (e.touches.length === 2) {
+        e.preventDefault();
+        const { dist } = getTouchDistAndMidX(e.touches[0], e.touches[1]);
+        pinchStartDist = Math.max(12, dist);
+        pinchStartPx = pixelsPerSecRef.current;
+      }
+    };
+
+    const onTouchMove = (e: TouchEvent) => {
+      if (e.touches.length !== 2) return;
+      e.preventDefault();
+      const { dist, midX } = getTouchDistAndMidX(e.touches[0], e.touches[1]);
+      if (pinchStartDist <= 0) {
+        pinchStartDist = Math.max(12, dist);
+        pinchStartPx = pixelsPerSecRef.current;
+        return;
+      }
+      zoomTimelineTo(pinchStartPx * (dist / pinchStartDist), midX, false);
+    };
+
+    const onTouchEnd = (e: TouchEvent) => {
+      if (e.touches.length < 2) {
+        pinchStartDist = 0;
+      }
+    };
+
     el.addEventListener('wheel', onWheel, { passive: false });
-    return () => el.removeEventListener('wheel', onWheel);
+    el.addEventListener('touchstart', onTouchStart, { passive: false });
+    el.addEventListener('touchmove', onTouchMove, { passive: false });
+    el.addEventListener('touchend', onTouchEnd, { passive: true });
+    el.addEventListener('touchcancel', onTouchEnd, { passive: true });
+    return () => {
+      el.removeEventListener('wheel', onWheel);
+      el.removeEventListener('touchstart', onTouchStart);
+      el.removeEventListener('touchmove', onTouchMove);
+      el.removeEventListener('touchend', onTouchEnd);
+      el.removeEventListener('touchcancel', onTouchEnd);
+    };
   }, [zoomTimelineTo]);
 
   useEffect(() => {
@@ -389,6 +460,7 @@ export const StudioView: React.FC<StudioViewProps> = ({
 
     const onTouchStart = (e: TouchEvent) => {
       if (e.touches.length === 2) {
+        e.preventDefault();
         const { dist } = getTouchDistAndMidX(e.touches[0], e.touches[1]);
         pinchStartDist = Math.max(12, dist);
         pinchStartPx = pixelsPerSecRef.current;
@@ -414,7 +486,7 @@ export const StudioView: React.FC<StudioViewProps> = ({
       }
     };
 
-    el.addEventListener('touchstart', onTouchStart, { passive: true });
+    el.addEventListener('touchstart', onTouchStart, { passive: false });
     el.addEventListener('touchmove', onTouchMove, { passive: false });
     el.addEventListener('touchend', onTouchEnd, { passive: true });
     el.addEventListener('touchcancel', onTouchEnd, { passive: true });
@@ -1454,7 +1526,7 @@ export const StudioView: React.FC<StudioViewProps> = ({
         offsetSec: 0,
         durationSec: maxEnd,
         sourceDurationSec: maxEnd,
-        peaks: Array.from({ length: 48 }, (_, i) => (i % 6 === 0 ? 0.85 : 0.42)),
+        peaks: computeSynthClipPeaks(notes, maxEnd, 192),
         synthNotes: notes,
         synthPreset: targetTrack.synthPreset,
       };
@@ -1781,6 +1853,14 @@ export const StudioView: React.FC<StudioViewProps> = ({
               c.drumPattern
                 ? {
                     ...c,
+                    peaks: computeDrumClipPeaks(
+                      updated.drumPattern,
+                      c.durationSec,
+                      prev.bpm,
+                      updated.drumRowVolumes,
+                      updated.drumRowMuted,
+                      192
+                    ),
                     drumPattern: updated.drumPattern,
                     drumKit: updated.drumKit,
                     drumSwing: updated.drumSwing,
@@ -1856,7 +1936,14 @@ export const StudioView: React.FC<StudioViewProps> = ({
         offsetSec: 0,
         durationSec: dur,
         sourceDurationSec: dur,
-        peaks: Array.from({ length: 64 }, (_, i) => (i % 4 === 0 ? 0.9 : i % 2 === 0 ? 0.55 : 0.25)),
+        peaks: computeDrumClipPeaks(
+          tr.drumPattern,
+          dur,
+          projectRef.current.bpm,
+          tr.drumRowVolumes,
+          tr.drumRowMuted,
+          192
+        ),
         drumPattern: JSON.parse(JSON.stringify(tr.drumPattern)),
         drumKit: tr.drumKit,
         drumSwing: tr.drumSwing,
@@ -1881,11 +1968,7 @@ export const StudioView: React.FC<StudioViewProps> = ({
       const tr = projectRef.current.tracks.find((t) => t.id === trackId);
       if (!tr) return;
       const dur = Math.max(1, totalSec);
-      const peaks = Array.from({ length: 64 }, (_, i) => {
-        const t = (i / 64) * dur;
-        const active = notes.some((n) => t >= n.startSec && t <= n.startSec + n.durationSec);
-        return active ? 0.82 : 0.18;
-      });
+      const peaks = computeSynthClipPeaks(notes, dur, 192);
 
       const autoClipIdx = tr.clips.findIndex(
         (c) => c.synthNotes && (c.name.startsWith('Piano Phrase') || c.name.endsWith('Keys'))
@@ -1939,11 +2022,7 @@ export const StudioView: React.FC<StudioViewProps> = ({
       const tr = projectRef.current.tracks.find((t) => t.id === trackId);
       if (!tr) return;
       const dur = Math.max(1, totalSec);
-      const peaks = Array.from({ length: 64 }, (_, i) => {
-        const t = (i / 64) * dur;
-        const active = notes.some((n) => t >= n.startSec && t <= n.startSec + n.durationSec);
-        return active ? 0.85 : 0.22;
-      });
+      const peaks = computeSynthClipPeaks(notes, dur, 192);
       const clip: AudioClip = {
         id: makeId('clp'),
         name: label,
@@ -2055,7 +2134,7 @@ export const StudioView: React.FC<StudioViewProps> = ({
           offsetSec: 0,
           durationSec: barSec * 4,
           sourceDurationSec: barSec * 4,
-          peaks: Array.from({ length: 64 }, (_, i) => (i % 16 === 0 ? 0.86 : Math.max(0.22, 0.72 - (i % 16) * 0.03))),
+          peaks: computeSynthClipPeaks(chordNotes, barSec * 4, 192),
           synthNotes: chordNotes,
           synthPreset: 'rhodes',
         },
@@ -2072,7 +2151,7 @@ export const StudioView: React.FC<StudioViewProps> = ({
           offsetSec: 0,
           durationSec: barSec * 4,
           sourceDurationSec: barSec * 4,
-          peaks: Array.from({ length: 64 }, (_, i) => (i % 4 === 0 ? 0.92 : 0.35)),
+          peaks: computeSynthClipPeaks(bassNotes, barSec * 4, 192),
           synthNotes: bassNotes,
           synthPreset: '808-sub',
         },
@@ -3216,6 +3295,7 @@ export const StudioView: React.FC<StudioViewProps> = ({
 
                 {/* Mobile Scrollable Waveform Lane */}
                 <div
+                  data-waveform-scroller="true"
                   ref={(el) => {
                     if (el) mobileLaneScrollRefs.current.set(track.id, el);
                     else mobileLaneScrollRefs.current.delete(track.id);
@@ -3328,11 +3408,9 @@ export const StudioView: React.FC<StudioViewProps> = ({
                               {clip.name}
                             </div>
                             <ClipWaveformBars
-                              peaks={clip.peaks}
+                              clip={clip}
                               color={track.color}
-                              widthPx={widthPx}
-                              offsetSec={clip.offsetSec}
-                              durationSec={clip.durationSec}
+                              bpm={project.bpm}
                               audioBuffer={clipAudioBuffer}
                             />
                           </div>
@@ -3405,6 +3483,7 @@ export const StudioView: React.FC<StudioViewProps> = ({
 
         {/* Desktop Row-Locked Track Headers + Timeline Grid (>= 768px) */}
         <div
+          data-waveform-scroller="true"
           ref={desktopTimelineScrollRef}
           onWheel={() => {
             manualTimelineScrollUntilRef.current = performance.now() + 2500;
@@ -3724,13 +3803,11 @@ export const StudioView: React.FC<StudioViewProps> = ({
                                 {clip.name}
                               </div>
 
-                              {/* High-Resolution Spike Waveform */}
+                              {/* High-Resolution Waveform Lines */}
                               <ClipWaveformBars
-                                peaks={clip.peaks}
+                                clip={clip}
                                 color={track.color}
-                                widthPx={widthPx}
-                                offsetSec={clip.offsetSec}
-                                durationSec={clip.durationSec}
+                                bpm={project.bpm}
                                 audioBuffer={clipAudioBuffer}
                               />
                             </div>

@@ -1,4 +1,5 @@
 import { StudioProject } from '../types/studio';
+import { normalizeLegacyProjectName } from './projectVault';
 
 const DB_NAME = 'InfinityProjectsDB';
 const DB_VERSION = 1;
@@ -93,6 +94,10 @@ export async function loadAllProjectsFromInfinityDB(): Promise<StudioProject[]> 
         const raw = Array.isArray(req.result) ? (req.result as StudioProject[]) : [];
         const valid = raw
           .filter((p) => Boolean(p && typeof p.id === 'string' && Array.isArray(p.tracks)))
+          .map((p) => {
+            const nextName = normalizeLegacyProjectName(p.name);
+            return nextName !== p.name ? { ...p, name: nextName } : p;
+          })
           .sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
         db.close();
         resolve(valid);
@@ -119,7 +124,12 @@ export async function loadSingleProjectFromInfinityDB(id: string): Promise<Studi
       req.onsuccess = () => {
         db.close();
         const proj = req.result as StudioProject | undefined;
-        resolve(proj && typeof proj.id === 'string' && Array.isArray(proj.tracks) ? proj : null);
+        if (proj && typeof proj.id === 'string' && Array.isArray(proj.tracks)) {
+          const nextName = normalizeLegacyProjectName(proj.name);
+          resolve(nextName !== proj.name ? { ...proj, name: nextName } : proj);
+        } else {
+          resolve(null);
+        }
       };
       req.onerror = () => {
         db.close();

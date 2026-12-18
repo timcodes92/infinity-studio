@@ -7,6 +7,13 @@ const MAX_PEAK_POINTS = 80;
 const MAX_CHORDS = 120;
 const MAX_LYRICS_CHARS = 4000;
 
+export function normalizeLegacyProjectName(name: string): string {
+  if (/^bongo\s*session\s*0*1$/i.test((name || '').trim())) {
+    return 'Session 1';
+  }
+  return name;
+}
+
 function compactPeaks(peaks: number[] | undefined, maxPoints = MAX_PEAK_POINTS): number[] {
   if (!Array.isArray(peaks) || peaks.length === 0 || maxPoints <= 0) return [];
   if (peaks.length <= maxPoints) {
@@ -145,12 +152,28 @@ function parseVaultArray(raw: string | null): StudioProject[] {
 export function loadVaultProjects(): StudioProject[] {
   try {
     const current = parseVaultArray(localStorage.getItem(VAULT_STORAGE_KEY));
-    if (current.length > 0) return current;
+    if (current.length > 0) {
+      let migrated = false;
+      const normalized = current.map((p) => {
+        const nextName = normalizeLegacyProjectName(p.name);
+        if (nextName !== p.name) {
+          migrated = true;
+          return { ...p, name: nextName };
+        }
+        return p;
+      });
+      if (migrated) {
+        writeVault(normalized);
+      }
+      return normalized;
+    }
 
     // Seamless one-time migration from legacy key if present
     const legacy = parseVaultArray(localStorage.getItem(LEGACY_VAULT_KEY));
     if (legacy.length > 0) {
-      const compactLegacy = legacy.map((p) => compactProjectForVault(p));
+      const compactLegacy = legacy.map((p) =>
+        compactProjectForVault({ ...p, name: normalizeLegacyProjectName(p.name) })
+      );
       writeVault(compactLegacy);
       return compactLegacy;
     }
@@ -234,8 +257,9 @@ export function loadActiveSessionSnapshot(): StudioProject | null {
         saveActiveSessionSnapshot(parsed);
       }
     }
-    if (parsed.name === 'Bongo Session 01' && !loadVaultProjects().some((p) => p.id === parsed.id)) {
-      parsed.name = 'Session 1';
+    const normalizedName = normalizeLegacyProjectName(parsed.name);
+    if (normalizedName !== parsed.name) {
+      parsed.name = normalizedName;
       saveActiveSessionSnapshot(parsed);
     }
     return parsed;

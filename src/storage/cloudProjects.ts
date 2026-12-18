@@ -16,6 +16,7 @@ import { db, handleFirestoreError, OperationType } from '../firebase';
 import { StudioProject } from '../types/studio';
 import { createDefaultMastering } from '../audio/audioContext';
 import { makeId } from '../audio/defaultProject';
+import { normalizeLegacyProjectName } from './projectVault';
 
 const SAFE_ID_REGEX = /^[a-zA-Z0-9_-]+$/;
 
@@ -102,7 +103,7 @@ function buildCloudPayload(project: StudioProject, uid: string) {
   return stripUndefinedDeep({
     id: safeId,
     ownerId: uid,
-    name: (project.name || 'Untitled Project').trim().slice(0, 120) || 'Untitled Project',
+    name: normalizeLegacyProjectName((project.name || 'Untitled Project').trim()).slice(0, 120) || 'Untitled Project',
     bpm: clamp(Number(project.bpm) || 112, 40, 240),
     musicalKey: ((project.musicalKey || 'A').trim() || 'A').slice(0, 8),
     musicalScale: ((project.musicalScale || 'Minor').trim() || 'Minor').slice(0, 32),
@@ -140,7 +141,7 @@ export async function listCloudProjects(uid: string): Promise<StudioProject[]> {
       if (!data || typeof data.id !== 'string' || !Array.isArray(data.tracks)) return;
       items.push({
         id: data.id,
-        name: data.name || 'Untitled Project',
+        name: normalizeLegacyProjectName(data.name || 'Untitled Project'),
         updatedAt: toTimestampMs(data.updatedAt),
         bpm: Number(data.bpm) || 112,
         musicalKey: data.musicalKey || 'A',

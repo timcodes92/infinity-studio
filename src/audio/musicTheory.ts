@@ -138,3 +138,122 @@ export function computeWaveformSlicePeaks(
 export function computeWaveformPeaks(buffer: AudioBuffer, targetBuckets = 480): number[] {
   return computeWaveformSlicePeaks(buffer, 0, buffer.duration, targetBuckets);
 }
+
+const audioBufferGainCache = new WeakMap<AudioBuffer, number>();
+
+export function getAudioBufferPeakGain(buffer: AudioBuffer): number {
+  const cached = audioBufferGainCache.get(buffer);
+  if (cached !== undefined) return cached;
+
+  const ch0 = buffer.getChannelData(0);
+  const ch1 = buffer.numberOfChannels > 1 ? buffer.getChannelData(1) : ch0;
+  const len = ch0.length;
+  if (len === 0) return 1;
+
+  const stride = Math.max(1, Math.floor(len / 4096));
+  let maxVal = 0;
+  for (let i = 0; i < len; i += stride) {
+    const v = Math.max(Math.abs(ch0[i]), Math.abs(ch1[i]));
+    if (v > maxVal) maxVal = v;
+  }
+
+  const gain = maxVal > 0.015 ? Math.min(3.2, 0.96 / maxVal) : 1;
+  audioBufferGainCache.set(buffer, gain);
+  return gain;
+}
+
+export function computeDrumClipPeaks(
+  drumPattern: Record<string, boolean[]> | undefined,
+  durationSec: number,
+  bpm: number,
+  drumRowVolumes?: Partial<Record<string, number>>,
+  drumRowMuted?: Partial<Record<string, boolean>>,
+  buckets = 192
+): number[] {
+  const safeBuckets = Math.max(32, Math.min(600, Math.round(buckets)));
+  const safeDur = Math.max(0.25, durationSec);
+  const stepSec = 60 / Math.max(40, bpm) / 4;
+  const totalSteps = Math.max(1, Math.ceil(safeDur / stepSec));
+  const out = new Array<number>(safeBuckets).fill(0.03);
+
+  if (!drumPattern) return out;
+
+  const rowWeights: Record<string, { weight: number; decaySec: number }> = {
+    kick: { weight: 0.95, decaySec: 0.17 },
+    '808': { weight: 0.92, decaySec: 0.28 },
+    logdrum: { weight: 0.9, decaySec: 0.22 },
+    snare: { weight: 0.85, decaySec: 0.14 },
+    clap: { weight: 0.78, decaySec: 0.13 },
+    rimshot: { weight: 0.65, decaySec: 0.08 },
+    hihat: { weight: 0.45, decaySec: 0.06 },
+  };
+
+  for (let stepIdx = 0; stepIdx < totalSteps; stepIdx++) {
+    const patIdx = stepIdx % 16;
+    const hitStartSec = stepIdx * stepSec;
+    if (hitStartSec >= safeDur) break;
+
+    let stepEnergy = 0;
+    let maxDecay = 0.08;
+    for (const [rowId, steps] of Object.entries(drumPattern)) {
+      if (!steps || !steps[patIdx]) continue;
+      if (drumRowMuted?.[rowId]) continue;
+      const vol = drumRowVolumes?.[rowId] ?? 1;
+      if (vol <= 0.02) continue;
+      const meta = rowWeights[rowId] || { weight: 0.6, decaySec: 0.12 };
+      stepEnergy += meta.weight * Math.min(1.2, vol);
+      if (meta.decaySec > maxDecay) maxDecay = meta.decaySec;
+    }
+
+    if (stepEnergy <= 0) continue;
+    const peakAmp = Math.min(1, 0.25 + stepEnergy * 0.52);
+    const hitEndSec = Math.min(safeDur, hitStartSec + maxDecay);
+    const bStart = Math.max(0, Math.floor((hitStartSec / safeDur) * safeBuckets));
+    const bEnd = Math.min(safeBuckets - 1, Math.ceil((hitEndSec / safeDur) * safeBuckets));
+
+    for (let b = bStart; b <= bEnd; b++) {
+      const bSec = ((b + 0.5) / safeBuckets) * safeDur;
+      const dt = Math.max(0, bSec - hitStartSec);
+      const env = Math.exp(-dt / Math.max(0.03, maxDecay * 0.45));
+      const val = peakAmp * env;
+      if (val > out[b]) out[b] = val;
+    }
+  }
+
+  return out;
+}
+
+export function computeSynthClipPeaks(
+  synthNotes: { startSec: number; durationSec: number; velocity: number }[] | undefined,
+  durationSec: number,
+  buckets = 192
+): number[] {
+  const safeBuckets = Math.max(32, Math.min(600, Math.round(buckets)));
+  const safeDur = Math.max(0.25, durationSec);
+  const out = new Array<number>(safeBuckets).fill(0.03);
+
+  if (!synthNotes || synthNotes.length === 0) return out;
+
+  for (const note of synthNotes) {
+    const start = Math.max(0, note.startSec);
+    const dur = Math.max(0.08, note.durationSec);
+    const end = Math.min(safeDur, start + dur);
+    if (start >= safeDur) continue;
+
+    const vel = Math.max(0.15, Math.min(1, note.velocity || 0.7));
+    const bStart = Math.max(0, Math.floor((start / safeDur) * safeBuckets));
+    const bEnd = Math.min(safeBuckets - 1, Math.ceil((end / safeDur) * safeBuckets));
+
+    for (let b = bStart; b <= bEnd; b++) {
+      const bSec = ((b + 0.5) / safeBuckets) * safeDur;
+      const localProgress = Math.max(0, Math.min(1, (bSec - start) / dur));
+      // Crisp piano/synth attack transient followed by natural sustain/release decay
+      const attack = localProgress < 0.06 ? localProgress / 0.06 : 1;
+      const decay = Math.exp(-localProgress * 2.1);
+      const amp = Math.min(1, vel * (0.28 + 0.72 * attack * decay));
+      out[b] = Math.min(1, Math.max(out[b], amp) + (out[b] > 0.05 ? amp * 0.14 : 0));
+    }
+  }
+
+  return out;
+}
