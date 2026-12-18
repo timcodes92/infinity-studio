@@ -516,7 +516,7 @@ export default function App() {
                 if (c.peaks.length === 0 && c.audioBlobId) {
                   const buf = audioBufferMap.current.get(c.audioBlobId);
                   if (buf) {
-                    return { ...c, peaks: computeWaveformPeaks(buf, 120) };
+                    return { ...c, peaks: computeWaveformPeaks(buf, 480) };
                   }
                 }
                 return c;
@@ -740,7 +740,7 @@ export default function App() {
           if (clip.peaks.length === 0 && clip.audioBlobId) {
             const buf = audioBufferMap.current.get(clip.audioBlobId);
             if (buf) {
-              return { ...clip, peaks: computeWaveformPeaks(buf, 120) };
+              return { ...clip, peaks: computeWaveformPeaks(buf, 480) };
             }
           }
           return clip;
@@ -920,7 +920,7 @@ export default function App() {
       const cleanName = file.name.replace(/\.[^.]+$/, '');
       const bpm = detectBpmFromBuffer(decoded);
       const { key, scale } = analyzeChordsAndKey(decoded, bpm);
-      const peaks = computeWaveformPeaks(decoded, 120);
+      const peaks = computeWaveformPeaks(decoded, 480);
 
       const entry: SharedTrackEntry = {
         id: blobId,
@@ -982,7 +982,7 @@ export default function App() {
           durationSec: buffer.duration,
           sourceDurationSec: buffer.duration,
           audioBlobId: entry.id,
-          peaks: entry.peaks.length > 0 ? entry.peaks : computeWaveformPeaks(buffer, 120),
+          peaks: entry.peaks.length > 0 ? entry.peaks : computeWaveformPeaks(buffer, 480),
         },
       ];
       handleUpdateProject((prev) => ({
@@ -1037,7 +1037,7 @@ export default function App() {
           const stemBuf = await renderSingleStemBuffer(sourceBuffer, def.id);
           const stemBlobId = sourceBlobId ? `stem_${baseKey}_${def.id}` : makeId('stem');
           audioBufferMap.current.set(stemBlobId, stemBuf);
-          const peaks = computeWaveformPeaks(stemBuf, 120);
+          const peaks = computeWaveformPeaks(stemBuf, 480);
           const track: StudioTrack = createTrack(
             'audio',
             idx,

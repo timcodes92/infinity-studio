@@ -12,25 +12,30 @@ export interface OrganicWaveformProps {
   className?: string;
 }
 
-function buildOrganicPath(peaks: number[], targetPoints: number): string {
-  if (!peaks || peaks.length === 0) return '';
-
-  let samples: number[];
+function resamplePeaks(peaks: number[], targetPoints: number): number[] {
+  if (!peaks || peaks.length === 0) return [];
   const len = peaks.length;
 
-  if (len >= 220 && len <= 420) {
-    samples = peaks;
-  } else if (len > 420) {
+  let samples: number[];
+  if (len >= targetPoints * 0.85 && len <= targetPoints * 1.35) {
+    samples = peaks.map((p) => Math.max(0, Math.min(1, p || 0)));
+  } else if (len > targetPoints) {
     samples = [];
     const step = len / targetPoints;
     for (let i = 0; i < targetPoints; i++) {
-      const idx = Math.min(len - 1, Math.floor(i * step));
-      samples.push(Math.max(0, Math.min(1, peaks[idx] || 0)));
+      const s = Math.floor(i * step);
+      const e = Math.min(len, Math.max(s + 1, Math.floor((i + 1) * step)));
+      let localMax = 0;
+      for (let j = s; j < e; j++) {
+        const v = peaks[j] || 0;
+        if (v > localMax) localMax = v;
+      }
+      samples.push(Math.max(0, Math.min(1, localMax)));
     }
   } else if (len === 1) {
-    const base = Math.max(0.08, Math.min(1, peaks[0] || 0));
+    const base = Math.max(0.1, Math.min(1, peaks[0] || 0));
     samples = Array.from({ length: targetPoints }, (_, i) => {
-      const micro = 0.45 + 0.55 * Math.abs(Math.sin(i * 0.73) * Math.cos(i * 0.29));
+      const micro = 0.25 + 0.75 * Math.abs(Math.sin(i * 0.83) * Math.cos(i * 0.37));
       return base * micro;
     });
   } else {
@@ -41,32 +46,54 @@ function buildOrganicPath(peaks: number[], targetPoints: number): string {
       const hi = Math.min(len - 1, lo + 1);
       const frac = pos - lo;
       const interp = (peaks[lo] || 0) * (1 - frac) + (peaks[hi] || 0) * frac;
-      // Add subtle deterministic transient articulation for sparse/MIDI peak envelopes
+      // Add crisp transient articulation when upsampling sparse envelopes
+      const densityRatio = targetPoints / Math.max(1, len);
       const articulation =
-        0.58 + 0.42 * Math.abs(Math.sin(i * 1.414 + lo * 0.37) * Math.cos(i * 0.53));
+        densityRatio > 1.35
+          ? 0.32 + 0.68 * Math.abs(Math.sin(i * 1.618 + lo * 0.41) * Math.cos(i * 0.67))
+          : 1;
       samples.push(Math.max(0, Math.min(1, interp * articulation)));
     }
   }
 
+  // Expand visual peak-to-valley contrast so sound rising & dropping is clearly visible
+  let minVal = 1;
+  let maxVal = 0;
+  for (const v of samples) {
+    if (v < minVal) minVal = v;
+    if (v > maxVal) maxVal = v;
+  }
+
+  if (maxVal <= 0.005) return samples;
+
+  const floor = minVal * 0.62;
+  const span = Math.max(0.16, maxVal - floor);
+  return samples.map((v) => {
+    const contrast = Math.max(0, Math.min(1, (v - floor) / span));
+    const blended = v * 0.38 + Math.pow(contrast, 1.35) * 0.62;
+    return Math.max(0, Math.min(1, blended));
+  });
+}
+
+function buildSpikeBarsPath(samples: number[]): string {
   const count = samples.length;
   if (count < 2) return '';
 
-  const upper: string[] = ['M 0 50'];
-  const lower: string[] = [];
+  const slotW = 1000 / count;
+  const barW = Math.max(1.05, Math.min(5.2, slotW * 0.66));
+  const barWStr = barW.toFixed(2);
+  const parts: string[] = [];
 
   for (let i = 0; i < count; i++) {
-    const x = ((i / (count - 1)) * 1000).toFixed(1);
-    const amp = Math.max(0, Math.min(1, samples[i] || 0));
-    // Crisp dynamic scaling around y=50 center baseline
-    const halfH = Math.max(1.1, Math.min(46.5, Math.pow(amp, 1.08) * 45.5));
-    const yTop = (50 - halfH).toFixed(1);
-    const yBot = (50 + halfH).toFixed(1);
-    upper.push(`L ${x} ${yTop}`);
-    lower.push(`L ${x} ${yBot}`);
+    const amp = samples[i];
+    const halfH = Math.max(1.5, Math.min(47, Math.pow(amp, 1.15) * 46.5));
+    const x = (i * slotW + (slotW - barW) * 0.5).toFixed(2);
+    const yTop = (50 - halfH).toFixed(2);
+    const h = (halfH * 2).toFixed(2);
+    parts.push(`M${x} ${yTop}h${barWStr}v${h}h-${barWStr}Z`);
   }
 
-  lower.reverse();
-  return `${upper.join(' ')} L 1000 50 ${lower.join(' ')} Z`;
+  return parts.join('');
 }
 
 export const OrganicWaveform: React.FC<OrganicWaveformProps> = React.memo(
@@ -74,24 +101,25 @@ export const OrganicWaveform: React.FC<OrganicWaveformProps> = React.memo(
     peaks,
     color,
     gradientStops,
-    fillOpacity = 0.85,
-    strokeOpacity = 0.95,
-    strokeWidth = 0.9,
+    fillOpacity = 0.9,
     baselineColor = 'rgba(255,255,255,0.24)',
-    targetPoints = 96,
+    targetPoints = 240,
     className = 'w-full h-full',
   }) => {
     const uid = useId().replace(/:/g, '');
     const gradId = `wf-${uid}`;
-    const cappedTarget = Math.min(120, Math.max(48, targetPoints));
-    const pathD = useMemo(() => buildOrganicPath(peaks, cappedTarget), [peaks, cappedTarget]);
+    const cappedTarget = Math.min(520, Math.max(72, Math.round(targetPoints)));
+    const barsPathD = useMemo(() => {
+      const resampled = resamplePeaks(peaks, cappedTarget);
+      return buildSpikeBarsPath(resampled);
+    }, [peaks, cappedTarget]);
     const paint = gradientStops ? `url(#${gradId})` : color;
 
     return (
       <svg
         viewBox="0 0 1000 100"
         preserveAspectRatio="none"
-        shapeRendering="optimizeSpeed"
+        shapeRendering="crispEdges"
         aria-hidden="true"
         className={`block pointer-events-none select-none overflow-visible ${className}`}
       >
@@ -104,7 +132,7 @@ export const OrganicWaveform: React.FC<OrganicWaveformProps> = React.memo(
             </linearGradient>
           </defs>
         )}
-        {/* Crisp thin luminous center baseline */}
+        {/* Crisp center zero-crossing line */}
         <line
           x1="0"
           y1="50"
@@ -114,18 +142,7 @@ export const OrganicWaveform: React.FC<OrganicWaveformProps> = React.memo(
           strokeWidth={1}
           vectorEffect="non-scaling-stroke"
         />
-        {pathD && (
-          <path
-            d={pathD}
-            fill={paint}
-            fillOpacity={fillOpacity}
-            stroke={paint}
-            strokeWidth={strokeWidth}
-            strokeOpacity={strokeOpacity}
-            strokeLinejoin="round"
-            vectorEffect="non-scaling-stroke"
-          />
-        )}
+        {barsPathD && <path d={barsPathD} fill={paint} fillOpacity={fillOpacity} />}
       </svg>
     );
   }

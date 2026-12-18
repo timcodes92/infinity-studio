@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
   ArrowLeftToLine,
   ArrowRightToLine,
@@ -9,6 +9,7 @@ import {
   Drum,
   FileAudio,
   Magnet,
+  Maximize2,
   Mic,
   Piano,
   Plus,
@@ -17,6 +18,8 @@ import {
   Volume2,
   X,
   Zap,
+  ZoomIn,
+  ZoomOut,
 } from 'lucide-react';
 import {
   AutoPitchWaveIcon,
@@ -36,7 +39,13 @@ import {
   useDraggingSharedTrack,
 } from '../../audio/dragTrackStore';
 import { globalAudio } from '../../audio/globalAudioManager';
-import { computeWaveformPeaks, freqToMidi, midiToNoteName, MUSICAL_KEYS } from '../../audio/musicTheory';
+import {
+  computeWaveformPeaks,
+  computeWaveformSlicePeaks,
+  freqToMidi,
+  midiToNoteName,
+  MUSICAL_KEYS,
+} from '../../audio/musicTheory';
 import { DRUM_ROWS, triggerDrumHit, triggerSynthNote } from '../../audio/synthAndDrums';
 import { buildVocalFxChain, ensureAutoPitchWorklet, VocalChainController } from '../../audio/vocalFx';
 import { encodeAudioBufferToWav, renderProjectMixdown, triggerBlobDownload } from '../../audio/wavExporter';
@@ -80,23 +89,40 @@ interface StudioViewProps {
 
 type RackTab = 'drums' | 'synth' | 'vocal' | 'livefx';
 
-const PIXELS_PER_SEC = 48;
+const DEFAULT_PIXELS_PER_SEC = 48;
+const MIN_PIXELS_PER_SEC = 12;
+const MAX_PIXELS_PER_SEC = 240;
 const LOOKAHEAD_SEC = 0.11;
 
-const ClipWaveformBars: React.FC<{ peaks: number[]; color: string }> = React.memo(({ peaks, color }) => (
-  <div className="flex-1 min-h-0 px-1 py-1 relative flex items-center overflow-hidden pointer-events-none">
-    <OrganicWaveform
-      peaks={peaks}
-      color={color}
-      fillOpacity={0.86}
-      strokeOpacity={0.98}
-      strokeWidth={0.95}
-      baselineColor={`${color}99`}
-      targetPoints={96}
-      className="w-full h-full"
-    />
-  </div>
-));
+const ClipWaveformBars: React.FC<{
+  peaks: number[];
+  color: string;
+  widthPx: number;
+  offsetSec: number;
+  durationSec: number;
+  audioBuffer?: AudioBuffer;
+}> = React.memo(({ peaks, color, widthPx, offsetSec, durationSec, audioBuffer }) => {
+  const targetPoints = Math.min(480, Math.max(120, Math.round(widthPx / 2.2)));
+  const resolvedPeaks = React.useMemo(() => {
+    if (audioBuffer && durationSec > 0) {
+      return computeWaveformSlicePeaks(audioBuffer, offsetSec, durationSec, targetPoints);
+    }
+    return peaks;
+  }, [audioBuffer, offsetSec, durationSec, targetPoints, peaks]);
+
+  return (
+    <div className="flex-1 min-h-0 px-1 py-1 relative flex items-center overflow-hidden pointer-events-none">
+      <OrganicWaveform
+        peaks={resolvedPeaks}
+        color={color}
+        fillOpacity={0.92}
+        baselineColor={`${color}99`}
+        targetPoints={targetPoints}
+        className="w-full h-full"
+      />
+    </div>
+  );
+});
 ClipWaveformBars.displayName = 'ClipWaveformBars';
 
 function formatClipStartTooltip(startSec: number, bpm: number): string {
@@ -150,6 +176,9 @@ export const StudioView: React.FC<StudioViewProps> = ({
   const [selectedClipRef, setSelectedClipRef] = useState<{ trackId: string; clipId: string } | null>(null);
   const [rackTab, setRackTab] = useState<RackTab>('drums');
   const rackSectionRef = useRef<HTMLDivElement | null>(null);
+  const [pixelsPerSec, setPixelsPerSec] = useState<number>(DEFAULT_PIXELS_PER_SEC);
+  const pixelsPerSecRef = useRef<number>(DEFAULT_PIXELS_PER_SEC);
+  pixelsPerSecRef.current = pixelsPerSec;
   const [isExporting, setIsExporting] = useState(false);
   const [snapToGrid, setSnapToGrid] = useState(true);
   const [splitPopoverOpen, setSplitPopoverOpen] = useState(false);
@@ -195,11 +224,17 @@ export const StudioView: React.FC<StudioViewProps> = ({
   const desktopTimelineScrollRef = useRef<HTMLDivElement | null>(null);
   const desktopStickyHeaderRef = useRef<HTMLDivElement | null>(null);
   const desktopTimelineInnerRef = useRef<HTMLDivElement | null>(null);
+  const mobileTimelineContainerRef = useRef<HTMLDivElement | null>(null);
   const mobileRulerInnerRef = useRef<HTMLDivElement | null>(null);
   const mobileRulerScrollRef = useRef<HTMLDivElement | null>(null);
   const mobileLaneScrollRefs = useRef<Map<string, HTMLDivElement>>(new Map());
   const isProgrammaticMobileScrollRef = useRef(false);
   const manualTimelineScrollUntilRef = useRef(0);
+  const pendingZoomAnchorRef = useRef<{
+    anchorSec: number;
+    viewportOffsetPx: number;
+    isMobile: boolean;
+  } | null>(null);
   const desktopPlayheadRef = useRef<HTMLDivElement | null>(null);
   const desktopRulerPlayheadRef = useRef<HTMLDivElement | null>(null);
   const mobileRulerPlayheadRef = useRef<HTMLDivElement | null>(null);
@@ -238,7 +273,7 @@ export const StudioView: React.FC<StudioViewProps> = ({
   const flushHeldSynthNotesRef = useRef<(() => void) | null>(null);
 
   const applyPlayheadTransforms = useCallback((sec: number) => {
-    const t = `translateX(${sec * PIXELS_PER_SEC}px)`;
+    const t = `translateX(${sec * pixelsPerSecRef.current}px)`;
     if (desktopPlayheadRef.current) desktopPlayheadRef.current.style.transform = t;
     if (desktopRulerPlayheadRef.current) desktopRulerPlayheadRef.current.style.transform = t;
     if (mobileRulerPlayheadRef.current) mobileRulerPlayheadRef.current.style.transform = t;
@@ -246,6 +281,150 @@ export const StudioView: React.FC<StudioViewProps> = ({
       el.style.transform = t;
     });
   }, []);
+
+  const zoomTimelineTo = useCallback(
+    (nextPxRaw: number, focalClientX?: number, preferMobile?: boolean) => {
+      const clamped = Math.max(
+        MIN_PIXELS_PER_SEC,
+        Math.min(MAX_PIXELS_PER_SEC, Math.round(nextPxRaw * 10) / 10)
+      );
+      const prevPx = pixelsPerSecRef.current;
+      if (Math.abs(clamped - prevPx) < 0.2) return;
+
+      const desktopScroller = desktopTimelineScrollRef.current;
+      const mobileRuler = mobileRulerScrollRef.current;
+      const useMobile =
+        preferMobile !== undefined
+          ? preferMobile
+          : !desktopScroller || desktopScroller.clientWidth === 0;
+
+      let anchorSec = playheadRef.current;
+      let viewportOffsetPx = 120;
+
+      if (!useMobile && desktopScroller && desktopScroller.clientWidth > 0) {
+        const headerW = desktopStickyHeaderRef.current?.offsetWidth || 288;
+        const laneW = Math.max(120, desktopScroller.clientWidth - headerW);
+        const rect = desktopScroller.getBoundingClientRect();
+        if (typeof focalClientX === 'number') {
+          viewportOffsetPx = Math.max(0, Math.min(laneW, focalClientX - rect.left - headerW));
+        } else {
+          const playheadViewportX = playheadRef.current * prevPx - desktopScroller.scrollLeft;
+          viewportOffsetPx =
+            playheadViewportX >= 0 && playheadViewportX <= laneW ? playheadViewportX : laneW * 0.35;
+        }
+        anchorSec = Math.max(0, (desktopScroller.scrollLeft + viewportOffsetPx) / prevPx);
+      } else if (mobileRuler && mobileRuler.clientWidth > 0) {
+        const laneW = mobileRuler.clientWidth;
+        const rect = mobileRuler.getBoundingClientRect();
+        if (typeof focalClientX === 'number') {
+          viewportOffsetPx = Math.max(0, Math.min(laneW, focalClientX - rect.left));
+        } else {
+          const playheadViewportX = playheadRef.current * prevPx - mobileRuler.scrollLeft;
+          viewportOffsetPx =
+            playheadViewportX >= 0 && playheadViewportX <= laneW ? playheadViewportX : laneW * 0.35;
+        }
+        anchorSec = Math.max(0, (mobileRuler.scrollLeft + viewportOffsetPx) / prevPx);
+      }
+
+      manualTimelineScrollUntilRef.current = performance.now() + 1800;
+      pendingZoomAnchorRef.current = { anchorSec, viewportOffsetPx, isMobile: useMobile };
+      pixelsPerSecRef.current = clamped;
+      setPixelsPerSec(clamped);
+    },
+    []
+  );
+
+  useLayoutEffect(() => {
+    applyPlayheadTransforms(playheadRef.current);
+    const anchor = pendingZoomAnchorRef.current;
+    if (!anchor) return;
+    pendingZoomAnchorRef.current = null;
+    const desiredScroll = Math.max(0, anchor.anchorSec * pixelsPerSec - anchor.viewportOffsetPx);
+
+    const desktopScroller = desktopTimelineScrollRef.current;
+    if (!anchor.isMobile && desktopScroller && desktopScroller.clientWidth > 0) {
+      const maxScroll = Math.max(0, desktopScroller.scrollWidth - desktopScroller.clientWidth);
+      desktopScroller.scrollLeft = Math.min(maxScroll, desiredScroll);
+    }
+
+    const mobileRuler = mobileRulerScrollRef.current;
+    if (mobileRuler && mobileRuler.clientWidth > 0) {
+      const maxScroll = Math.max(0, mobileRuler.scrollWidth - mobileRuler.clientWidth);
+      const clampedScroll = Math.min(maxScroll, desiredScroll);
+      isProgrammaticMobileScrollRef.current = true;
+      try {
+        mobileRuler.scrollLeft = clampedScroll;
+        mobileLaneScrollRefs.current.forEach((el) => {
+          el.scrollLeft = clampedScroll;
+        });
+      } finally {
+        isProgrammaticMobileScrollRef.current = false;
+      }
+    }
+  }, [pixelsPerSec, applyPlayheadTransforms]);
+
+  useEffect(() => {
+    const el = desktopTimelineScrollRef.current;
+    if (!el) return;
+    const onWheel = (e: WheelEvent) => {
+      if (!e.ctrlKey && !e.metaKey && !e.altKey) return;
+      e.preventDefault();
+      const factor = Math.exp(-e.deltaY * 0.0045);
+      zoomTimelineTo(pixelsPerSecRef.current * factor, e.clientX, false);
+    };
+    el.addEventListener('wheel', onWheel, { passive: false });
+    return () => el.removeEventListener('wheel', onWheel);
+  }, [zoomTimelineTo]);
+
+  useEffect(() => {
+    const el = mobileTimelineContainerRef.current;
+    if (!el) return;
+    let pinchStartDist = 0;
+    let pinchStartPx = DEFAULT_PIXELS_PER_SEC;
+
+    const getTouchDistAndMidX = (t1: Touch, t2: Touch) => ({
+      dist: Math.hypot(t1.clientX - t2.clientX, t1.clientY - t2.clientY),
+      midX: (t1.clientX + t2.clientX) * 0.5,
+    });
+
+    const onTouchStart = (e: TouchEvent) => {
+      if (e.touches.length === 2) {
+        const { dist } = getTouchDistAndMidX(e.touches[0], e.touches[1]);
+        pinchStartDist = Math.max(12, dist);
+        pinchStartPx = pixelsPerSecRef.current;
+      }
+    };
+
+    const onTouchMove = (e: TouchEvent) => {
+      if (e.touches.length !== 2) return;
+      e.preventDefault();
+      const { dist, midX } = getTouchDistAndMidX(e.touches[0], e.touches[1]);
+      if (pinchStartDist <= 0) {
+        pinchStartDist = Math.max(12, dist);
+        pinchStartPx = pixelsPerSecRef.current;
+        return;
+      }
+      const scale = dist / pinchStartDist;
+      zoomTimelineTo(pinchStartPx * scale, midX, true);
+    };
+
+    const onTouchEnd = (e: TouchEvent) => {
+      if (e.touches.length < 2) {
+        pinchStartDist = 0;
+      }
+    };
+
+    el.addEventListener('touchstart', onTouchStart, { passive: true });
+    el.addEventListener('touchmove', onTouchMove, { passive: false });
+    el.addEventListener('touchend', onTouchEnd, { passive: true });
+    el.addEventListener('touchcancel', onTouchEnd, { passive: true });
+    return () => {
+      el.removeEventListener('touchstart', onTouchStart);
+      el.removeEventListener('touchmove', onTouchMove);
+      el.removeEventListener('touchend', onTouchEnd);
+      el.removeEventListener('touchcancel', onTouchEnd);
+    };
+  }, [zoomTimelineTo]);
 
   const syncMobileTimelineScrollLeft = useCallback((sourceEl: HTMLDivElement) => {
     if (isProgrammaticMobileScrollRef.current) return;
@@ -273,7 +452,7 @@ export const StudioView: React.FC<StudioViewProps> = ({
     if (!force && performance.now() < manualTimelineScrollUntilRef.current) {
       return;
     }
-    const playheadPx = sec * PIXELS_PER_SEC;
+    const playheadPx = sec * pixelsPerSecRef.current;
 
     const desktopScroller = desktopTimelineScrollRef.current;
     if (desktopScroller && desktopScroller.clientWidth > 0) {
@@ -1165,7 +1344,7 @@ export const StudioView: React.FC<StudioViewProps> = ({
       const calcSec = (cx: number) => {
         const rect = timelineEl.getBoundingClientRect();
         const x = Math.max(0, Math.min(rect.width, cx - rect.left));
-        return Math.max(0, Math.min(getTimelineMaxSec(), x / PIXELS_PER_SEC));
+        return Math.max(0, Math.min(getTimelineMaxSec(), x / pixelsPerSecRef.current));
       };
 
       isScrubbingRef.current = true;
@@ -1347,7 +1526,7 @@ export const StudioView: React.FC<StudioViewProps> = ({
       durationSec: audioBuf.duration,
       sourceDurationSec: audioBuf.duration,
       audioBlobId: blobId,
-      peaks: computeWaveformPeaks(audioBuf, 120),
+      peaks: computeWaveformPeaks(audioBuf, 480),
     };
 
     const nextTracks = projectRef.current.tracks.map((t) =>
@@ -1557,7 +1736,7 @@ export const StudioView: React.FC<StudioViewProps> = ({
       const arrayBuffer = await file.arrayBuffer();
       audioBuf = await ctx.decodeAudioData(arrayBuffer);
       audioBufferMap.current.set(blobId, audioBuf);
-      peaks = computeWaveformPeaks(audioBuf, 120);
+      peaks = computeWaveformPeaks(audioBuf, 480);
     }
 
     const newTrack = createTrack('audio', project.tracks.length, trackTitle);
@@ -1927,7 +2106,7 @@ export const StudioView: React.FC<StudioViewProps> = ({
   const calcDropTimeOnLane = useCallback((clientX: number, laneEl: HTMLElement | null): number => {
     if (!laneEl) return 0;
     const rect = laneEl.getBoundingClientRect();
-    const rawSec = Math.max(0, (clientX - rect.left) / PIXELS_PER_SEC);
+    const rawSec = Math.max(0, (clientX - rect.left) / pixelsPerSecRef.current);
     if (rawSec < 0.15) return 0;
     if (snapToGridRef.current) {
       const beatSec = 60 / Math.max(40, projectRef.current.bpm);
@@ -1975,7 +2154,7 @@ export const StudioView: React.FC<StudioViewProps> = ({
         durationSec: buffer.duration,
         sourceDurationSec: buffer.duration,
         audioBlobId: entry.id,
-        peaks: entry.peaks.length > 0 ? entry.peaks : computeWaveformPeaks(buffer, 120),
+        peaks: entry.peaks.length > 0 ? entry.peaks : computeWaveformPeaks(buffer, 480),
       };
 
       const nextTracks = projectRef.current.tracks.map((t) =>
@@ -2226,7 +2405,7 @@ export const StudioView: React.FC<StudioViewProps> = ({
       let latestStart = origStartSec;
 
       const calcStart = (cx: number) => {
-        const deltaSec = (cx - startX) / PIXELS_PER_SEC;
+        const deltaSec = (cx - startX) / pixelsPerSecRef.current;
         const raw = Math.max(0, origStartSec + deltaSec);
         if (snapToGridRef.current) {
           const beatSec = 60 / Math.max(40, projectRef.current.bpm);
@@ -2302,7 +2481,7 @@ export const StudioView: React.FC<StudioViewProps> = ({
           }, 1100);
         } else if (!isTouch && laneEl) {
           const rect = laneEl.getBoundingClientRect();
-          seekToSec(Math.max(0, (ev.clientX - rect.left) / PIXELS_PER_SEC));
+          seekToSec(Math.max(0, (ev.clientX - rect.left) / pixelsPerSecRef.current));
         }
       };
 
@@ -2372,7 +2551,36 @@ export const StudioView: React.FC<StudioViewProps> = ({
     )
   );
   const totalBars = Math.max(16, Math.ceil((maxClipEnd + 8) / barSec));
-  const timelineWidthPx = totalBars * barSec * PIXELS_PER_SEC;
+  const timelineWidthPx = totalBars * barSec * pixelsPerSec;
+  const barWidthPx = barSec * pixelsPerSec;
+  const barLabelStep = barWidthPx >= 34 ? 1 : barWidthPx >= 17 ? 2 : 4;
+  const zoomPercent = Math.round((pixelsPerSec / DEFAULT_PIXELS_PER_SEC) * 100);
+
+  const handleZoomFit = useCallback(() => {
+    const desktopScroller = desktopTimelineScrollRef.current;
+    const mobileRuler = mobileRulerScrollRef.current;
+    const isDesktop = Boolean(desktopScroller && desktopScroller.clientWidth > 0);
+    const headerW = desktopStickyHeaderRef.current?.offsetWidth || 288;
+    const laneW = isDesktop
+      ? Math.max(240, (desktopScroller?.clientWidth || 800) - headerW)
+      : Math.max(240, mobileRuler?.clientWidth || window.innerWidth - 24);
+    const spanSec = Math.max(8, maxClipEnd + 2);
+    const fitPx = Math.max(MIN_PIXELS_PER_SEC, Math.min(MAX_PIXELS_PER_SEC, laneW / spanSec));
+    pixelsPerSecRef.current = fitPx;
+    setPixelsPerSec(fitPx);
+    if (desktopScroller) desktopScroller.scrollLeft = 0;
+    if (mobileRuler) {
+      isProgrammaticMobileScrollRef.current = true;
+      try {
+        mobileRuler.scrollLeft = 0;
+        mobileLaneScrollRefs.current.forEach((el) => {
+          el.scrollLeft = 0;
+        });
+      } finally {
+        isProgrammaticMobileScrollRef.current = false;
+      }
+    }
+  }, [maxClipEnd]);
 
   return (
     <div className="relative z-10 flex flex-col min-h-[calc(100vh-3.5rem)] w-full max-w-full overflow-x-clip">
@@ -2461,8 +2669,61 @@ export const StudioView: React.FC<StudioViewProps> = ({
           />
         </div>
 
-        {/* Snap to Grid Toggle & Selected Clip Position / Split / Trim Controls */}
+        {/* Snap to Grid, Timeline Zoom & Selected Clip Controls */}
         <div className="flex items-center gap-2 flex-wrap">
+          <div
+            className="inline-flex items-center gap-1 rounded-lg bg-[#18181D] border border-[#26262E] p-0.5"
+            aria-label="Timeline zoom controls"
+          >
+            <button
+              type="button"
+              onClick={() => zoomTimelineTo(pixelsPerSecRef.current / 1.32)}
+              disabled={pixelsPerSec <= MIN_PIXELS_PER_SEC + 0.3}
+              aria-label="Zoom out timeline"
+              title="Zoom Out (Ctrl + Scroll / Pinch)"
+              className="h-7 w-7 rounded-md text-zinc-300 hover:text-white hover:bg-[#23232C] disabled:opacity-35 flex items-center justify-center cursor-pointer transition-colors"
+            >
+              <ZoomOut className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => zoomTimelineTo(DEFAULT_PIXELS_PER_SEC)}
+              title="Reset timeline zoom to 100%"
+              className="h-7 px-1.5 rounded-md text-[11px] font-mono-tabular font-semibold text-zinc-200 hover:text-[#00E5FF] hover:bg-[#23232C] cursor-pointer transition-colors min-w-[42px] text-center"
+            >
+              {zoomPercent}%
+            </button>
+            <input
+              type="range"
+              min={MIN_PIXELS_PER_SEC}
+              max={MAX_PIXELS_PER_SEC}
+              step={1}
+              value={Math.round(pixelsPerSec)}
+              onChange={(e) => zoomTimelineTo(Number(e.target.value))}
+              aria-label="Timeline zoom slider"
+              className="hidden sm:block studio-slider w-20 mx-1"
+            />
+            <button
+              type="button"
+              onClick={() => zoomTimelineTo(pixelsPerSecRef.current * 1.32)}
+              disabled={pixelsPerSec >= MAX_PIXELS_PER_SEC - 0.3}
+              aria-label="Zoom in timeline"
+              title="Zoom In (Ctrl + Scroll / Pinch)"
+              className="h-7 w-7 rounded-md text-zinc-300 hover:text-white hover:bg-[#23232C] disabled:opacity-35 flex items-center justify-center cursor-pointer transition-colors"
+            >
+              <ZoomIn className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={handleZoomFit}
+              title="Fit entire song into view"
+              className="h-7 px-2 rounded-md text-[10px] font-semibold text-zinc-300 hover:text-white hover:bg-[#23232C] inline-flex items-center gap-1 cursor-pointer transition-colors"
+            >
+              <Maximize2 className="w-3 h-3" />
+              <span>Fit</span>
+            </button>
+          </div>
+
           <button
             type="button"
             onClick={() => setSnapToGrid((s) => !s)}
@@ -2748,7 +3009,10 @@ export const StudioView: React.FC<StudioViewProps> = ({
           </div>
         )}
         {/* Mobile Stacked Track Lanes (< 768px) */}
-        <div className="md:hidden w-full max-w-full divide-y divide-[#26262E]">
+        <div
+          ref={mobileTimelineContainerRef}
+          className="md:hidden w-full max-w-full divide-y divide-[#26262E]"
+        >
           {/* Mobile Bar Ruler */}
           <div
             ref={mobileRulerScrollRef}
@@ -2775,8 +3039,8 @@ export const StudioView: React.FC<StudioViewProps> = ({
               {project.loopEnabled && (
                 <div
                   style={{
-                    left: (project.loopStartBar - 1) * barSec * PIXELS_PER_SEC,
-                    width: (project.loopEndBar - project.loopStartBar) * barSec * PIXELS_PER_SEC,
+                    left: (project.loopStartBar - 1) * barSec * pixelsPerSec,
+                    width: (project.loopEndBar - project.loopStartBar) * barSec * pixelsPerSec,
                   }}
                   className="absolute top-0 bottom-0 bg-[#00E5FF]/15 border-x border-[#00E5FF]/50 pointer-events-none"
                 />
@@ -2785,17 +3049,17 @@ export const StudioView: React.FC<StudioViewProps> = ({
                 <div
                   key={barIdx}
                   style={{
-                    left: barIdx * barSec * PIXELS_PER_SEC,
-                    width: barSec * PIXELS_PER_SEC,
+                    left: barIdx * barSec * pixelsPerSec,
+                    width: barSec * pixelsPerSec,
                   }}
                   className="absolute top-0 bottom-0 border-l border-[#26262E] pl-1.5 flex items-center text-[10px] font-mono-tabular text-zinc-400 pointer-events-none"
                 >
-                  {barIdx + 1}
+                  {barIdx % barLabelStep === 0 ? barIdx + 1 : ''}
                 </div>
               ))}
               <div
                 ref={mobileRulerPlayheadRef}
-                style={{ transform: `translateX(${playheadSec * PIXELS_PER_SEC}px)` }}
+                style={{ transform: `translateX(${playheadSec * pixelsPerSec}px)` }}
                 className="absolute top-0 bottom-0 left-0 w-[2px] bg-[#00E5FF] z-10 pointer-events-none"
               >
                 <div className="w-3 h-3 -ml-[5px] bg-[#00E5FF] rounded-full -mt-0.5 ring-2 ring-[#09090B]" />
@@ -2986,7 +3250,7 @@ export const StudioView: React.FC<StudioViewProps> = ({
                       }
                       handleSelectTrack(track);
                       const rect = e.currentTarget.getBoundingClientRect();
-                      const sec = Math.max(0, (e.clientX - rect.left) / PIXELS_PER_SEC);
+                      const sec = Math.max(0, (e.clientX - rect.left) / pixelsPerSec);
                       seekToSec(sec);
                     }}
                     className={`h-16 relative cursor-pointer transition-colors ${
@@ -3000,13 +3264,13 @@ export const StudioView: React.FC<StudioViewProps> = ({
                     {Array.from({ length: totalBars }, (_, barIdx) => (
                       <div
                         key={barIdx}
-                        style={{ left: barIdx * barSec * PIXELS_PER_SEC }}
+                        style={{ left: barIdx * barSec * pixelsPerSec }}
                         className="absolute top-0 bottom-0 border-l border-[#1C1C24] pointer-events-none"
                       />
                     ))}
                     {dropLanePreview?.trackId === track.id && (
                       <div
-                        style={{ left: dropLanePreview.startSec * PIXELS_PER_SEC }}
+                        style={{ left: dropLanePreview.startSec * pixelsPerSec }}
                         className="absolute top-0 bottom-0 w-[2px] bg-[#F12C4C] z-30 pointer-events-none"
                       >
                         <div className="ml-1.5 mt-1 px-2.5 py-0.5 rounded-md bg-[#111115] border border-[#00E5FF] text-[10px] font-mono-tabular font-semibold text-[#00E5FF] whitespace-nowrap shadow-lg">
@@ -3022,8 +3286,11 @@ export const StudioView: React.FC<StudioViewProps> = ({
                         clipPositionTooltip.trackId === track.id &&
                         clipPositionTooltip.clipId === clip.id;
                       const displayStartSec = isShowingTooltip ? clipPositionTooltip.startSec : clip.startSec;
-                      const leftPx = displayStartSec * PIXELS_PER_SEC;
-                      const widthPx = Math.max(24, clip.durationSec * PIXELS_PER_SEC);
+                      const leftPx = displayStartSec * pixelsPerSec;
+                      const widthPx = Math.max(24, clip.durationSec * pixelsPerSec);
+                      const clipAudioBuffer = clip.audioBlobId
+                        ? audioBufferMap.current.get(clip.audioBlobId)
+                        : undefined;
                       return (
                         <React.Fragment key={`m_${clip.id}`}>
                           <div
@@ -3060,7 +3327,14 @@ export const StudioView: React.FC<StudioViewProps> = ({
                             >
                               {clip.name}
                             </div>
-                            <ClipWaveformBars peaks={clip.peaks} color={track.color} />
+                            <ClipWaveformBars
+                              peaks={clip.peaks}
+                              color={track.color}
+                              widthPx={widthPx}
+                              offsetSec={clip.offsetSec}
+                              durationSec={clip.durationSec}
+                              audioBuffer={clipAudioBuffer}
+                            />
                           </div>
                           {isShowingTooltip && (
                             <div
@@ -3107,7 +3381,7 @@ export const StudioView: React.FC<StudioViewProps> = ({
                         if (el) mobileLanePlayheadRefs.current.set(track.id, el);
                         else mobileLanePlayheadRefs.current.delete(track.id);
                       }}
-                      style={{ transform: `translateX(${playheadSec * PIXELS_PER_SEC}px)` }}
+                      style={{ transform: `translateX(${playheadSec * pixelsPerSec}px)` }}
                       className="absolute top-0 bottom-0 left-0 w-[2px] bg-[#00E5FF] pointer-events-none z-10"
                     >
                       <div className="w-2 h-2 -ml-[3px] mt-0.5 rounded-full bg-white ring-1 ring-[#00E5FF]" />
@@ -3165,8 +3439,8 @@ export const StudioView: React.FC<StudioViewProps> = ({
                 {project.loopEnabled && (
                   <div
                     style={{
-                      left: (project.loopStartBar - 1) * barSec * PIXELS_PER_SEC,
-                      width: (project.loopEndBar - project.loopStartBar) * barSec * PIXELS_PER_SEC,
+                      left: (project.loopStartBar - 1) * barSec * pixelsPerSec,
+                      width: (project.loopEndBar - project.loopStartBar) * barSec * pixelsPerSec,
                     }}
                     className="absolute top-0 bottom-0 bg-[#00E5FF]/15 border-x border-[#00E5FF]/50 pointer-events-none"
                   />
@@ -3176,19 +3450,19 @@ export const StudioView: React.FC<StudioViewProps> = ({
                   <div
                     key={barIdx}
                     style={{
-                      left: barIdx * barSec * PIXELS_PER_SEC,
-                      width: barSec * PIXELS_PER_SEC,
+                      left: barIdx * barSec * pixelsPerSec,
+                      width: barSec * pixelsPerSec,
                     }}
                     className="absolute top-0 bottom-0 border-l border-[#26262E] pl-1.5 flex items-center text-[10px] font-mono-tabular text-zinc-400 pointer-events-none"
                   >
-                    {barIdx + 1}
+                    {barIdx % barLabelStep === 0 ? barIdx + 1 : ''}
                   </div>
                 ))}
 
                 {/* Sticky Ruler Playhead Cap */}
                 <div
                   ref={desktopRulerPlayheadRef}
-                  style={{ transform: `translateX(${playheadSec * PIXELS_PER_SEC}px)` }}
+                  style={{ transform: `translateX(${playheadSec * pixelsPerSec}px)` }}
                   className="absolute top-0 bottom-0 left-0 w-[2px] bg-[#00E5FF] pointer-events-none z-20"
                 >
                   <div className="w-3.5 h-3.5 -ml-[6px] bg-white rounded-full mt-0.5 ring-2 ring-[#00E5FF]" />
@@ -3367,7 +3641,7 @@ export const StudioView: React.FC<StudioViewProps> = ({
                         handleSelectTrack(track);
                         const rect = desktopTimelineInnerRef.current?.getBoundingClientRect();
                         if (rect) {
-                          seekToSec(Math.max(0, (e.clientX - rect.left) / PIXELS_PER_SEC));
+                          seekToSec(Math.max(0, (e.clientX - rect.left) / pixelsPerSec));
                         }
                       }}
                       className={`shrink-0 h-24 relative cursor-pointer transition-colors bg-[#0B0B0F] ${
@@ -3382,7 +3656,7 @@ export const StudioView: React.FC<StudioViewProps> = ({
                       {Array.from({ length: totalBars }, (_, barIdx) => (
                         <div
                           key={barIdx}
-                          style={{ left: barIdx * barSec * PIXELS_PER_SEC }}
+                          style={{ left: barIdx * barSec * pixelsPerSec }}
                           className="absolute top-0 bottom-0 border-l border-[#1C1C24] pointer-events-none"
                         />
                       ))}
@@ -3390,7 +3664,7 @@ export const StudioView: React.FC<StudioViewProps> = ({
                       {/* Drop Target Timestamp Indicator & Glowing Badge */}
                       {isDropTarget && (
                         <div
-                          style={{ left: dropLanePreview.startSec * PIXELS_PER_SEC }}
+                          style={{ left: dropLanePreview.startSec * pixelsPerSec }}
                           className="absolute top-0 bottom-0 w-[2px] bg-[#F12C4C] z-20 pointer-events-none"
                         >
                           <div className="ml-2 mt-1.5 px-3 py-1 rounded-md bg-[#111115] border border-[#00E5FF] text-[10px] font-mono-tabular font-bold text-[#00E5FF] whitespace-nowrap shadow-lg">
@@ -3408,8 +3682,11 @@ export const StudioView: React.FC<StudioViewProps> = ({
                           clipPositionTooltip.trackId === track.id &&
                           clipPositionTooltip.clipId === clip.id;
                         const displayStartSec = isShowingTooltip ? clipPositionTooltip.startSec : clip.startSec;
-                        const leftPx = displayStartSec * PIXELS_PER_SEC;
-                        const widthPx = Math.max(24, clip.durationSec * PIXELS_PER_SEC);
+                        const leftPx = displayStartSec * pixelsPerSec;
+                        const widthPx = Math.max(24, clip.durationSec * pixelsPerSec);
+                        const clipAudioBuffer = clip.audioBlobId
+                          ? audioBufferMap.current.get(clip.audioBlobId)
+                          : undefined;
                         return (
                           <React.Fragment key={clip.id}>
                             <div
@@ -3447,8 +3724,15 @@ export const StudioView: React.FC<StudioViewProps> = ({
                                 {clip.name}
                               </div>
 
-                              {/* Continuous Organic Waveform */}
-                              <ClipWaveformBars peaks={clip.peaks} color={track.color} />
+                              {/* High-Resolution Spike Waveform */}
+                              <ClipWaveformBars
+                                peaks={clip.peaks}
+                                color={track.color}
+                                widthPx={widthPx}
+                                offsetSec={clip.offsetSec}
+                                durationSec={clip.durationSec}
+                                audioBuffer={clipAudioBuffer}
+                              />
                             </div>
                             {isShowingTooltip && (
                               <div
@@ -3504,7 +3788,7 @@ export const StudioView: React.FC<StudioViewProps> = ({
               >
                 <div
                   ref={desktopPlayheadRef}
-                  style={{ transform: `translateX(${playheadSec * PIXELS_PER_SEC}px)` }}
+                  style={{ transform: `translateX(${playheadSec * pixelsPerSec}px)` }}
                   className="absolute top-0 bottom-0 left-0 w-[2px] bg-[#00E5FF] pointer-events-none"
                 >
                   <div

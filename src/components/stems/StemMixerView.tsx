@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   AlignLeft,
   BookmarkPlus,
@@ -10,6 +10,7 @@ import {
   FileAudio,
   Gauge,
   Headphones,
+  Maximize2,
   Mic,
   MicOff,
   Music2,
@@ -24,6 +25,8 @@ import {
   Square,
   Upload,
   Volume2,
+  ZoomIn,
+  ZoomOut,
 } from 'lucide-react';
 import { StemChannelBadge, StemLayersIcon } from '../BandLabIcons';
 import { audioHub, CHANNEL_HEADROOM_GAIN } from '../../audio/audioContext';
@@ -304,10 +307,20 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
   const [micError, setMicError] = useState<string | null>(null);
   const [recordFeedback, setRecordFeedback] = useState<string | null>(null);
 
+  const [waveformZoom, setWaveformZoom] = useState<number>(1);
+  const waveformZoomRef = useRef<number>(1);
+  waveformZoomRef.current = waveformZoom;
+
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const waveformScrollRef = useRef<HTMLDivElement | null>(null);
   const waveformBoxRef = useRef<HTMLDivElement | null>(null);
   const playedWaveformMaskRef = useRef<HTMLDivElement | null>(null);
   const playheadLineRef = useRef<HTMLDivElement | null>(null);
+  const manualWaveformScrollUntilRef = useRef<number>(0);
+  const pendingWaveformZoomAnchorRef = useRef<{
+    ratio: number;
+    viewportOffsetPx: number;
+  } | null>(null);
   const meterScratchRef = useRef<Float32Array<ArrayBuffer> | null>(null);
   const stemGraphRef = useRef<SixStemGraph | null>(null);
   const sourceNodeRef = useRef<AudioBufferSourceNode | null>(null);
@@ -731,7 +744,7 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
           loadedStemKeyRef.current = targetKey;
           audioBufferRef.current = loaded;
           setAudioBuffer(loaded);
-          setPeaks(computeWaveformPeaks(loaded, 360));
+          setPeaks(computeWaveformPeaks(loaded, 720));
           const graph = await ensureGraph();
           if (!cancelled && autoPlayOnLoadRef.current) {
             autoPlayOnLoadRef.current = false;
@@ -937,6 +950,106 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
     }
   }, [getLivePlaybackSec, stopSource]);
 
+  const zoomWaveformTo = useCallback((nextZoomRaw: number, focalClientX?: number) => {
+    const clamped = Math.max(1, Math.min(8, Math.round(nextZoomRaw * 20) / 20));
+    const prevZoom = waveformZoomRef.current;
+    if (Math.abs(clamped - prevZoom) < 0.02) return;
+
+    const scroller = waveformScrollRef.current;
+    const box = waveformBoxRef.current;
+    let ratio = audioBuffer?.duration ? currentSecRef.current / Math.max(0.01, audioBuffer.duration) : 0;
+    let viewportOffsetPx = scroller ? scroller.clientWidth * 0.5 : 160;
+
+    if (scroller && box && scroller.clientWidth > 0 && box.clientWidth > 0) {
+      const scrollerRect = scroller.getBoundingClientRect();
+      if (typeof focalClientX === 'number') {
+        viewportOffsetPx = Math.max(0, Math.min(scroller.clientWidth, focalClientX - scrollerRect.left));
+      } else {
+        const playheadX = ratio * box.clientWidth - scroller.scrollLeft;
+        viewportOffsetPx =
+          playheadX >= 0 && playheadX <= scroller.clientWidth ? playheadX : scroller.clientWidth * 0.4;
+      }
+      ratio = Math.max(0, Math.min(1, (scroller.scrollLeft + viewportOffsetPx) / box.clientWidth));
+    }
+
+    manualWaveformScrollUntilRef.current = performance.now() + 1800;
+    pendingWaveformZoomAnchorRef.current = { ratio, viewportOffsetPx };
+    waveformZoomRef.current = clamped;
+    setWaveformZoom(clamped);
+  }, [audioBuffer]);
+
+  useLayoutEffect(() => {
+    const anchor = pendingWaveformZoomAnchorRef.current;
+    if (!anchor) return;
+    pendingWaveformZoomAnchorRef.current = null;
+    const scroller = waveformScrollRef.current;
+    const box = waveformBoxRef.current;
+    if (!scroller || !box || scroller.clientWidth <= 0) return;
+    const totalW = scroller.clientWidth * waveformZoom;
+    const maxScroll = Math.max(0, totalW - scroller.clientWidth);
+    const desired = Math.max(0, Math.min(maxScroll, anchor.ratio * totalW - anchor.viewportOffsetPx));
+    scroller.scrollLeft = desired;
+  }, [waveformZoom]);
+
+  useEffect(() => {
+    const scroller = waveformScrollRef.current;
+    if (!scroller) return;
+
+    const onWheel = (e: WheelEvent) => {
+      if (!e.ctrlKey && !e.metaKey && !e.altKey) return;
+      e.preventDefault();
+      const factor = Math.exp(-e.deltaY * 0.0045);
+      zoomWaveformTo(waveformZoomRef.current * factor, e.clientX);
+    };
+
+    let pinchStartDist = 0;
+    let pinchStartZoom = 1;
+
+    const getPinch = (t1: Touch, t2: Touch) => ({
+      dist: Math.hypot(t1.clientX - t2.clientX, t1.clientY - t2.clientY),
+      midX: (t1.clientX + t2.clientX) * 0.5,
+    });
+
+    const onTouchStart = (e: TouchEvent) => {
+      if (e.touches.length === 2) {
+        const { dist } = getPinch(e.touches[0], e.touches[1]);
+        pinchStartDist = Math.max(12, dist);
+        pinchStartZoom = waveformZoomRef.current;
+      }
+    };
+
+    const onTouchMove = (e: TouchEvent) => {
+      if (e.touches.length !== 2) return;
+      e.preventDefault();
+      const { dist, midX } = getPinch(e.touches[0], e.touches[1]);
+      if (pinchStartDist <= 0) {
+        pinchStartDist = Math.max(12, dist);
+        pinchStartZoom = waveformZoomRef.current;
+        return;
+      }
+      zoomWaveformTo(pinchStartZoom * (dist / pinchStartDist), midX);
+    };
+
+    const onTouchEnd = (e: TouchEvent) => {
+      if (e.touches.length < 2) {
+        pinchStartDist = 0;
+      }
+    };
+
+    scroller.addEventListener('wheel', onWheel, { passive: false });
+    scroller.addEventListener('touchstart', onTouchStart, { passive: true });
+    scroller.addEventListener('touchmove', onTouchMove, { passive: false });
+    scroller.addEventListener('touchend', onTouchEnd, { passive: true });
+    scroller.addEventListener('touchcancel', onTouchEnd, { passive: true });
+    return () => {
+      scroller.removeEventListener('wheel', onWheel);
+      scroller.removeEventListener('touchstart', onTouchStart);
+      scroller.removeEventListener('touchmove', onTouchMove);
+      scroller.removeEventListener('touchend', onTouchEnd);
+      scroller.removeEventListener('touchcancel', onTouchEnd);
+    };
+  }, [zoomWaveformTo]);
+
   const syncPlayheadDom = useCallback((sec: number, dur: number) => {
     const pct = Math.max(0, Math.min(100, (sec / Math.max(0.01, dur)) * 100));
     if (playheadLineRef.current) {
@@ -944,6 +1057,22 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
     }
     if (playedWaveformMaskRef.current) {
       playedWaveformMaskRef.current.style.clipPath = `inset(0 ${100 - pct}% 0 0)`;
+    }
+    const scroller = waveformScrollRef.current;
+    if (
+      scroller &&
+      waveformZoomRef.current > 1.02 &&
+      isPlayingRef.current &&
+      !isScrubbingRef.current &&
+      performance.now() >= manualWaveformScrollUntilRef.current
+    ) {
+      const totalW = scroller.scrollWidth;
+      const viewW = scroller.clientWidth;
+      const playheadX = (pct / 100) * totalW;
+      const maxScroll = Math.max(0, totalW - viewW);
+      if (playheadX < scroller.scrollLeft + 24 || playheadX > scroller.scrollLeft + viewW - 24) {
+        scroller.scrollLeft = Math.max(0, Math.min(maxScroll, playheadX - viewW * 0.35));
+      }
     }
   }, []);
 
@@ -1192,7 +1321,7 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
       durationSec: audioBuf.duration,
       sourceDurationSec: audioBuf.duration,
       audioBlobId: blobId,
-      peaks: computeWaveformPeaks(audioBuf, 120),
+      peaks: computeWaveformPeaks(audioBuf, 480),
     };
 
     const nextTracks = addedNewTrack
@@ -1438,6 +1567,7 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
     const startX = clientX;
     const startY = clientY;
     const isTouch = pointerType !== 'mouse';
+    const isTouchPanZoomed = isTouch && waveformZoomRef.current > 1.02;
     let didScrub = !isTouch;
     let abortedForScroll = false;
 
@@ -1473,6 +1603,14 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
       if (!didScrub) {
         const dx = Math.abs(ev.clientX - startX);
         const dy = Math.abs(ev.clientY - startY);
+        if (isTouchPanZoomed) {
+          if (dx >= 8 || dy >= 8) {
+            abortedForScroll = true;
+            manualWaveformScrollUntilRef.current = performance.now() + 2500;
+            cleanup();
+          }
+          return;
+        }
         if (dy >= 8 && dy >= dx) {
           abortedForScroll = true;
           cleanup();
@@ -1546,7 +1684,8 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
       const { key, scale, chords } = analyzeChordsAndKey(decoded, bpm);
 
       setAudioBuffer(decoded);
-      setPeaks(computeWaveformPeaks(decoded, 360));
+      setPeaks(computeWaveformPeaks(decoded, 720));
+      setWaveformZoom(1);
       setLoopA(null);
       setLoopB(null);
       setAbLoopEnabled(false);
@@ -1577,7 +1716,8 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
       const bpm = detectBpmFromBuffer(demo);
       const { key, scale, chords } = analyzeChordsAndKey(demo, bpm);
       setAudioBuffer(demo);
-      setPeaks(computeWaveformPeaks(demo, 360));
+      setPeaks(computeWaveformPeaks(demo, 720));
+      setWaveformZoom(1);
       onUpdateProject((prev) => ({
         ...prev,
         stemData: {
@@ -1999,8 +2139,63 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
             </div>
           </div>
 
-          {/* A/B Section Loop Controls */}
+          {/* A/B Section Loop & Waveform Zoom Controls */}
           <div className="flex items-center gap-1.5 flex-wrap">
+            <div
+              className="inline-flex items-center gap-1 rounded-lg bg-[#09090B] border border-[#26262E] p-0.5 mr-1"
+              aria-label="Stem waveform zoom controls"
+            >
+              <button
+                type="button"
+                onClick={() => zoomWaveformTo(waveformZoomRef.current / 1.35)}
+                disabled={waveformZoom <= 1.01}
+                aria-label="Zoom out stem waveform"
+                title="Zoom Out (Ctrl + Scroll / Pinch)"
+                className="h-7 w-7 rounded-md text-zinc-300 hover:text-white hover:bg-[#1E1E26] disabled:opacity-35 flex items-center justify-center cursor-pointer transition-colors"
+              >
+                <ZoomOut className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => zoomWaveformTo(1)}
+                title="Reset waveform zoom to Fit (100%)"
+                className="h-7 px-1.5 rounded-md text-[11px] font-mono-tabular font-semibold text-zinc-200 hover:text-[#00E5FF] hover:bg-[#1E1E26] cursor-pointer transition-colors min-w-[44px] text-center"
+              >
+                {Math.round(waveformZoom * 100)}%
+              </button>
+              <input
+                type="range"
+                min={100}
+                max={800}
+                step={10}
+                value={Math.round(waveformZoom * 100)}
+                onChange={(e) => zoomWaveformTo(Number(e.target.value) / 100)}
+                aria-label="Stem waveform zoom slider"
+                className="hidden sm:block studio-slider w-20 mx-1"
+              />
+              <button
+                type="button"
+                onClick={() => zoomWaveformTo(waveformZoomRef.current * 1.35)}
+                disabled={waveformZoom >= 7.98}
+                aria-label="Zoom in stem waveform"
+                title="Zoom In (Ctrl + Scroll / Pinch)"
+                className="h-7 w-7 rounded-md text-zinc-300 hover:text-white hover:bg-[#1E1E26] disabled:opacity-35 flex items-center justify-center cursor-pointer transition-colors"
+              >
+                <ZoomIn className="w-3.5 h-3.5" />
+              </button>
+              {waveformZoom > 1.02 && (
+                <button
+                  type="button"
+                  onClick={() => zoomWaveformTo(1)}
+                  title="Fit full song into view"
+                  className="h-7 px-2 rounded-md text-[10px] font-semibold text-zinc-300 hover:text-white hover:bg-[#1E1E26] inline-flex items-center gap-1 cursor-pointer transition-colors"
+                >
+                  <Maximize2 className="w-3 h-3" />
+                  <span>Fit</span>
+                </button>
+              )}
+            </div>
+
             <span className="text-[11px] text-zinc-400 mr-1">Practice Loop:</span>
             <button
               type="button"
@@ -2054,71 +2249,84 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
           </div>
         </div>
 
-        {/* Interactive Click & Drag Scrubbable Waveform Display */}
+        {/* Interactive Zoomable & Scrubbable Waveform Display */}
         <div
-          ref={waveformBoxRef}
-          onPointerDown={(e) => {
-            if (e.pointerType === 'mouse') {
-              e.preventDefault();
+          ref={waveformScrollRef}
+          onScroll={() => {
+            if (waveformZoomRef.current > 1.02) {
+              manualWaveformScrollUntilRef.current = performance.now() + 2500;
             }
-            beginWaveformScrub(e.clientX, e.clientY, e.pointerType);
           }}
-          role="slider"
-          aria-label="Stem track playhead"
-          aria-valuemin={0}
-          aria-valuemax={Math.round(duration)}
-          aria-valuenow={Math.round(currentSec)}
-          className="relative h-20 rounded-xl bg-[#09090B] border border-[#26262E] cursor-ew-resize touch-pan-y overflow-hidden select-none"
+          className={`w-full rounded-xl bg-[#09090B] border border-[#26262E] overflow-y-hidden select-none ${
+            waveformZoom > 1.02 ? 'overflow-x-auto touch-pan-x touch-pan-y' : 'overflow-x-hidden touch-pan-y'
+          }`}
         >
-          {/* A-B Shaded Region */}
-          {loopA !== null && loopB !== null && loopB > loopA && (
+          <div
+            ref={waveformBoxRef}
+            style={{ width: `${waveformZoom * 100}%`, minWidth: '100%' }}
+            onPointerDown={(e) => {
+              if (e.pointerType === 'mouse') {
+                e.preventDefault();
+              }
+              beginWaveformScrub(e.clientX, e.clientY, e.pointerType);
+            }}
+            role="slider"
+            aria-label="Stem track playhead"
+            aria-valuemin={0}
+            aria-valuemax={Math.round(duration)}
+            aria-valuenow={Math.round(currentSec)}
+            className="relative h-20 cursor-ew-resize select-none"
+          >
+            {/* A-B Shaded Region */}
+            {loopA !== null && loopB !== null && loopB > loopA && (
+              <div
+                style={{
+                  left: `${(loopA / duration) * 100}%`,
+                  width: `${((loopB - loopA) / duration) * 100}%`,
+                }}
+                className="absolute top-0 bottom-0 bg-[#00E5FF]/15 border-x border-[#00E5FF]/60 pointer-events-none z-10"
+              />
+            )}
+
+            {/* Base Unplayed Continuous Organic Waveform */}
+            <div className="absolute inset-0 px-2 py-1.5 pointer-events-none">
+              <OrganicWaveform
+                peaks={peaks}
+                color="#52525B"
+                fillOpacity={0.36}
+                strokeOpacity={0.55}
+                strokeWidth={0.9}
+                baselineColor="rgba(255,255,255,0.12)"
+                targetPoints={Math.min(520, Math.max(320, Math.round(280 * waveformZoom)))}
+              />
+            </div>
+
+            {/* Played Artist Gradient Continuous Waveform Overlay (clipped smoothly at 60fps) */}
             <div
-              style={{
-                left: `${(loopA / duration) * 100}%`,
-                width: `${((loopB - loopA) / duration) * 100}%`,
-              }}
-              className="absolute top-0 bottom-0 bg-[#00E5FF]/15 border-x border-[#00E5FF]/60 pointer-events-none z-10"
-            />
-          )}
+              ref={playedWaveformMaskRef}
+              style={{ clipPath: `inset(0 ${100 - progressPct}% 0 0)` }}
+              className="absolute inset-0 px-2 py-1.5 pointer-events-none"
+            >
+              <OrganicWaveform
+                peaks={peaks}
+                color="#00E5FF"
+                gradientStops={['#F12C4C', '#38BDF8', '#00E5FF']}
+                fillOpacity={0.95}
+                strokeOpacity={1}
+                strokeWidth={1.1}
+                baselineColor="rgba(0,229,255,0.45)"
+                targetPoints={Math.min(520, Math.max(320, Math.round(280 * waveformZoom)))}
+              />
+            </div>
 
-          {/* Base Unplayed Continuous Organic Waveform */}
-          <div className="absolute inset-0 px-2 py-1.5 pointer-events-none">
-            <OrganicWaveform
-              peaks={peaks}
-              color="#52525B"
-              fillOpacity={0.36}
-              strokeOpacity={0.55}
-              strokeWidth={0.9}
-              baselineColor="rgba(255,255,255,0.12)"
-              targetPoints={96}
-            />
-          </div>
-
-          {/* Played Artist Gradient Continuous Waveform Overlay (clipped smoothly at 60fps) */}
-          <div
-            ref={playedWaveformMaskRef}
-            style={{ clipPath: `inset(0 ${100 - progressPct}% 0 0)` }}
-            className="absolute inset-0 px-2 py-1.5 pointer-events-none"
-          >
-            <OrganicWaveform
-              peaks={peaks}
-              color="#00E5FF"
-              gradientStops={['#F12C4C', '#38BDF8', '#00E5FF']}
-              fillOpacity={0.95}
-              strokeOpacity={1}
-              strokeWidth={1.1}
-              baselineColor="rgba(0,229,255,0.45)"
-              targetPoints={96}
-            />
-          </div>
-
-          {/* Scrubbable Playhead Needle & Top Dot Indicator */}
-          <div
-            ref={playheadLineRef}
-            style={{ left: `${progressPct}%` }}
-            className="absolute top-0 bottom-0 w-[2px] bg-gradient-to-b from-white via-[#00E5FF] to-[#F12C4C] pointer-events-none z-20"
-          >
-            <div className="w-3 h-3 -ml-[5px] rounded-full bg-white mt-0.5 ring-2 ring-[#00E5FF]" />
+            {/* Scrubbable Playhead Needle & Top Dot Indicator */}
+            <div
+              ref={playheadLineRef}
+              style={{ left: `${progressPct}%` }}
+              className="absolute top-0 bottom-0 w-[2px] bg-gradient-to-b from-white via-[#00E5FF] to-[#F12C4C] pointer-events-none z-20"
+            >
+              <div className="w-3 h-3 -ml-[5px] rounded-full bg-white mt-0.5 ring-2 ring-[#00E5FF]" />
+            </div>
           </div>
         </div>
 

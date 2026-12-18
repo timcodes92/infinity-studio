@@ -84,29 +84,57 @@ export function formatBarsBeatsTime(seconds: number, bpm: number): {
   };
 }
 
-export function computeWaveformPeaks(buffer: AudioBuffer, targetBuckets = 320): number[] {
+export function computeWaveformSlicePeaks(
+  buffer: AudioBuffer,
+  offsetSec = 0,
+  durationSec?: number,
+  targetBuckets = 420
+): number[] {
   const ch0 = buffer.getChannelData(0);
   const ch1 = buffer.numberOfChannels > 1 ? buffer.getChannelData(1) : ch0;
-  const len = ch0.length;
-  const step = Math.max(1, Math.floor(len / targetBuckets));
-  const peaks: number[] = [];
+  const totalLen = ch0.length;
+  if (totalLen === 0 || targetBuckets <= 0) return [];
 
-  for (let i = 0; i < targetBuckets; i++) {
-    const start = i * step;
-    const end = Math.min(len, start + step);
+  const sr = buffer.sampleRate || 44100;
+  const startSample = Math.max(0, Math.min(totalLen - 1, Math.floor(offsetSec * sr)));
+  const spanSamples =
+    durationSec && durationSec > 0
+      ? Math.min(totalLen - startSample, Math.max(1, Math.floor(durationSec * sr)))
+      : totalLen - startSample;
+
+  const buckets = Math.max(16, Math.min(1200, Math.round(targetBuckets)));
+  const step = Math.max(1, spanSamples / buckets);
+  const raw: number[] = [];
+  let maxObserved = 0;
+
+  for (let i = 0; i < buckets; i++) {
+    const s = startSample + Math.floor(i * step);
+    const e = Math.min(startSample + spanSamples, Math.max(s + 1, startSample + Math.floor((i + 1) * step)));
     let max = 0;
     let sumSq = 0;
-    let samples = 0;
-    const stride = Math.max(1, Math.floor((end - start) / 96));
-    for (let j = start; j < end; j += stride) {
+    let count = 0;
+    const stride = Math.max(1, Math.floor((e - s) / 64));
+    for (let j = s; j < e; j += stride) {
       const val = Math.max(Math.abs(ch0[j]), Math.abs(ch1[j]));
       if (val > max) max = val;
       sumSq += val * val;
-      samples += 1;
+      count += 1;
     }
-    const rms = samples > 0 ? Math.sqrt(sumSq / samples) : 0;
-    const dynamic = max * 0.68 + Math.min(1, rms * 1.75) * 0.32;
-    peaks.push(Math.min(1, dynamic));
+    const rms = count > 0 ? Math.sqrt(sumSq / count) : 0;
+    // Blend transient peak + RMS energy so loud hits punch up and quiet breaks drop down
+    const combined = max * 0.54 + Math.min(1, rms * 1.45) * 0.46;
+    if (combined > maxObserved) maxObserved = combined;
+    raw.push(combined);
   }
-  return peaks;
+
+  // Normalize gentle/quiet takes and expand dynamic contrast between peaks and valleys
+  const gain = maxObserved > 0.015 ? Math.min(3.5, 0.96 / maxObserved) : 1;
+  return raw.map((v) => {
+    const normalized = Math.max(0, Math.min(1, v * gain));
+    return Math.pow(normalized, 1.32);
+  });
+}
+
+export function computeWaveformPeaks(buffer: AudioBuffer, targetBuckets = 480): number[] {
+  return computeWaveformSlicePeaks(buffer, 0, buffer.duration, targetBuckets);
 }
