@@ -34,7 +34,7 @@ const HELP_SECTIONS = [
     title: '2. Import Music & Beats',
     steps: [
       'Click "Import Song / Beat" (or the + button on mobile) to load any MP3, WAV, M4A, or OGG file.',
-      'Your imported tracks appear in the session Audio Crate at the top and can be dragged or loaded directly into Multi-Track Studio or AI 6-Stem Mixer.',
+      'Your imported tracks appear in the session Audio Crate at the top and can be dragged or loaded directly into Multi-Track Studio or 6-Stem Mixer.',
     ],
   },
   {
@@ -60,9 +60,9 @@ const HELP_SECTIONS = [
   {
     icon: Layers,
     accent: '#00E5FF',
-    title: '5. AI 6-Stem Mixer (Moises Mode)',
+    title: '5. 6-Stem Mixer (Moises Mode)',
     steps: [
-      'Switch to AI Stem Mixer to separate any song into Vocals, Drums, Bass, Melody, Percussion, and Backing.',
+      'Switch to Stems to separate any song into Vocals, Drums, Bass, Melody, Percussion, and Backing.',
       'Mute or Solo individual stems, adjust Pitch (semitones) and Speed without changing pitch, or click "Explode Stems to Studio".',
     ],
   },
@@ -71,7 +71,7 @@ const HELP_SECTIONS = [
     accent: '#F59E0B',
     title: '6. Bass Boost (110Hz), Master EQ & Limiter',
     steps: [
-      'Open the Bass Boost & Master Limiter strip inside Multi-Track Studio or AI Stem Mixer to boost sub-bass (-12dB to +15dB at 110Hz) in real time.',
+      'Open the Bass Boost & Master Limiter strip inside Multi-Track Studio or Stems to boost sub-bass (-12dB to +15dB at 110Hz) in real time.',
       'Expand EQ & Master to tune Mid/High bands, switch Mastering Profiles (Universal, Fire, Clarity, Tape), and shape punch through the crystal-clear master brickwall limiter.',
     ],
   },
@@ -102,7 +102,7 @@ export const HelpModal: React.FC<HelpModalProps> = ({ isOpen, onClose }) => {
                 How to Use InfinityStudio
               </h2>
               <p className="text-[11px] text-zinc-400">
-                Quick-start guide for Recording, Beats, AI Stems, Mastering &amp; Saving
+                Quick-start guide for Recording, Beats, Stems, Mastering &amp; Saving
               </p>
             </div>
           </div>

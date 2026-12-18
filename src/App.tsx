@@ -180,6 +180,7 @@ export default function App() {
   const [audioHydrationTick, setAudioHydrationTick] = useState<number>(0);
   const [saveModalOpen, setSaveModalOpen] = useState(false);
   const [saveModalMode, setSaveModalMode] = useState<'save' | 'save-as'>('save-as');
+  const [studioSectionLabel, setStudioSectionLabel] = useState<string>('Studio · Beats');
   const [justSaved, setJustSaved] = useState(false);
   const [isAppHidden, setIsAppHidden] = useState(
     () => typeof document !== 'undefined' && document.hidden
@@ -1108,10 +1109,18 @@ export default function App() {
   const hasUnsavedChanges =
     !isActiveInVault || getProjectFingerprint(activeProject) !== savedFingerprint;
 
+  const currentLocationLabel =
+    activeMode === 'projects'
+      ? 'Projects'
+      : activeMode === 'stems'
+      ? 'Stems'
+      : studioSectionLabel || 'Studio';
+
   return (
     <div className="min-h-screen w-full max-w-full overflow-x-clip bg-[#040406] text-zinc-100 flex flex-col relative">
       <Header
         activeMode={activeMode}
+        currentLocationLabel={currentLocationLabel}
         projectName={activeProject.name}
         projectBpm={activeProject.bpm}
         projectKeyLabel={`${activeProject.musicalKey} ${activeProject.musicalScale}`}
@@ -1188,6 +1197,7 @@ export default function App() {
               });
             }}
             onExportWav={() => exportProjectAudioWav(activeProjectRef.current, 'studio')}
+            onActiveSectionChange={setStudioSectionLabel}
           />
         </div>
 

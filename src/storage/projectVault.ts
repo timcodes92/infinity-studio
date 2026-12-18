@@ -234,6 +234,10 @@ export function loadActiveSessionSnapshot(): StudioProject | null {
         saveActiveSessionSnapshot(parsed);
       }
     }
+    if (parsed.name === 'Bongo Session 01' && !loadVaultProjects().some((p) => p.id === parsed.id)) {
+      parsed.name = 'Session 1';
+      saveActiveSessionSnapshot(parsed);
+    }
     return parsed;
   } catch {
     return null;

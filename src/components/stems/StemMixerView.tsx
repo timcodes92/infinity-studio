@@ -741,7 +741,7 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
             if (!cancelled) {
               globalAudio.claim('stems', () => pausePlaybackRef.current(), {
                 title: trackNameRef.current,
-                subtitle: 'AI 6-Stem Isolator',
+                subtitle: '6-Stem Isolator',
                 returnLabel: 'Return to Mixer',
                 currentSec: 0,
                 durationSec: loaded.duration,
@@ -1246,7 +1246,7 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
     }
     globalAudio.claim('stems', pausePlayback, {
       title: trackNameRef.current,
-      subtitle: 'AI 6-Stem Isolator',
+      subtitle: '6-Stem Isolator',
       returnLabel: 'Return to Mixer',
       currentSec: currentSecRef.current,
       durationSec: audioBuffer.duration,
@@ -1324,7 +1324,7 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
     if (!isPlayingRef.current) {
       globalAudio.claim('stems', () => handleStop(), {
         title: trackNameRef.current,
-        subtitle: 'AI 6-Stem Isolator (REC)',
+        subtitle: '6-Stem Isolator (REC)',
         returnLabel: 'Return to Mixer',
         currentSec: currentSecRef.current,
         durationSec: audioBuffer.duration,
@@ -1390,7 +1390,7 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
       setCurrentSec(0);
       globalAudio.claim('stems', pausePlayback, {
         title: entry.name,
-        subtitle: 'AI 6-Stem Isolator',
+        subtitle: '6-Stem Isolator',
         returnLabel: 'Return to Mixer',
         currentSec: 0,
         durationSec: audioBufferRef.current.duration,
@@ -1763,7 +1763,7 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
               <h1 className="font-display text-sm sm:text-base font-bold text-white truncate max-w-full">
                 {project.stemData.trackName}
               </h1>
-              <ProUnlockedBadge label="AI 6-STEM PRO" />
+              <ProUnlockedBadge label="6-STEM PRO" />
             </div>
             <div className="text-xs text-zinc-400 font-mono-tabular flex flex-wrap items-center gap-x-2 gap-y-0.5 mt-0.5">
               <span>{effectiveBpm} BPM</span>
@@ -2270,7 +2270,7 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
                 <span className="w-7 h-7 rounded-lg bg-[#00E5FF]/15 border border-[#00E5FF]/40 text-[#00E5FF] inline-flex items-center justify-center shrink-0">
                   <StemLayersIcon className="w-4 h-4" />
                 </span>
-                <h2 className="font-display text-sm font-bold text-white">6-Channel AI Stem Isolator</h2>
+                <h2 className="font-display text-sm font-bold text-white">6-Channel Stem Isolator</h2>
                 <ProUnlockedBadge label="6 STEMS UNLOCKED" />
               </div>
 
@@ -2331,6 +2331,108 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
                 );
               })}
             </div>
+
+            {/* Live Instruments Playing Now (Real-Time Instrument Activity Strip) */}
+            {(() => {
+              const INSTRUMENT_SHORT: Record<StemId, string> = {
+                vocals: 'Lead Vocals',
+                bass: 'Bass / 808',
+                drums: 'Kick & Snare',
+                melody: 'Guitar / Piano',
+                percussion: 'Hi-Hats & Perc',
+                backing: 'Strings & Pads',
+              };
+              const liveRows = STEM_META.map((stem) => {
+                const audible = !stemMute[stem.id] && (!anyStemSolo || stemSolo[stem.id]) && stemVol[stem.id] > 0.02;
+                const level = isPlaying && audible ? Math.min(1, stemMeters[stem.id]) : 0;
+                const activeNow = isPlaying && audible && level >= 0.055;
+                return { stem, audible, level, activeNow, shortLabel: INSTRUMENT_SHORT[stem.id] };
+              });
+              const passingNow = liveRows
+                .filter((r) => r.activeNow)
+                .sort((a, b) => b.level - a.level);
+
+              return (
+                <div className="rounded-xl bg-[#0B0B10] border border-[#1E1E29] p-3 sm:p-3.5 space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <Volume2 className="w-3.5 h-3.5 text-[#00E5FF] shrink-0" />
+                      <span className="text-xs font-bold text-white whitespace-nowrap">
+                        Instruments Passing Now
+                      </span>
+                    </div>
+                    <div className="text-[11px] font-mono-tabular text-zinc-300 truncate max-w-full">
+                      {!isPlaying ? (
+                        <span className="text-zinc-500">Press Play to detect active instruments</span>
+                      ) : passingNow.length > 0 ? (
+                        <span className="text-[#00E5FF] font-semibold">
+                          {passingNow.map((r) => r.shortLabel).join(' · ')}
+                        </span>
+                      ) : (
+                        <span className="text-zinc-400">Quiet passage — listening...</span>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                    {liveRows.map(({ stem, audible, level, activeNow, shortLabel }) => {
+                      const pct = Math.round(level * 100);
+                      return (
+                        <button
+                          key={`live_${stem.id}`}
+                          type="button"
+                          onClick={(e) => handleToggleStemSolo(stem.id, e.shiftKey)}
+                          title={`Click to solo ${shortLabel}`}
+                          className={`rounded-lg border px-2.5 py-2 text-left transition-colors cursor-pointer space-y-1.5 min-w-0 ${
+                            activeNow
+                              ? 'bg-[#14141D] text-white'
+                              : 'bg-[#101016] border-[#1E1E28] text-zinc-400 hover:border-white/20'
+                          }`}
+                          style={
+                            activeNow
+                              ? {
+                                  borderColor: `${stem.color}88`,
+                                  boxShadow: `0 0 12px ${stem.color}22`,
+                                }
+                              : undefined
+                          }
+                        >
+                          <div className="flex items-center justify-between gap-1.5 min-w-0">
+                            <div className="flex items-center gap-1.5 min-w-0">
+                              <span
+                                className="w-2.5 h-2.5 rounded-full shrink-0"
+                                style={{
+                                  backgroundColor: activeNow ? stem.color : '#3F3F46',
+                                }}
+                                aria-hidden="true"
+                              />
+                              <span className="text-[11px] font-semibold truncate">
+                                {shortLabel}
+                              </span>
+                            </div>
+                            <span
+                              className="text-[10px] font-mono-tabular shrink-0"
+                              style={{ color: activeNow ? stem.color : undefined }}
+                            >
+                              {!audible ? 'Muted' : isPlaying ? (activeNow ? `${pct}%` : 'Idle') : 'Ready'}
+                            </span>
+                          </div>
+                          <div className="h-1 rounded-full bg-[#1C1C26] overflow-hidden">
+                            <div
+                              className="h-full rounded-full transition-[width] duration-75"
+                              style={{
+                                width: `${pct}%`,
+                                backgroundColor: stem.color,
+                              }}
+                            />
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              );
+            })()}
           </div>
 
           {/* Pitch / Key Shifter & Speed / Tempo Changer */}

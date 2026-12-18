@@ -74,6 +74,7 @@ interface StudioViewProps {
   onRegisterRecordedBuffer?: (blobId: string, name: string, buffer: AudioBuffer) => Promise<void>;
   onExplodeTrackToStems?: (entry: SharedTrackEntry) => Promise<void>;
   onExportWav?: () => Promise<void>;
+  onActiveSectionChange?: (sectionLabel: string) => void;
 }
 
 type RackTab = 'drums' | 'synth' | 'vocal' | 'livefx';
@@ -131,6 +132,7 @@ export const StudioView: React.FC<StudioViewProps> = ({
   onRegisterRecordedBuffer,
   onExplodeTrackToStems,
   onExportWav,
+  onActiveSectionChange,
 }) => {
   const draggingLibraryTrack = useDraggingSharedTrack();
   const [dropLanePreview, setDropLanePreview] = useState<{
@@ -351,6 +353,17 @@ export const StudioView: React.FC<StudioViewProps> = ({
     else if (track.type === 'synth') setRackTab('synth');
     else if (track.type === 'mic') setRackTab('vocal');
   };
+
+  useEffect(() => {
+    if (!onActiveSectionChange) return;
+    const rackLabels: Record<RackTab, string> = {
+      drums: 'Studio · Beats',
+      synth: 'Studio · Piano',
+      vocal: 'Studio · Vocals',
+      livefx: 'Studio · Live FX',
+    };
+    onActiveSectionChange(rackLabels[rackTab] || 'Studio');
+  }, [rackTab, onActiveSectionChange]);
 
   // Sync Vocal FX & AutoPitch when vocal track settings change
   useEffect(() => {

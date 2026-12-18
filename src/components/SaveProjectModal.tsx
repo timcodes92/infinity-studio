@@ -176,7 +176,7 @@ export const SaveProjectModal: React.FC<SaveProjectModalProps> = ({
             <div className="flex items-center gap-2">
               <Sliders className="w-3.5 h-3.5 text-[#00E5FF] shrink-0" />
               <span className="truncate">
-                AI 6-Stem mix ({stemTrackName}) + Key/Speed + Lyrics
+                6-Stem mix ({stemTrackName}) + Key/Speed + Lyrics
               </span>
             </div>
             <div className="flex items-center gap-2">

@@ -60,7 +60,7 @@ export const SharedTrackLibraryBar: React.FC<SharedTrackLibraryBarProps> = React
               · {tracks.length} {tracks.length === 1 ? 'track' : 'tracks'}
             </span>
             <span className="hidden lg:inline text-[11px] text-zinc-500">
-              · Session audio crate — drag or load into Studio &amp; AI Stems
+              · Session audio crate — drag or load into Studio &amp; Stems
             </span>
           </div>
 

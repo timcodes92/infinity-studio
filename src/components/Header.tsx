@@ -29,6 +29,7 @@ import { InfinityLogo } from './InfinityLogo';
 
 interface HeaderProps {
   activeMode: StudioMode;
+  currentLocationLabel?: string;
   projectName: string;
   projectBpm: number;
   projectKeyLabel: string;
@@ -51,6 +52,7 @@ interface HeaderProps {
 
 export const Header: React.FC<HeaderProps> = ({
   activeMode,
+  currentLocationLabel,
   projectName,
   projectBpm,
   projectKeyLabel,
@@ -109,17 +111,21 @@ export const Header: React.FC<HeaderProps> = ({
         {projectBpm} BPM · {projectKeyLabel}
       </span>
       <span>16-STEP BEAT MAKER + AUTOPITCH VOCALS</span>
-      <span className="text-emerald-400">AI 6-STEM MIXER · BASS BOOST · LIMITER</span>
+      <span className="text-emerald-400">6-STEM MIXER · BASS BOOST · LIMITER</span>
       <span>{user ? `CLOUD SYNC: ${user.displayName || user.email}` : 'INFINITYPROJECTSDB ACTIVE'}</span>
     </div>
   );
 
+  const locationDisplay =
+    currentLocationLabel ||
+    (activeMode === 'projects' ? 'Projects' : activeMode === 'stems' ? 'Stems' : 'Studio');
+
   return (
     <>
       <header className="sticky top-0 z-40 w-full max-w-full bg-[#060609] border-b border-[#1E1E29]">
-        {/* Top Row: Clean Brand + Desktop Tabs + Actions + 3-Line Menu */}
+        {/* Top Row: Active Location Title + Desktop Tabs + Actions + 3-Line Menu */}
         <div className="h-13 sm:h-14 px-3 sm:px-4 lg:px-6 flex items-center justify-between gap-2 sm:gap-4">
-          {/* Zone 1: Clean Brand Wordmark (InfinityStudio only) */}
+          {/* Zone 1: Active Location Indicator (BandLab-style current section) */}
           <a
             href="#studio"
             onClick={(e) => {
@@ -129,8 +135,8 @@ export const Header: React.FC<HeaderProps> = ({
             className="font-display tracking-tight text-white whitespace-nowrap min-w-0 flex items-center gap-2 sm:gap-2.5 group shrink-0"
           >
             <InfinityLogo className="w-7 h-7 sm:w-8 sm:h-8 shrink-0 transition-transform duration-150 group-hover:scale-105" />
-            <span className="text-[16px] sm:text-[18px] font-extrabold tracking-tight leading-none">
-              InfinityStudio
+            <span className="text-[16px] sm:text-[18px] font-extrabold tracking-tight leading-none truncate max-w-[160px] sm:max-w-none">
+              {locationDisplay}
             </span>
           </a>
 
@@ -177,7 +183,7 @@ export const Header: React.FC<HeaderProps> = ({
               }`}
             >
               <StemLayersIcon className="w-3.5 h-3.5 text-[#00E5FF]" />
-              <span>AI Stems</span>
+              <span>Stems</span>
             </button>
           </nav>
 
@@ -510,7 +516,7 @@ export const Header: React.FC<HeaderProps> = ({
                 }`}
               >
                 <StemLayersIcon className="w-4 h-4 text-[#00E5FF]" />
-                <span>AI 6-Stem Mixer</span>
+                <span>Stems</span>
               </button>
             </div>
 

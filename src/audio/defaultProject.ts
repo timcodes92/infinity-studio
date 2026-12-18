@@ -58,7 +58,7 @@ export function createTrack(type: TrackType, index: number, customName?: string)
   };
 }
 
-export function createStarterProject(name = 'Bongo Session 01'): StudioProject {
+export function createStarterProject(name = 'Session 1'): StudioProject {
   const bpm = 108;
   const barSec = (60 / bpm) * 4;
   const afrobeatsPattern = getGenreGroovePattern('afrobeats');
