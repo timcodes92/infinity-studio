@@ -111,18 +111,26 @@ class AutoPitchProcessor extends AudioWorkletProcessor {
   process(inputs, outputs) {
     const input = inputs[0];
     const output = outputs[0];
-    if (!input || !input[0] || !output || !output[0]) return true;
-    const inCh = input[0];
+    if (!output || !output[0]) return true;
     const outL = output[0];
     const outR = output[1] || output[0];
+    if (!input || !input[0]) {
+      outL.fill(0);
+      if (outR !== outL) outR.fill(0);
+      return true;
+    }
+    const inCh = input[0];
+    const inR = input[1] || inCh;
 
     for (let i = 0; i < inCh.length; i++) {
-      this.inRing[this.writeIdx] = inCh[i];
+      const sample = Number.isFinite(inCh[i]) ? inCh[i] : 0;
+      const sampleR = Number.isFinite(inR[i]) ? inR[i] : sample;
+      this.inRing[this.writeIdx] = sample;
       this.writeIdx = (this.writeIdx + 1) % this.bufSize;
 
       if (!this.enabled) {
-        outL[i] = inCh[i];
-        outR[i] = inCh[i];
+        outL[i] = sample;
+        if (outR !== outL) outR[i] = sampleR;
         continue;
       }
 

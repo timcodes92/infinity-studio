@@ -128,17 +128,44 @@ function collectReferencedBlobIds(proj: StudioProject): Set<string> {
   return ids;
 }
 
+function projectRichnessScore(proj: StudioProject): number {
+  const realClips = (proj.tracks || []).reduce(
+    (sum, tr) => sum + (tr.clips || []).filter((c) => Boolean(c.audioBlobId)).length,
+    0
+  );
+  const allClips = (proj.tracks || []).reduce((sum, tr) => sum + (tr.clips || []).length, 0);
+  const hasRealStem = proj.stemData?.audioBlobId ? 10 : 0;
+  return hasRealStem + realClips * 5 + allClips;
+}
+
 function mergeProjects(...lists: StudioProject[][]): StudioProject[] {
   const byId = new Map<string, StudioProject>();
   for (const list of lists) {
     for (const proj of list) {
       if (!proj || typeof proj.id !== 'string') continue;
       const existing = byId.get(proj.id);
-      if (!existing || (proj.updatedAt || 0) >= (existing.updatedAt || 0)) {
-        const normalized = isLegacyDefaultMastering(proj.mastering)
-          ? { ...proj, mastering: createDefaultMastering() }
-          : proj;
+      const normalized = isLegacyDefaultMastering(proj.mastering)
+        ? { ...proj, mastering: createDefaultMastering() }
+        : proj;
+      if (!existing) {
         byId.set(proj.id, normalized);
+        continue;
+      }
+      const existingTime = existing.updatedAt || 0;
+      const nextTime = normalized.updatedAt || 0;
+      // Never let a slightly newer server-clock timestamp wipe out a richer local project
+      if (nextTime > existingTime + 60_000) {
+        byId.set(proj.id, normalized);
+      } else if (existingTime > nextTime + 60_000) {
+        // Keep existing (significantly newer)
+      } else {
+        const existingScore = projectRichnessScore(existing);
+        const nextScore = projectRichnessScore(normalized);
+        if (nextScore > existingScore) {
+          byId.set(proj.id, normalized);
+        } else if (nextScore === existingScore && nextTime >= existingTime) {
+          byId.set(proj.id, normalized);
+        }
       }
     }
   }
@@ -204,6 +231,10 @@ export default function App() {
 
   const audioBufferMap = useRef<Map<string, AudioBuffer>>(new Map());
   const rawAudioBufferMap = useRef<Map<string, RawAudioEntry>>(new Map());
+  const pendingAudioWritesRef = useRef<Map<string, Promise<boolean>>>(new Map());
+  const stemBeforeSaveFlushRef = useRef<(() => void) | null>(null);
+  const sharedTracksRef = useRef<SharedTrackEntry[]>(sharedTracks);
+  sharedTracksRef.current = sharedTracks;
   const quickImportInputRef = useRef<HTMLInputElement | null>(null);
   const activeProjectRef = useRef<StudioProject>(activeProject);
   activeProjectRef.current = activeProject;
@@ -269,7 +300,8 @@ export default function App() {
         ]);
         if (cancelled) return;
         const localList = loadVaultProjects();
-        const merged = mergeProjects(localList, dbList, cloudList);
+        // Put cloudList FIRST so local/IndexedDB rich projects always win ties & minor clock drift
+        const merged = mergeProjects(cloudList, localList, dbList);
         setVaultProjects(merged);
 
         const cloudIds = new Set(cloudList.map((c) => c.id));
@@ -395,72 +427,105 @@ export default function App() {
   );
 
   // Persist every referenced audio ArrayBuffer for a project into InfinityProjectsDB
-  const persistReferencedAudioForProject = useCallback(async (proj: StudioProject): Promise<boolean> => {
-    const neededIds = collectReferencedBlobIds(proj);
-    if (neededIds.size === 0) return true;
+  const persistReferencedAudioForProject = useCallback(
+    async (proj: StudioProject): Promise<{ allOk: boolean; missingIds: string[] }> => {
+      const neededIds = collectReferencedBlobIds(proj);
+      if (neededIds.size === 0) return { allOk: true, missingIds: [] };
 
-    let allOk = true;
-    for (const id of neededIds) {
-      // Virtual stem buffers (stem_<sourceId>_<stemId>) reconstruct deterministically from source audio
-      const stemMatch = id.match(/^stem_(.+)_(vocals|bass|drums|melody|percussion|backing)$/);
-      if (stemMatch) {
-        const sourceId = stemMatch[1];
-        const hasSource =
-          rawAudioBufferMap.current.has(sourceId) ||
-          Boolean(await loadAudioBufferFromInfinityDB(sourceId));
-        if (hasSource) {
-          continue;
+      let allOk = true;
+      const missingIds: string[] = [];
+
+      for (const id of neededIds) {
+        // Wait for any in-flight background write for this buffer to finish cleanly
+        const pending = pendingAudioWritesRef.current.get(id);
+        if (pending) {
+          try {
+            await pending;
+          } catch {
+            // proceed to retry/verify below
+          }
         }
-      }
 
-      const raw = rawAudioBufferMap.current.get(id);
-      if (raw && raw.arrayBuffer.byteLength > 0) {
-        const saved = await saveAudioBufferToInfinityDB({
-          id,
-          arrayBuffer: raw.arrayBuffer.slice(0),
-          name: raw.name,
-          mimeType: raw.mimeType,
-          updatedAt: Date.now(),
-        });
-        if (!saved) allOk = false;
-        continue;
-      }
+        // Virtual stem buffers (stem_<sourceId>_<stemId>) reconstruct deterministically from source audio
+        const stemMatch = id.match(/^stem_(.+)_(vocals|bass|drums|melody|percussion|backing)$/);
+        if (stemMatch) {
+          const sourceId = stemMatch[1];
+          const srcPending = pendingAudioWritesRef.current.get(sourceId);
+          if (srcPending) {
+            try {
+              await srcPending;
+            } catch {
+              // ignore
+            }
+          }
+          const hasSource =
+            rawAudioBufferMap.current.has(sourceId) ||
+            Boolean(await loadAudioBufferFromInfinityDB(sourceId));
+          if (hasSource) {
+            continue;
+          }
+        }
 
-      const existingInDb = await loadAudioBufferFromInfinityDB(id);
-      if (existingInDb) {
-        rawAudioBufferMap.current.set(id, {
-          arrayBuffer: existingInDb.arrayBuffer.slice(0),
-          name: existingInDb.name,
-          mimeType: existingInDb.mimeType,
-        });
-        continue;
-      }
-
-      const decoded = audioBufferMap.current.get(id);
-      if (decoded) {
-        try {
-          const wavBlob = encodeAudioBufferToWav(decoded);
-          const ab = await wavBlob.arrayBuffer();
-          rawAudioBufferMap.current.set(id, {
-            arrayBuffer: ab.slice(0),
-            name: `${id}.wav`,
-            mimeType: 'audio/wav',
-          });
+        const raw = rawAudioBufferMap.current.get(id);
+        if (raw && raw.arrayBuffer.byteLength > 0) {
           const saved = await saveAudioBufferToInfinityDB({
             id,
-            arrayBuffer: ab.slice(0),
-            name: `${id}.wav`,
-            mimeType: 'audio/wav',
+            arrayBuffer: raw.arrayBuffer.slice(0),
+            name: raw.name,
+            mimeType: raw.mimeType,
             updatedAt: Date.now(),
           });
-          if (!saved) allOk = false;
-        } catch {
+          if (!saved) {
+            allOk = false;
+            missingIds.push(id);
+          }
+          continue;
+        }
+
+        const existingInDb = await loadAudioBufferFromInfinityDB(id);
+        if (existingInDb) {
+          rawAudioBufferMap.current.set(id, {
+            arrayBuffer: existingInDb.arrayBuffer.slice(0),
+            name: existingInDb.name,
+            mimeType: existingInDb.mimeType,
+          });
+          continue;
+        }
+
+        const decoded = audioBufferMap.current.get(id);
+        if (decoded) {
+          try {
+            const wavBlob = encodeAudioBufferToWav(decoded);
+            const ab = await wavBlob.arrayBuffer();
+            rawAudioBufferMap.current.set(id, {
+              arrayBuffer: ab.slice(0),
+              name: `${id}.wav`,
+              mimeType: 'audio/wav',
+            });
+            const saved = await saveAudioBufferToInfinityDB({
+              id,
+              arrayBuffer: ab.slice(0),
+              name: `${id}.wav`,
+              mimeType: 'audio/wav',
+              updatedAt: Date.now(),
+            });
+            if (!saved) {
+              allOk = false;
+              missingIds.push(id);
+            }
+          } catch {
+            allOk = false;
+            missingIds.push(id);
+          }
+        } else {
           allOk = false;
+          missingIds.push(id);
         }
       }
-    }
-    return allOk;
-  }, []);
+      return { allOk, missingIds };
+    },
+    []
+  );
 
   const resolveLatestProjectVersion = useCallback(async (proj: StudioProject): Promise<StudioProject> => {
     const candidates: StudioProject[] = [proj];
@@ -480,10 +545,17 @@ export default function App() {
     for (const cand of candidates) {
       const candTime = cand.updatedAt || 0;
       const bestTime = best.updatedAt || 0;
-      if (candTime > bestTime) {
+      const candScore = projectRichnessScore(cand);
+      const bestScore = projectRichnessScore(best);
+
+      if (candTime > bestTime + 60_000) {
         best = cand;
-      } else if (candTime === bestTime) {
-        if (cand === activeProjectRef.current || cand === fullFromDb) {
+      } else if (bestTime > candTime + 60_000) {
+        // keep best
+      } else if (candScore > bestScore) {
+        best = cand;
+      } else if (candScore === bestScore && candTime >= bestTime) {
+        if (candTime > bestTime || cand === fullFromDb || cand === activeProjectRef.current) {
           best = cand;
         }
       }
@@ -621,9 +693,16 @@ export default function App() {
     setStudioFocusRequest({ nonce: Date.now(), rackTab, trackId });
   }, []);
 
-  // Save & Save As: persist full project + all audio ArrayBuffers into InfinityProjectsDB + localStorage + optional Cloud
+  // Save & Save As: flush pending Stems state, persist full audio ArrayBuffers + project to InfinityProjectsDB + Vault + optional Cloud
   const persistProjectToVault = useCallback(
     async (projectName?: string, saveAsNewCopy = false) => {
+      // Flush any debounced Stems fader/pitch/speed edits synchronously before reading ref
+      try {
+        stemBeforeSaveFlushRef.current?.();
+      } catch {
+        // ignore flush errors
+      }
+
       const latestProj = activeProjectRef.current;
       const trimmedName = projectName?.trim() || latestProj.name.trim() || 'Untitled Studio Session';
       const alreadyInVault = vaultProjectsRef.current.some((p) => p.id === latestProj.id);
@@ -637,10 +716,11 @@ export default function App() {
         updatedAt: Date.now(),
       };
 
-      const [audioSavedOk, dbSavedOk] = await Promise.all([
+      const [audioRes, dbSavedOk] = await Promise.all([
         persistReferencedAudioForProject(fullProjectToSave),
         saveProjectToInfinityDB(fullProjectToSave),
       ]);
+      const audioSavedOk = audioRes.allOk;
 
       const { projects: localVaultList, ok: vaultOk } = saveProjectToVault(
         fullProjectToSave,
@@ -648,8 +728,12 @@ export default function App() {
         { saveAsNewCopy: false }
       );
 
-      // Keep the full unstripped project in state so reopening immediately restores full detail
-      const mergedProjects = mergeProjects(localVaultList, vaultProjectsRef.current, [fullProjectToSave]);
+      // Keep the full unstripped project winning unconditionally in memory
+      const nextVaultProjects = [
+        fullProjectToSave,
+        ...vaultProjectsRef.current.filter((p) => p.id !== fullProjectToSave.id),
+      ];
+      const mergedProjects = mergeProjects(localVaultList, nextVaultProjects);
       setVaultProjects(mergedProjects);
 
       activeProjectRef.current = fullProjectToSave;
@@ -680,15 +764,22 @@ export default function App() {
         const contentParts = [
           `${fullProjectToSave.tracks.length} tracks`,
           vocalTakeCount > 0 ? `${vocalTakeCount} vocal take${vocalTakeCount === 1 ? '' : 's'}` : `${clipCount} clip${clipCount === 1 ? '' : 's'}`,
-          hasStem ? 'Stems & EQ' : 'Beats & EQ',
+          hasStem ? `Stems (${fullProjectToSave.stemData.trackName})` : 'Beats & EQ',
         ];
         const summary = contentParts.join(' · ');
-        const destination = syncedCloud
-          ? 'Projects & Google Cloud'
-          : audioSavedOk && dbSavedOk
-          ? 'Projects (full audio)'
-          : 'Projects';
-        showVaultToast(`✓ Saved "${fullProjectToSave.name}" (${summary}) to ${destination}.`);
+
+        if (!audioSavedOk && audioRes.missingIds.length > 0) {
+          showVaultToast(
+            `Saved "${fullProjectToSave.name}", but ${audioRes.missingIds.length} audio file(s) could not be stored locally — re-import before closing.`
+          );
+        } else {
+          const destination = syncedCloud
+            ? 'Projects & Google Cloud'
+            : audioSavedOk && dbSavedOk
+            ? 'Projects (full audio)'
+            : 'Projects';
+          showVaultToast(`✓ Saved "${fullProjectToSave.name}" (${summary}) to ${destination}.`);
+        }
         void sendStudioNotification(
           'Project Saved',
           `Saved ${fullProjectToSave.name} (${summary}).`,
@@ -732,11 +823,11 @@ export default function App() {
   }, [showVaultToast, vaultProjects.length]);
 
   const handleLoadVaultProject = useCallback(
-    async (proj: StudioProject) => {
+    async (proj: StudioProject, preferredMode?: 'studio' | 'stems') => {
       globalAudio.stopAll();
       audioHub.stopActivePlayback();
 
-      // Always resolve the newest version across memory & InfinityProjectsDB
+      // Always resolve the newest & richest version across memory & InfinityProjectsDB
       const source = await resolveLatestProjectVersion(proj);
       const parsed = JSON.parse(JSON.stringify(source)) as StudioProject;
       const restored: StudioProject = isLegacyDefaultMastering(parsed.mastering)
@@ -744,6 +835,11 @@ export default function App() {
         : parsed;
 
       await ensureProjectAudioHydrated(restored);
+      const neededIds = collectReferencedBlobIds(restored);
+      const missingCount = Array.from(neededIds).filter(
+        (id) => !audioBufferMap.current.has(id)
+      ).length;
+
       restored.tracks = restored.tracks.map((tr) => ({
         ...tr,
         clips: tr.clips.map((clip) => {
@@ -757,13 +853,29 @@ export default function App() {
         }),
       }));
 
+      const hasStudioRealAudio = restored.tracks.some((tr) =>
+        tr.clips.some((c) => Boolean(c.audioBlobId))
+      );
+      const hasStemSong = Boolean(restored.stemData?.audioBlobId);
+      const nextMode: StudioMode =
+        preferredMode || (hasStemSong && !hasStudioRealAudio ? 'stems' : 'studio');
+
       activeProjectRef.current = restored;
       setActiveProject(restored);
       setSavedFingerprint(getProjectFingerprint(restored));
       saveActiveSessionSnapshot(restored);
       setAudioHydrationTick((n) => n + 1);
-      setActiveMode('studio');
-      showVaultToast(`Loaded "${restored.name}" in Studio — ready to play.`);
+      setActiveMode(nextMode);
+
+      if (missingCount > 0) {
+        showVaultToast(
+          `Loaded "${restored.name}" — ${missingCount} audio file(s) missing on this device (re-import to play).`
+        );
+      } else {
+        showVaultToast(
+          `Loaded "${restored.name}" in ${nextMode === 'stems' ? 'Stems' : 'Studio'} — ready to play.`
+        );
+      }
     },
     [ensureProjectAudioHydrated, resolveLatestProjectVersion, showVaultToast]
   );
@@ -825,6 +937,9 @@ export default function App() {
         setVaultProjects(nextList);
 
         const keepIds = collectReferencedBlobIds(activeProjectRef.current);
+        for (const t of sharedTracksRef.current) {
+          keepIds.add(t.id);
+        }
         for (const p of nextList) {
           for (const blobId of collectReferencedBlobIds(p)) {
             keepIds.add(blobId);
@@ -911,7 +1026,8 @@ export default function App() {
     }
   }, []);
 
-  // Session-only Audio Crate registration: retains cloned ArrayBuffer in memory so Save / Save As can persist it
+  // Audio Crate registration: retains ArrayBuffer in memory AND immediately persists to InfinityProjectsDB
+  // so imported songs survive mobile tab reloads even before clicking Save.
   const registerAudioFileToLibrary = useCallback(
     async (file: File): Promise<{ entry: SharedTrackEntry; buffer: AudioBuffer }> => {
       const ctx = audioHub.getContext();
@@ -926,6 +1042,17 @@ export default function App() {
         name: file.name,
         mimeType: file.type || 'audio/mpeg',
       });
+
+      const writePromise = saveAudioBufferToInfinityDB({
+        id: blobId,
+        arrayBuffer: rawCopy.slice(0),
+        name: file.name,
+        mimeType: file.type || 'audio/mpeg',
+        updatedAt: Date.now(),
+      }).finally(() => {
+        pendingAudioWritesRef.current.delete(blobId);
+      });
+      pendingAudioWritesRef.current.set(blobId, writePromise);
 
       const cleanName = file.name.replace(/\.[^.]+$/, '');
       const bpm = detectBpmFromBuffer(decoded);
@@ -950,9 +1077,10 @@ export default function App() {
     []
   );
 
-  // Cache recorded vocal takes (aud_*) in memory & InfinityProjectsDB so takes persist reliably
+  // Immediately persist recorded vocal takes (aud_*) to memory & InfinityProjectsDB
+  // and return true only when disk persistence actually succeeded.
   const registerRecordedAudioBuffer = useCallback(
-    async (blobId: string, name: string, buffer: AudioBuffer) => {
+    async (blobId: string, name: string, buffer: AudioBuffer): Promise<boolean> => {
       audioBufferMap.current.set(blobId, buffer);
       try {
         const wavBlob = encodeAudioBufferToWav(buffer);
@@ -963,19 +1091,28 @@ export default function App() {
           name: `${name}.wav`,
           mimeType: 'audio/wav',
         });
-        await saveAudioBufferToInfinityDB({
+        const ok = await saveAudioBufferToInfinityDB({
           id: blobId,
-          arrayBuffer: rawCopy,
+          arrayBuffer: rawCopy.slice(0),
           name: `${name}.wav`,
           mimeType: 'audio/wav',
           updatedAt: Date.now(),
         });
+        return ok;
       } catch {
-        // ignore persistence error for mic takes
+        return false;
       }
     },
     []
   );
+
+  // Immediately write active session snapshot + InfinityProjectsDB record (used right after recording stops)
+  const handleImmediatePersistSession = useCallback((snapshot?: StudioProject) => {
+    const target = snapshot ? { ...snapshot, updatedAt: Date.now() } : { ...activeProjectRef.current, updatedAt: Date.now() };
+    activeProjectRef.current = target;
+    saveActiveSessionSnapshot(target);
+    void saveProjectToInfinityDB(target);
+  }, []);
 
   const handleAddLibraryTrackToStudio = useCallback(
     async (entry: SharedTrackEntry) => {
@@ -995,6 +1132,14 @@ export default function App() {
           peaks: entry.peaks.length > 0 ? entry.peaks : computeWaveformPeaks(buffer, 480),
         },
       ];
+      const nextProj: StudioProject = {
+        ...activeProjectRef.current,
+        updatedAt: Date.now(),
+        tracks: [...activeProjectRef.current.tracks, newTrack],
+      };
+      activeProjectRef.current = nextProj;
+      saveActiveSessionSnapshot(nextProj);
+      void saveProjectToInfinityDB(nextProj);
       handleUpdateProject((prev) => ({
         ...prev,
         tracks: [...prev.tracks, newTrack],
@@ -1011,6 +1156,22 @@ export default function App() {
       const buffer = await resolveSharedBuffer(entry);
       if (!buffer) return;
       const { key, scale, chords } = analyzeChordsAndKey(buffer, entry.bpm);
+      const nextProj: StudioProject = {
+        ...activeProjectRef.current,
+        updatedAt: Date.now(),
+        stemData: {
+          ...activeProjectRef.current.stemData,
+          trackName: entry.name,
+          audioBlobId: entry.id,
+          detectedBpm: entry.bpm,
+          detectedKey: key,
+          detectedScale: scale,
+          chords,
+        },
+      };
+      activeProjectRef.current = nextProj;
+      saveActiveSessionSnapshot(nextProj);
+      void saveProjectToInfinityDB(nextProj);
       handleUpdateProject((prev) => ({
         ...prev,
         stemData: {
@@ -1219,6 +1380,7 @@ export default function App() {
             onUpdateProject={handleUpdateProject}
             onRegisterAudioFile={registerAudioFileToLibrary}
             onRegisterRecordedBuffer={registerRecordedAudioBuffer}
+            onImmediatePersistSession={handleImmediatePersistSession}
             onExplodeTrackToStems={async (entry) => {
               const buf = await resolveSharedBuffer(entry);
               if (!buf) return;
@@ -1253,6 +1415,10 @@ export default function App() {
             onUpdateProject={handleUpdateProject}
             onRegisterAudioFile={registerAudioFileToLibrary}
             onRegisterRecordedBuffer={registerRecordedAudioBuffer}
+            onImmediatePersistSession={handleImmediatePersistSession}
+            onRegisterBeforeSaveFlush={(fn) => {
+              stemBeforeSaveFlushRef.current = fn;
+            }}
             onExplodeStemsToStudio={handleExplodeStemsToStudio}
           />
         </div>
@@ -1270,7 +1436,8 @@ export default function App() {
             onOpenStudio={() => setActiveMode('studio')}
             onImportAudioClick={() => quickImportInputRef.current?.click()}
             onImportProjectJson={handleImportProjectJson}
-            onLoadProjectInStudio={(proj) => void handleLoadVaultProject(proj)}
+            onLoadProjectInStudio={(proj) => void handleLoadVaultProject(proj, 'studio')}
+            onLoadProjectInStems={(proj) => void handleLoadVaultProject(proj, 'stems')}
             onRenameProject={handleRenameVaultProject}
             onExportProjectWav={handleExportVaultProjectWav}
             onDeleteProject={handleDeleteVaultProject}

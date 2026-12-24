@@ -12,6 +12,8 @@ import {
 import { AutoPitchWaveIcon } from '../BandLabIcons';
 import { ProUnlockedBadge } from '../ProUnlockedBadge';
 
+import { AudioInputOption } from '../../audio/micEngine';
+
 interface VocalFxRackProps {
   project: StudioProject;
   track: StudioTrack | undefined;
@@ -20,6 +22,14 @@ interface VocalFxRackProps {
   micLevel: number;
   detectedPitchLabel: string;
   micError: string | null;
+  micInputs?: AudioInputOption[];
+  selectedMicDeviceId?: string;
+  activeMicLabel?: string;
+  usingBluetoothMic?: boolean;
+  rawMicMode?: boolean;
+  onSelectMicDevice?: (deviceId: string) => void;
+  onToggleRawMicMode?: () => void;
+  onRefreshMicInputs?: () => void;
   onEnableMic: () => void;
   onDisableMic: () => void;
   onToggleMonitor: () => void;
@@ -42,6 +52,14 @@ export const VocalFxRack: React.FC<VocalFxRackProps> = ({
   micLevel,
   detectedPitchLabel,
   micError,
+  micInputs = [],
+  selectedMicDeviceId = 'auto',
+  activeMicLabel = '',
+  usingBluetoothMic = false,
+  rawMicMode = false,
+  onSelectMicDevice,
+  onToggleRawMicMode,
+  onRefreshMicInputs,
   onEnableMic,
   onDisableMic,
   onToggleMonitor,
@@ -107,6 +125,52 @@ export const VocalFxRack: React.FC<VocalFxRackProps> = ({
         </div>
 
         {micError && <p className="text-[11px] text-[#F12C4C]">{micError}</p>}
+
+        {/* Bluetooth-safe Mic Input & Mode Selector */}
+        {onSelectMicDevice && (
+          <div className="space-y-1.5 pt-1 border-t border-[#22222E]">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[10px] font-mono-tabular uppercase text-zinc-400">
+                Mic Source
+              </span>
+              {onToggleRawMicMode && (
+                <button
+                  type="button"
+                  onClick={onToggleRawMicMode}
+                  title="BT-Safe keeps EarPods stereo & prevents dropouts. Raw mode disables processing for wired studio mics."
+                  className={`px-2 py-0.5 rounded-md border text-[10px] font-semibold cursor-pointer transition-colors ${
+                    rawMicMode
+                      ? 'bg-amber-500/15 border-amber-500/50 text-amber-300'
+                      : 'bg-emerald-500/15 border-emerald-500/45 text-emerald-300'
+                  }`}
+                >
+                  {rawMicMode ? 'Raw (Wired)' : 'BT-Safe'}
+                </button>
+              )}
+            </div>
+            <select
+              aria-label="Microphone input device"
+              value={selectedMicDeviceId}
+              onFocus={() => onRefreshMicInputs?.()}
+              onChange={(e) => onSelectMicDevice(e.target.value)}
+              className="w-full h-8 px-2 rounded-lg bg-[#09090B] border border-[#26262E] text-[11px] text-zinc-200 outline-none focus:border-[#00E5FF]"
+            >
+              <option value="auto">Auto (EarPods Safe — Built-in Mic)</option>
+              {micInputs.map((d) => (
+                <option key={d.deviceId} value={d.deviceId}>
+                  {d.isBluetooth ? `BT: ${d.label}` : d.label}
+                </option>
+              ))}
+            </select>
+            {micActive && activeMicLabel && (
+              <p className={`text-[10px] leading-snug ${usingBluetoothMic ? 'text-amber-300' : 'text-zinc-400'}`}>
+                {usingBluetoothMic
+                  ? `Active: ${activeMicLabel} — Bluetooth mics can cut stereo audio; pick Phone/Laptop Mic to keep EarPods clear.`
+                  : `Active: ${activeMicLabel}`}
+              </p>
+            )}
+          </div>
+        )}
 
         {/* Input Level Meter */}
         <div className="space-y-1">

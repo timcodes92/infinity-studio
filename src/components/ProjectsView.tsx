@@ -37,6 +37,7 @@ interface ProjectsViewProps {
   onImportAudioClick: () => void;
   onImportProjectJson: (project: StudioProject) => void;
   onLoadProjectInStudio: (project: StudioProject) => void;
+  onLoadProjectInStems?: (project: StudioProject) => void;
   onRenameProject: (id: string, newName: string) => void;
   onExportProjectWav: (project: StudioProject) => Promise<void>;
   onDeleteProject: (id: string) => void;
@@ -69,6 +70,7 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
   onImportAudioClick,
   onImportProjectJson,
   onLoadProjectInStudio,
+  onLoadProjectInStems,
   onRenameProject,
   onExportProjectWav,
   onDeleteProject,
@@ -395,6 +397,25 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
               const isRenaming = renamingId === proj.id;
               const isExporting = exportingId === proj.id;
               const totalClips = proj.tracks.reduce((sum, tr) => sum + tr.clips.length, 0);
+              const vocalTakeCount = proj.tracks
+                .filter((tr) => tr.type === 'mic')
+                .reduce((sum, tr) => sum + tr.clips.filter((c) => Boolean(c.audioBlobId)).length, 0);
+              const audioTrackCount = proj.tracks
+                .filter((tr) => tr.type === 'audio')
+                .reduce((sum, tr) => sum + tr.clips.filter((c) => Boolean(c.audioBlobId)).length, 0);
+              const hasStemSong = Boolean(proj.stemData?.audioBlobId);
+              const stemTrackName = proj.stemData?.trackName;
+              const contentParts: string[] = [];
+              if (vocalTakeCount > 0) {
+                contentParts.push(`${vocalTakeCount} vocal ${vocalTakeCount === 1 ? 'take' : 'takes'}`);
+              }
+              if (audioTrackCount > 0) {
+                contentParts.push(`${audioTrackCount} audio ${audioTrackCount === 1 ? 'song' : 'songs'}`);
+              }
+              if (hasStemSong) {
+                contentParts.push(stemTrackName ? `Stems: ${stemTrackName}` : 'Stems song');
+              }
+              const hasRealAudio = contentParts.length > 0;
 
               return (
                 <article
@@ -491,17 +512,39 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
                         </div>
                       </div>
                     </div>
+                    <div className="text-[11px] font-mono-tabular flex flex-wrap items-center gap-x-2 gap-y-1">
+                      {hasRealAudio ? (
+                        <span className="text-emerald-400 truncate">
+                          {contentParts.join(' · ')}
+                        </span>
+                      ) : (
+                        <span className="text-zinc-500">Sample beat only</span>
+                      )}
+                    </div>
                   </div>
 
                   <div className="pt-3 border-t border-[#26262E] grid grid-cols-2 gap-2">
                     <button
                       type="button"
                       onClick={() => onLoadProjectInStudio(proj)}
-                      className="col-span-2 h-9 px-4 rounded-lg bg-[#F12C4C] hover:bg-[#ff3b5c] text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
+                      className={`${
+                        hasStemSong && onLoadProjectInStems ? '' : 'col-span-2'
+                      } h-9 px-3 rounded-lg bg-[#F12C4C] hover:bg-[#ff3b5c] text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors`}
                     >
-                      <AudioLines className="w-3.5 h-3.5" />
-                      <span>Open in Studio</span>
+                      <AudioLines className="w-3.5 h-3.5 shrink-0" />
+                      <span className="truncate">Open in Studio</span>
                     </button>
+
+                    {hasStemSong && onLoadProjectInStems && (
+                      <button
+                        type="button"
+                        onClick={() => onLoadProjectInStems(proj)}
+                        className="h-9 px-3 rounded-lg bg-[#00E5FF] hover:bg-[#33ecff] text-[#040406] text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
+                      >
+                        <Layers className="w-3.5 h-3.5 shrink-0" />
+                        <span className="truncate">Open in Stems</span>
+                      </button>
+                    )}
 
                     <button
                       type="button"

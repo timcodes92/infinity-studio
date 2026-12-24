@@ -48,6 +48,15 @@ import {
   SixStemGraph,
   SixStemId,
 } from '../../audio/stemAnalyzer';
+import {
+  acquireSafeMicStream,
+  AudioInputOption,
+  createSafeMediaRecorder,
+  isMicStreamLive,
+  listAudioInputs,
+  resolveBestRecordedBuffer,
+  stopMediaRecorderSafely,
+} from '../../audio/micEngine';
 import { buildVocalFxChain, ensureAutoPitchWorklet, VocalChainController } from '../../audio/vocalFx';
 import { encodeAudioBufferToWav, renderStemMixdown, triggerBlobDownload } from '../../audio/wavExporter';
 import { sendStudioNotification } from '../../utils/studioNotifications';
@@ -76,7 +85,9 @@ interface StemMixerViewProps {
   onResolveSharedBuffer: (entry: SharedTrackEntry) => Promise<AudioBuffer | null>;
   onUpdateProject: (updater: (prev: StudioProject) => StudioProject) => void;
   onRegisterAudioFile?: (file: File) => Promise<{ entry: SharedTrackEntry; buffer: AudioBuffer }>;
-  onRegisterRecordedBuffer?: (blobId: string, name: string, buffer: AudioBuffer) => Promise<void>;
+  onRegisterRecordedBuffer?: (blobId: string, name: string, buffer: AudioBuffer) => Promise<boolean>;
+  onImmediatePersistSession?: (snapshot?: StudioProject) => void;
+  onRegisterBeforeSaveFlush?: (fn: (() => void) | null) => void;
   onExplodeStemsToStudio?: (params: {
     sourceBuffer: AudioBuffer;
     trackName: string;
@@ -240,6 +251,8 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
   onUpdateProject,
   onRegisterAudioFile,
   onRegisterRecordedBuffer,
+  onImmediatePersistSession,
+  onRegisterBeforeSaveFlush,
   onExplodeStemsToStudio,
 }) => {
   const draggingLibraryTrack = useDraggingSharedTrack();
@@ -343,6 +356,12 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
   const [micLevel, setMicLevel] = useState(0);
   const [micError, setMicError] = useState<string | null>(null);
   const [recordFeedback, setRecordFeedback] = useState<string | null>(null);
+  const [missingUserSongName, setMissingUserSongName] = useState<string | null>(null);
+  const [micInputs, setMicInputs] = useState<AudioInputOption[]>([]);
+  const [selectedMicDeviceId, setSelectedMicDeviceId] = useState<string>('auto');
+  const [rawMicMode, setRawMicMode] = useState<boolean>(false);
+  const [activeMicLabel, setActiveMicLabel] = useState<string>('');
+  const [usingBluetoothMic, setUsingBluetoothMic] = useState<boolean>(false);
 
   const [waveformZoom, setWaveformZoom] = useState<number>(1);
   const waveformZoomRef = useRef<number>(1);
@@ -377,7 +396,7 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
   const anchorCtxTimeRef = useRef(0);
   const anchorOffsetSecRef = useRef(0);
 
-  // Mic recording refs
+  // Mic recording refs (dual raw hardware mic + post-FX safety backup)
   const micStreamRef = useRef<MediaStream | null>(null);
   const micSourceRef = useRef<MediaStreamAudioSourceNode | null>(null);
   const micPreampRef = useRef<GainNode | null>(null);
@@ -385,6 +404,8 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
   const mediaDestRef = useRef<MediaStreamAudioDestinationNode | null>(null);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const mediaRecBlobsRef = useRef<Blob[]>([]);
+  const rawMicRecorderRef = useRef<MediaRecorder | null>(null);
+  const rawMicBlobsRef = useRef<Blob[]>([]);
   const micAnalyserRef = useRef<AnalyserNode | null>(null);
   const micMeterScratchRef = useRef<Float32Array<ArrayBuffer> | null>(null);
   const micMonitorGainRef = useRef<GainNode | null>(null);
@@ -393,6 +414,7 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
   const recorderProcRef = useRef<ScriptProcessorNode | null>(null);
   const recordedChunksRef = useRef<Float32Array[]>([]);
   const recordStartSecRef = useRef(0);
+  const finalizeRecordingRef = useRef<(() => Promise<void>) | null>(null);
   const projectRef = useRef(project);
   projectRef.current = project;
 
@@ -451,6 +473,15 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
       window.clearTimeout(stemPersistTimerRef.current);
       stemPersistTimerRef.current = null;
     }
+    const nextStemData = {
+      ...projectRef.current.stemData,
+      stemVol: stemVolRef.current,
+      stemMute: stemMuteRef.current,
+      stemSolo: stemSoloRef.current,
+      pitchSemitones: pitchRef.current,
+      playbackSpeed: speedRef.current,
+    };
+    projectRef.current = { ...projectRef.current, stemData: nextStemData };
     onUpdateProject((prev) => ({
       ...prev,
       stemData: {
@@ -463,6 +494,15 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
       },
     }));
   }, [onUpdateProject]);
+
+  // Register synchronous flush so clicking Save ALWAYS captures latest Stems faders/pitch/speed
+  useEffect(() => {
+    if (!onRegisterBeforeSaveFlush) return;
+    onRegisterBeforeSaveFlush(flushStemSettingsSync);
+    return () => {
+      onRegisterBeforeSaveFlush(null);
+    };
+  }, [flushStemSettingsSync, onRegisterBeforeSaveFlush]);
 
   // Persist stem mixer splits, pitch, and speed into project state
   useEffect(() => {
@@ -516,10 +556,16 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
 
   const disableMic = useCallback(() => {
     try {
+      if (rawMicRecorderRef.current && rawMicRecorderRef.current.state !== 'inactive') {
+        rawMicRecorderRef.current.stop();
+      }
       if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
         mediaRecorderRef.current.stop();
       }
-      micStreamRef.current?.getTracks().forEach((t) => t.stop());
+      micStreamRef.current?.getTracks().forEach((t) => {
+        t.onended = null;
+        t.stop();
+      });
       micSourceRef.current?.disconnect();
       micPreampRef.current?.disconnect();
       recorderProcRef.current?.disconnect();
@@ -529,6 +575,7 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
     } catch {
       // ignore
     }
+    rawMicRecorderRef.current = null;
     mediaRecorderRef.current = null;
     mediaDestRef.current = null;
     micStreamRef.current = null;
@@ -539,9 +586,11 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
     vocalChainRef.current = null;
     autoPitchNodeRef.current = null;
     setMicActive(false);
+    setActiveMicLabel('');
+    setUsingBluetoothMic(false);
   }, []);
 
-  const enableMic = useCallback(async (): Promise<boolean> => {
+  const enableMic = useCallback(async (overrideDeviceId?: string, overrideRawMode?: boolean): Promise<boolean> => {
     setMicError(null);
     if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
       setMicError('Microphone access is unavailable in this browser/context.');
@@ -552,26 +601,47 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
       disableMic();
     }
     try {
-      const ctx = await audioHub.resumeContext();
+      const acquired = await acquireSafeMicStream({
+        preferredDeviceId: overrideDeviceId ?? selectedMicDeviceId,
+        rawMode: overrideRawMode ?? rawMicMode,
+      });
+      const stream = acquired.stream;
+      micStreamRef.current = stream;
+      setMicInputs(acquired.inputs);
+      setActiveMicLabel(acquired.activeLabel);
+      setUsingBluetoothMic(acquired.usedBluetoothMic);
+
+      // Re-resume AudioContext AFTER getUserMedia() so EarPods/mobile audio output never cuts out!
+      const ctx = await audioHub.forceResumeContext();
       try {
         await ensureAutoPitchWorklet(ctx);
       } catch {
         // Fallback smoothly without AudioWorklet pitch correction
       }
-      const stream = await navigator.mediaDevices.getUserMedia({
-        audio: {
-          echoCancellation: false,
-          noiseSuppression: false,
-          autoGainControl: false,
-        },
-      });
-      micStreamRef.current = stream;
+
+      const liveTrack = stream.getAudioTracks()[0];
+      if (liveTrack) {
+        liveTrack.onended = () => {
+          if (isRecordingRef.current) {
+            void finalizeRecordingRef.current?.();
+          }
+          setMicActive(false);
+          setActiveMicLabel('');
+          setUsingBluetoothMic(false);
+          setMicError('Microphone disconnected (Bluetooth/headset changed). Any captured audio was saved.');
+        };
+      }
+
+      if (acquired.switchedAwayFromBluetooth) {
+        setRecordFeedback('Bluetooth-safe mode: using built-in mic so your EarPods stay in full stereo!');
+        window.setTimeout(() => setRecordFeedback(null), 4500);
+      }
 
       const src = ctx.createMediaStreamSource(stream);
       micSourceRef.current = src;
 
       const micPreampGain = ctx.createGain();
-      micPreampGain.gain.value = 1.45;
+      micPreampGain.gain.value = 1.35;
       micPreampRef.current = micPreampGain;
 
       const analyser = ctx.createAnalyser();
@@ -643,7 +713,7 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
       setMicActive(false);
       return false;
     }
-  }, [disableMic, micMonitor]);
+  }, [disableMic, micMonitor, rawMicMode, selectedMicDeviceId]);
 
   // Sync live mic monitor gain
   useEffect(() => {
@@ -779,6 +849,20 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
           if (matching) {
             loaded = await onResolveSharedBuffer(matching);
           }
+        }
+        if (!loaded && blobId) {
+          // Do NOT silently overwrite a real user song with the sample demo beat!
+          if (!cancelled) {
+            loadedStemKeyRef.current = targetKey;
+            audioBufferRef.current = null;
+            setAudioBuffer(null);
+            setPeaks([]);
+            setMissingUserSongName(projectRef.current.stemData.trackName || 'Your uploaded song');
+          }
+          return;
+        }
+        if (!cancelled) {
+          setMissingUserSongName(null);
         }
         if (!loaded) {
           loaded = await createDemoSongBuffer(ctx.sampleRate);
@@ -1287,62 +1371,32 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
     isRecordingRef.current = false;
     setIsRecording(false);
 
-    const mr = mediaRecorderRef.current;
+    const rawMr = rawMicRecorderRef.current;
+    rawMicRecorderRef.current = null;
+    const fxMr = mediaRecorderRef.current;
     mediaRecorderRef.current = null;
-    if (mr && mr.state !== 'inactive') {
-      await new Promise<void>((resolve) => {
-        const prevOnStop = mr.onstop;
-        const timer = window.setTimeout(resolve, 650);
-        mr.onstop = (ev) => {
-          window.clearTimeout(timer);
-          if (prevOnStop) prevOnStop.call(mr, ev);
-          resolve();
-        };
-        try {
-          mr.stop();
-        } catch {
-          window.clearTimeout(timer);
-          resolve();
-        }
-      });
-    }
+    await Promise.all([stopMediaRecorderSafely(rawMr), stopMediaRecorderSafely(fxMr)]);
 
     const chunks = recordedChunksRef.current;
     recordedChunksRef.current = [];
-    const mediaBlobs = mediaRecBlobsRef.current;
+    const fxBlobs = mediaRecBlobsRef.current;
     mediaRecBlobsRef.current = [];
+    const rawMicBlobs = rawMicBlobsRef.current;
+    rawMicBlobsRef.current = [];
 
-    const ctx = audioHub.getContext();
-    let audioBuf: AudioBuffer | null = null;
-    const totalLen = chunks.reduce((acc, c) => acc + c.length, 0);
+    const ctx = await audioHub.forceResumeContext();
+    const { buffer: audioBuf, usedRawFallback } = await resolveBestRecordedBuffer({
+      ctx,
+      rawMicBlobs,
+      pcmChunks: chunks,
+      fxBlobs,
+    });
 
-    if (totalLen >= 1024) {
-      const buf = ctx.createBuffer(1, totalLen, ctx.sampleRate);
-      const out = buf.getChannelData(0);
-      let offset = 0;
-      for (const c of chunks) {
-        out.set(c, offset);
-        offset += c.length;
-      }
-      audioBuf = buf;
-    } else if (mediaBlobs.length > 0) {
-      try {
-        const mimeType = mediaBlobs[0]?.type || 'audio/webm';
-        const combined = new Blob(mediaBlobs, { type: mimeType });
-        const ab = await combined.arrayBuffer();
-        if (ab.byteLength > 256) {
-          audioBuf = await ctx.decodeAudioData(ab.slice(0));
-        }
-      } catch {
-        audioBuf = null;
-      }
-    }
-
-    if (!audioBuf || audioBuf.length < 512) {
+    if (!audioBuf || audioBuf.length < 256) {
       setRecordFeedback(
-        'No mic signal captured — allow microphone access and sing/speak while Rec is active.'
+        'No mic signal captured — check Mic Source (try built-in mic with EarPods) and sing/speak while Rec is active.'
       );
-      window.setTimeout(() => setRecordFeedback(null), 4000);
+      window.setTimeout(() => setRecordFeedback(null), 4500);
       return;
     }
 
@@ -1361,8 +1415,9 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
     const blobId = makeId('aud');
     audioBufferMap.current.set(blobId, audioBuf);
     const takeName = `Vocal Take ${targetTrack.clips.length + 1} (Stems)`;
+    let savedToDisk = true;
     if (onRegisterRecordedBuffer) {
-      await onRegisterRecordedBuffer(blobId, takeName, audioBuf);
+      savedToDisk = await onRegisterRecordedBuffer(blobId, takeName, audioBuf);
     }
 
     const clip: AudioClip = {
@@ -1384,7 +1439,8 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
       : projectRef.current.tracks.map((t) =>
           t.id === targetTrack!.id ? { ...t, muted: false, clips: [...t.clips, clip] } : t
         );
-    projectRef.current = { ...projectRef.current, tracks: nextTracks };
+    const nextProj = { ...projectRef.current, tracks: nextTracks, updatedAt: Date.now() };
+    projectRef.current = nextProj;
 
     onUpdateProject((prev) => {
       const existing =
@@ -1404,13 +1460,23 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
         ),
       };
     });
+    // Persist recording metadata immediately to IndexedDB & snapshot so take is never lost
+    onImmediatePersistSession?.(nextProj);
 
     setMicError(null);
-    setRecordFeedback(
-      `✓ ${takeName} recorded and saved to "${targetTrack.name}" (ready in Stems & Studio).`
-    );
+    if (!savedToDisk) {
+      setRecordFeedback(`⚠ ${takeName} captured in session, but storage was full — click Export .WAV to keep it safe.`);
+    } else if (usedRawFallback) {
+      setRecordFeedback(`✓ ${takeName} saved cleanly (direct mic backup) to "${targetTrack.name}".`);
+    } else {
+      setRecordFeedback(
+        `✓ ${takeName} recorded and saved to "${targetTrack.name}" (ready in Stems & Studio).`
+      );
+    }
     window.setTimeout(() => setRecordFeedback(null), 4500);
-  }, [audioBufferMap, onRegisterRecordedBuffer, onUpdateProject]);
+  }, [audioBufferMap, onImmediatePersistSession, onRegisterRecordedBuffer, onUpdateProject]);
+
+  finalizeRecordingRef.current = finalizeRecording;
 
   const handlePlayPause = async () => {
     if (!audioBuffer) return;
@@ -1467,7 +1533,7 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
       return;
     }
 
-    if (!micActive || !micStreamRef.current) {
+    if (!micActive || !isMicStreamLive(micStreamRef.current)) {
       const ok = await enableMic();
       if (!ok) {
         setRecordFeedback('Microphone blocked — please allow mic permission to record over stems.');
@@ -1476,26 +1542,25 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
       }
     }
 
+    // Guarantee AudioContext is running AFTER mic opens so EarPods/earphones keep playing the stems!
+    await audioHub.forceResumeContext();
+
     recordedChunksRef.current = [];
     mediaRecBlobsRef.current = [];
+    rawMicBlobsRef.current = [];
     recordStartSecRef.current = currentSecRef.current;
 
-    if (typeof MediaRecorder !== 'undefined') {
-      const recStream = mediaDestRef.current?.stream || micStreamRef.current;
-      if (recStream) {
-        try {
-          const rec = new MediaRecorder(recStream);
-          rec.ondataavailable = (ev) => {
-            if (ev.data && ev.data.size > 0) {
-              mediaRecBlobsRef.current.push(ev.data);
-            }
-          };
-          rec.start(250);
-          mediaRecorderRef.current = rec;
-        } catch {
-          mediaRecorderRef.current = null;
-        }
-      }
+    // Primary guaranteed safety recorder directly on the hardware mic stream
+    if (isMicStreamLive(micStreamRef.current)) {
+      rawMicRecorderRef.current = createSafeMediaRecorder(micStreamRef.current!, (blob) => {
+        rawMicBlobsRef.current.push(blob);
+      });
+    }
+    // Secondary post-FX MediaRecorder backup
+    if (mediaDestRef.current?.stream) {
+      mediaRecorderRef.current = createSafeMediaRecorder(mediaDestRef.current.stream, (blob) => {
+        mediaRecBlobsRef.current.push(blob);
+      });
     }
 
     isRecordingRef.current = true;
@@ -1516,6 +1581,10 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
       isPlayingRef.current = true;
       setIsPlaying(true);
       await startFromOffset(currentSecRef.current);
+    } else {
+      // Re-anchor & keep song audible after Bluetooth/mobile mic activation
+      const graph = await ensureGraph();
+      launchSourceAtOffset(graph, currentSecRef.current);
     }
   };
 
@@ -1735,12 +1804,26 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
 
       const { key, scale, chords } = analyzeChordsAndKey(decoded, bpm);
 
+      setMissingUserSongName(null);
       setAudioBuffer(decoded);
       setPeaks(computeWaveformPeaks(decoded, 720));
       setWaveformZoom(1);
       setLoopA(null);
       setLoopB(null);
       setAbLoopEnabled(false);
+
+      const nextStemData = {
+        ...projectRef.current.stemData,
+        trackName,
+        audioBlobId: blobId,
+        detectedBpm: bpm,
+        detectedKey: key,
+        detectedScale: scale,
+        chords,
+      };
+      const nextProj = { ...projectRef.current, stemData: nextStemData, updatedAt: Date.now() };
+      projectRef.current = nextProj;
+      loadedStemKeyRef.current = `${projectRef.current.id}:${blobId}`;
 
       onUpdateProject((prev) => ({
         ...prev,
@@ -1754,6 +1837,7 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
           chords,
         },
       }));
+      onImmediatePersistSession?.(nextProj);
     } finally {
       setIsLoading(false);
     }
@@ -2387,6 +2471,22 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
           </div>
         </div>
 
+        {/* Missing User Song Warning (never silently swaps to demo beat!) */}
+        {missingUserSongName && (
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-amber-500/10 border border-amber-500/40 px-4 py-3 text-xs text-amber-200">
+            <span>
+              Audio file for <strong className="text-white">&ldquo;{missingUserSongName}&rdquo;</strong> isn&apos;t stored on this device yet. Re-import the song file to play &amp; split its stems (no sample beat was substituted).
+            </span>
+            <button
+              type="button"
+              onClick={() => fileInputRef.current?.click()}
+              className="px-3 py-1.5 rounded-lg bg-amber-400 hover:bg-amber-300 text-[#09090B] font-bold cursor-pointer shrink-0"
+            >
+              Re-import Song
+            </button>
+          </div>
+        )}
+
         {/* Vocal Overdub & Mic Recording Status Strip */}
         {(() => {
           const micTrack = project.tracks.find((t) => t.type === 'mic');
@@ -2425,6 +2525,43 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
                   </div>
                 )}
 
+                <div className="flex items-center gap-1.5">
+                  <select
+                    aria-label="Stems microphone input"
+                    value={selectedMicDeviceId}
+                    onFocus={() => void listAudioInputs().then(setMicInputs)}
+                    onChange={(e) => {
+                      const nextId = e.target.value;
+                      setSelectedMicDeviceId(nextId);
+                      if (micActive) void enableMic(nextId, rawMicMode);
+                    }}
+                    className="h-7 px-2 rounded-lg bg-[#09090B] border border-[#26262E] text-[11px] text-zinc-200 outline-none focus:border-[#00E5FF] max-w-[180px]"
+                  >
+                    <option value="auto">Auto (BT-Safe Mic)</option>
+                    {micInputs.map((d) => (
+                      <option key={d.deviceId} value={d.deviceId}>
+                        {d.isBluetooth ? `BT: ${d.label}` : d.label}
+                      </option>
+                    ))}
+                  </select>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const next = !rawMicMode;
+                      setRawMicMode(next);
+                      if (micActive) void enableMic(selectedMicDeviceId, next);
+                    }}
+                    title="BT-Safe keeps EarPods stereo & prevents dropouts. Raw disables processing for wired mics."
+                    className={`h-7 px-2 rounded-lg border text-[10px] font-semibold cursor-pointer ${
+                      rawMicMode
+                        ? 'bg-amber-500/15 border-amber-500/50 text-amber-300'
+                        : 'bg-emerald-500/15 border-emerald-500/45 text-emerald-300'
+                    }`}
+                  >
+                    {rawMicMode ? 'Raw' : 'BT-Safe'}
+                  </button>
+                </div>
+
                 {recordedTakeCount > 0 && micTrack && (
                   <span className="text-zinc-300 font-medium">
                     My Vocal Takes ({recordedTakeCount}) saved on{' '}
@@ -2436,6 +2573,11 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
                   <span className="text-emerald-400 font-semibold">{recordFeedback}</span>
                 )}
                 {micError && <span className="text-rose-400 font-medium">{micError}</span>}
+                {micActive && usingBluetoothMic && activeMicLabel && (
+                  <span className="text-amber-300 text-[11px]">
+                    Using BT mic ({activeMicLabel}) — pick Phone/Laptop Mic to keep EarPods stereo.
+                  </span>
+                )}
               </div>
 
               {micTrack && recordedTakeCount > 0 && (

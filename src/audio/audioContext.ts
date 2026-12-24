@@ -423,11 +423,21 @@ class AudioEngineHub {
         (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
       // Default buffer sizing avoids crackling/dropouts on Android, Bluetooth & mobile browsers
       this.ctx = new Ctor();
+      this.ctx.onstatechange = () => {
+        const c = this.ctx;
+        if (!c) return;
+        const hidden = typeof document !== 'undefined' && document.hidden;
+        if (!hidden && (c.state === 'suspended' || (c.state as string) === 'interrupted')) {
+          if (globalAudio.getActiveOwner() !== null) {
+            void c.resume().catch(() => {});
+          }
+        }
+      };
       this.setupMasterBus(this.ctx);
     }
     const isHidden = typeof document !== 'undefined' && document.hidden;
-    if (this.ctx.state === 'suspended' && !isHidden) {
-      void this.ctx.resume();
+    if ((this.ctx.state === 'suspended' || (this.ctx.state as string) === 'interrupted') && !isHidden) {
+      void this.ctx.resume().catch(() => {});
     }
     return this.ctx;
   }
@@ -443,6 +453,27 @@ class AudioEngineHub {
       } catch {
         // ignore
       }
+    }
+    return ctx;
+  }
+
+  /**
+   * Extra-resilient resume used right after getUserMedia() / Bluetooth route changes,
+   * where mobile browsers briefly interrupt or suspend the AudioContext.
+   */
+  public async forceResumeContext(): Promise<AudioContext> {
+    const ctx = this.getContext();
+    if (typeof document !== 'undefined' && document.hidden) {
+      return ctx;
+    }
+    for (let attempt = 0; attempt < 3 && ctx.state !== 'running'; attempt++) {
+      try {
+        await ctx.resume();
+      } catch {
+        // ignore and retry once route settles
+      }
+      if ((ctx.state as string) === 'running') break;
+      await new Promise((r) => window.setTimeout(r, 70 * (attempt + 1)));
     }
     return ctx;
   }
