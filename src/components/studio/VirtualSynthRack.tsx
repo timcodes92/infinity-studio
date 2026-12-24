@@ -131,9 +131,9 @@ export const VirtualSynthRack: React.FC<VirtualSynthRackProps> = ({
 
   const getAuditionVelocity = useCallback(() => {
     const tr = trackRef.current;
-    if (!tr) return CHANNEL_HEADROOM_GAIN * 1.1;
+    if (!tr) return CHANNEL_HEADROOM_GAIN * 0.58;
     if (tr.muted) return 0;
-    return Math.min(1.15, tr.volume) * CHANNEL_HEADROOM_GAIN * 1.15;
+    return Math.min(1.15, tr.volume) * CHANNEL_HEADROOM_GAIN * 0.6;
   }, []);
 
   const appendPhraseNote = useCallback(

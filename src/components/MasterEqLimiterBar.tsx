@@ -88,10 +88,12 @@ export const MasterEqLimiterBar: React.FC<MasterEqLimiterBarProps> = React.memo(
               </span>
               <div>
                 <div className="text-xs font-display font-bold text-white leading-tight">
-                  Bass Boost &amp; Master Limiter
+                  Bass Boost &amp; Master EQ
                 </div>
                 <div className="text-[10px] font-mono-tabular text-zinc-400">
-                  110Hz Lowshelf · Brickwall Limiter ({mastering.limiterCeilingDb.toFixed(1)} dB)
+                  {mastering.bypass
+                    ? 'Original Unmodified Sound · Peak-Protected'
+                    : `100Hz Lowshelf · Limiter (${mastering.limiterCeilingDb.toFixed(1)} dB)`}
                 </div>
               </div>
             </div>
@@ -127,10 +129,21 @@ export const MasterEqLimiterBar: React.FC<MasterEqLimiterBarProps> = React.memo(
 
             {/* Quick Bass Boost Presets */}
             <div className="hidden sm:flex items-center gap-1">
+              <button
+                type="button"
+                onClick={() => onChangeMastering(createDefaultMastering())}
+                className={`px-2 py-1 rounded-lg text-[10px] font-mono-tabular font-semibold border cursor-pointer transition-colors ${
+                  mastering.bypass
+                    ? 'bg-emerald-500/20 border-emerald-400/60 text-emerald-300'
+                    : 'bg-[#14141C] border-[#262634] text-zinc-400 hover:text-white'
+                }`}
+              >
+                Original
+              </button>
               {[
-                { label: 'Flat', val: 0 },
+                { label: '+3dB', val: 3 },
                 { label: '+6dB', val: 6 },
-                { label: '+12dB', val: 12 },
+                { label: '+10dB', val: 10 },
               ].map((q) => (
                 <button
                   key={q.label}
@@ -170,11 +183,11 @@ export const MasterEqLimiterBar: React.FC<MasterEqLimiterBarProps> = React.memo(
               onClick={() => onChangeMastering({ ...mastering, bypass: !mastering.bypass })}
               className={`px-2.5 py-1 rounded-lg border text-[11px] font-semibold cursor-pointer transition-colors ${
                 mastering.bypass
-                  ? 'bg-amber-400/20 border-amber-400/60 text-amber-300'
-                  : 'bg-emerald-500/15 border-emerald-500/45 text-emerald-300'
+                  ? 'bg-emerald-500/15 border-emerald-400/55 text-emerald-300'
+                  : 'bg-[#00E5FF]/15 border-[#00E5FF]/55 text-[#00E5FF]'
               }`}
             >
-              {mastering.bypass ? 'EQ Bypassed' : 'EQ + Limiter ON'}
+              {mastering.bypass ? 'Original (Clean)' : 'EQ + Limiter ON'}
             </button>
 
             <button
@@ -229,7 +242,7 @@ export const MasterEqLimiterBar: React.FC<MasterEqLimiterBarProps> = React.memo(
               {/* 1. Bass Boost 110Hz */}
               <div className="bg-[#111118] border border-[#222230] rounded-xl p-2.5 space-y-1.5">
                 <div className="flex items-center justify-between text-[11px]">
-                  <span className="text-zinc-300 font-semibold">Bass Boost (110Hz)</span>
+                  <span className="text-zinc-300 font-semibold">Bass Boost (100Hz)</span>
                   <span className="font-mono-tabular font-bold text-[#00E5FF]">
                     {bassGain > 0 ? `+${bassGain.toFixed(1)}` : bassGain.toFixed(1)} dB
                   </span>
@@ -300,9 +313,9 @@ export const MasterEqLimiterBar: React.FC<MasterEqLimiterBarProps> = React.memo(
                 <input
                   type="range"
                   min={0}
-                  max={10}
+                  max={6}
                   step={0.2}
-                  value={mastering.limiterDriveDb}
+                  value={Math.min(6, mastering.limiterDriveDb)}
                   onChange={(e) => patchMastering({ limiterDriveDb: Number(e.target.value) })}
                   className="studio-slider studio-slider-crimson w-full"
                 />

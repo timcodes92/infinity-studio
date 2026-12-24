@@ -1,5 +1,5 @@
 import { MasteringSettings, StudioProject, StudioTrack } from '../types/studio';
-import { buildMasteringChain, CHANNEL_HEADROOM_GAIN } from './audioContext';
+import { buildMasteringChain, CHANNEL_HEADROOM_GAIN, SINGLE_SONG_UNITY_GAIN } from './audioContext';
 import { buildSixStemGraph, SixStemId } from './stemAnalyzer';
 import { createDrumMasterBus, DRUM_ROWS, DrumMasterBus, triggerDrumHit, triggerSynthNote } from './synthAndDrums';
 
@@ -299,7 +299,7 @@ export async function renderStemMixdown(
 
   const graph = buildSixStemGraph(offline, null);
   const headroomGain = offline.createGain();
-  headroomGain.gain.value = CHANNEL_HEADROOM_GAIN;
+  headroomGain.gain.value = SINGLE_SONG_UNITY_GAIN;
   const mastering = buildMasteringChain(offline, project.mastering);
 
   const stemIds: SixStemId[] = ['vocals', 'bass', 'drums', 'melody', 'percussion', 'backing'];

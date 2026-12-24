@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
-import { audioHub, createDefaultMastering } from './audio/audioContext';
+import { audioHub, createDefaultMastering, isLegacyDefaultMastering } from './audio/audioContext';
 import { createStarterProject, createTrack, makeId } from './audio/defaultProject';
 import { globalAudio, PlaybackOwner } from './audio/globalAudioManager';
 import { computeWaveformPeaks } from './audio/musicTheory';
@@ -135,7 +135,10 @@ function mergeProjects(...lists: StudioProject[][]): StudioProject[] {
       if (!proj || typeof proj.id !== 'string') continue;
       const existing = byId.get(proj.id);
       if (!existing || (proj.updatedAt || 0) >= (existing.updatedAt || 0)) {
-        byId.set(proj.id, proj);
+        const normalized = isLegacyDefaultMastering(proj.mastering)
+          ? { ...proj, mastering: createDefaultMastering() }
+          : proj;
+        byId.set(proj.id, normalized);
       }
     }
   }
@@ -169,9 +172,13 @@ export default function App() {
   const [vaultProjects, setVaultProjects] = useState<StudioProject[]>(() => loadVaultProjects());
   // Session-only Audio Crate (never auto-reloaded from storage on fresh app launch)
   const [sharedTracks, setSharedTracks] = useState<SharedTrackEntry[]>([]);
-  const [activeProject, setActiveProject] = useState<StudioProject>(
-    () => loadActiveSessionSnapshot() || createStarterProject()
-  );
+  const [activeProject, setActiveProject] = useState<StudioProject>(() => {
+    const snap = loadActiveSessionSnapshot();
+    if (!snap) return createStarterProject();
+    return isLegacyDefaultMastering(snap.mastering)
+      ? { ...snap, mastering: createDefaultMastering() }
+      : snap;
+  });
   const [savedFingerprint, setSavedFingerprint] = useState<string>(() => {
     const match = vaultProjects.find((p) => p.id === activeProject.id);
     return match ? getProjectFingerprint(match) : '';
@@ -731,7 +738,10 @@ export default function App() {
 
       // Always resolve the newest version across memory & InfinityProjectsDB
       const source = await resolveLatestProjectVersion(proj);
-      const restored = JSON.parse(JSON.stringify(source)) as StudioProject;
+      const parsed = JSON.parse(JSON.stringify(source)) as StudioProject;
+      const restored: StudioProject = isLegacyDefaultMastering(parsed.mastering)
+        ? { ...parsed, mastering: createDefaultMastering() }
+        : parsed;
 
       await ensureProjectAudioHydrated(restored);
       restored.tracks = restored.tracks.map((tr) => ({

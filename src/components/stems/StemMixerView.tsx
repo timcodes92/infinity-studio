@@ -29,7 +29,7 @@ import {
   ZoomOut,
 } from 'lucide-react';
 import { StemChannelBadge, StemLayersIcon } from '../BandLabIcons';
-import { audioHub, CHANNEL_HEADROOM_GAIN } from '../../audio/audioContext';
+import { audioHub, CHANNEL_HEADROOM_GAIN, SINGLE_SONG_UNITY_GAIN } from '../../audio/audioContext';
 import { createTrack, makeId } from '../../audio/defaultProject';
 import {
   extractDroppedTrackEntry,
@@ -270,13 +270,14 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
     backing: 0,
   });
 
-  // Pitch (-12..+12) & Speed (0.5x..1.5x)
+  // Pitch (-12..+12), Speed (0.5x..1.5x), and Keep Key (preserve pitch on speed change)
   const [pitchSemitones, setPitchSemitones] = useState(
     () => project.stemData.pitchSemitones ?? 0
   );
   const [playbackSpeed, setPlaybackSpeed] = useState(
     () => project.stemData.playbackSpeed ?? 1.0
   );
+  const [preservePitch, setPreservePitch] = useState(true);
 
   // A/B Section Looping
   const [loopA, setLoopA] = useState<number | null>(null);
@@ -399,6 +400,7 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
   const stemMuteRef = useRef(stemMute);
   const stemSoloRef = useRef(stemSolo);
   const pitchRef = useRef(pitchSemitones);
+  const preservePitchRef = useRef(preservePitch);
   const isVisibleRef = useRef(isVisible);
   const loadedProjectIdRef = useRef(project.id);
   const trackNameRef = useRef(project.stemData.trackName);
@@ -413,6 +415,7 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
   stemMuteRef.current = stemMute;
   stemSoloRef.current = stemSolo;
   pitchRef.current = pitchSemitones;
+  preservePitchRef.current = preservePitch;
   isVisibleRef.current = isVisible;
   trackNameRef.current = project.stemData.trackName;
   audioBufferRef.current = audioBuffer;
@@ -727,10 +730,11 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
           pitchNode = null;
         }
         const graph = buildSixStemGraph(ctx, pitchNode);
-        const headroomGain = ctx.createGain();
-        headroomGain.gain.value = CHANNEL_HEADROOM_GAIN;
-        graph.output.connect(headroomGain);
-        headroomGain.connect(audioHub.getMasterInput());
+        // Full unity gain preserves the exact loudness, punch, beat & bass of the original song
+        const unityGain = ctx.createGain();
+        unityGain.gain.value = SINGLE_SONG_UNITY_GAIN;
+        graph.output.connect(unityGain);
+        unityGain.connect(audioHub.getMasterInput());
         stemGraphRef.current = graph;
       }
     }
@@ -852,10 +856,13 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
     });
   }, [stemVol, stemMute, stemSolo]);
 
-  // Push live pitch semitones
+  // Push live pitch semitones (with automatic compensation when Keep Key is enabled for Speed changes)
   useEffect(() => {
-    stemGraphRef.current?.setPitchSemitones(pitchSemitones);
-  }, [pitchSemitones]);
+    const speedComp =
+      preservePitch && Math.abs(playbackSpeed - 1) > 0.01 ? -12 * Math.log2(playbackSpeed) : 0;
+    const effectiveShift = Math.max(-12, Math.min(12, pitchSemitones + speedComp));
+    stemGraphRef.current?.setPitchSemitones(effectiveShift);
+  }, [pitchSemitones, playbackSpeed, preservePitch]);
 
   // Push live playback speed and re-anchor playhead offset smoothly
   useEffect(() => {
@@ -889,7 +896,12 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
         percussion: (hasSolo ? solos.percussion : !mutes.percussion) ? vols.percussion : 0,
         backing: (hasSolo ? solos.backing : !mutes.backing) ? vols.backing : 0,
       });
-      graph.setPitchSemitones(pitchRef.current);
+      const speedComp =
+        preservePitchRef.current && Math.abs(speedRef.current - 1) > 0.01
+          ? -12 * Math.log2(speedRef.current)
+          : 0;
+      const effectiveShift = Math.max(-12, Math.min(12, pitchRef.current + speedComp));
+      graph.setPitchSemitones(effectiveShift);
 
       const src = ctx.createBufferSource();
       src.buffer = targetBuf;
@@ -1860,7 +1872,9 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
     );
   };
 
-  const shiftedKey = transposeKey(project.stemData.detectedKey, pitchSemitones);
+  const displayedSpeedShift =
+    !preservePitch && Math.abs(playbackSpeed - 1) > 0.01 ? Math.round(12 * Math.log2(playbackSpeed)) : 0;
+  const shiftedKey = transposeKey(project.stemData.detectedKey, pitchSemitones + displayedSpeedShift);
   const effectiveBpm = Math.round(project.stemData.detectedBpm * playbackSpeed);
   const parsedLyrics = useMemo(
     () => parseLyricsLines(project.stemData.lyrics),
@@ -2765,32 +2779,47 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
                   onChange={(e) => setPlaybackSpeed(Number(e.target.value))}
                   className="studio-slider studio-slider-crimson w-full"
                 />
-                <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
-                  {(
-                    [
-                      { value: 0.5, label: '0.5x Slow' },
-                      { value: 0.75, label: '0.75x' },
-                      { value: 1.0, label: '1.0x Normal' },
-                      { value: 1.25, label: '1.25x' },
-                      { value: 1.5, label: '1.5x Fast' },
-                    ] as const
-                  ).map((preset) => {
-                    const isActive = Math.abs(playbackSpeed - preset.value) < 0.01;
-                    return (
-                      <button
-                        key={preset.value}
-                        type="button"
-                        onClick={() => setPlaybackSpeed(preset.value)}
-                        className={`px-2.5 py-1 rounded-full border font-mono-tabular text-[10px] font-semibold transition-colors duration-150 active:scale-95 cursor-pointer ${
-                          isActive
-                            ? 'bg-[#F12C4C] border-[#F12C4C] text-white'
-                            : 'bg-[#18181D] border-[#26262E] text-zinc-300 hover:border-white/25 hover:text-white'
-                        }`}
-                      >
-                        {preset.label}
-                      </button>
-                    );
-                  })}
+                <div className="flex flex-wrap items-center justify-between gap-1.5 pt-0.5">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {(
+                      [
+                        { value: 0.5, label: '0.5x Slow' },
+                        { value: 0.75, label: '0.75x' },
+                        { value: 1.0, label: '1.0x Normal' },
+                        { value: 1.25, label: '1.25x' },
+                        { value: 1.5, label: '1.5x Fast' },
+                      ] as const
+                    ).map((preset) => {
+                      const isActive = Math.abs(playbackSpeed - preset.value) < 0.01;
+                      return (
+                        <button
+                          key={preset.value}
+                          type="button"
+                          onClick={() => setPlaybackSpeed(preset.value)}
+                          className={`px-2.5 py-1 rounded-full border font-mono-tabular text-[10px] font-semibold transition-colors duration-150 active:scale-95 cursor-pointer ${
+                            isActive
+                              ? 'bg-[#F12C4C] border-[#F12C4C] text-white'
+                              : 'bg-[#18181D] border-[#26262E] text-zinc-300 hover:border-white/25 hover:text-white'
+                          }`}
+                        >
+                          {preset.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setPreservePitch((v) => !v)}
+                    aria-pressed={preservePitch}
+                    title="Keep original vocal/instrument key when changing playback speed"
+                    className={`px-2.5 py-1 rounded-full border text-[10px] font-semibold transition-colors cursor-pointer ${
+                      preservePitch
+                        ? 'bg-[#00E5FF]/15 border-[#00E5FF]/60 text-[#00E5FF]'
+                        : 'bg-[#18181D] border-[#26262E] text-zinc-400 hover:text-white'
+                    }`}
+                  >
+                    {preservePitch ? 'Keep Key: ON' : 'Tape Mode'}
+                  </button>
                 </div>
               </div>
             </div>

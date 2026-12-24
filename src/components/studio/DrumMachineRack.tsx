@@ -305,7 +305,7 @@ export const DrumMachineRack: React.FC<DrumMachineRackProps> = React.memo(
       (rowId: DrumRowId, vol: number, stepIdx?: number) => {
         const tr = trackRef.current;
         if (!tr || tr.muted) return;
-        const vel = Math.max(0.08, Math.min(1.25, vol)) * tr.volume * 0.9 * CHANNEL_HEADROOM_GAIN;
+        const vel = Math.max(0.08, Math.min(1.25, vol)) * tr.volume * 0.56 * CHANNEL_HEADROOM_GAIN;
         if (vel <= 0.002) return;
 
         const glide = stepIdx !== undefined && rowId === '808' ? tr.drum808GlideSteps?.[stepIdx] ?? 0 : 0;
