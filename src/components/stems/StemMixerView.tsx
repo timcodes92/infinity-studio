@@ -415,6 +415,8 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
   const recordedChunksRef = useRef<Float32Array[]>([]);
   const recordStartSecRef = useRef(0);
   const finalizeRecordingRef = useRef<(() => Promise<void>) | null>(null);
+  const micMonitorRef = useRef(micMonitor);
+  micMonitorRef.current = micMonitor;
   const projectRef = useRef(project);
   projectRef.current = project;
 
@@ -1474,7 +1476,11 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
       );
     }
     window.setTimeout(() => setRecordFeedback(null), 4500);
-  }, [audioBufferMap, onImmediatePersistSession, onRegisterRecordedBuffer, onUpdateProject]);
+    // Release mic hardware when not monitoring so Bluetooth EarPods immediately return to stereo A2DP!
+    if (!micMonitorRef.current) {
+      disableMic();
+    }
+  }, [audioBufferMap, disableMic, onImmediatePersistSession, onRegisterRecordedBuffer, onUpdateProject]);
 
   finalizeRecordingRef.current = finalizeRecording;
 

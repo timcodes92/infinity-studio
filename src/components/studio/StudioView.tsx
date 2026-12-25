@@ -30,7 +30,7 @@ import {
   SamplerWaveIcon,
   StudioTrackBadge,
 } from '../BandLabIcons';
-import { audioHub, CHANNEL_HEADROOM_GAIN } from '../../audio/audioContext';
+import { audioHub, CHANNEL_HEADROOM_GAIN, SINGLE_SONG_UNITY_GAIN } from '../../audio/audioContext';
 import { createTrack, makeId, TRACK_COLORS } from '../../audio/defaultProject';
 import {
   extractDroppedTrackEntry,
@@ -285,7 +285,7 @@ export const StudioView: React.FC<StudioViewProps> = ({
   // Scheduled playback sources
   const activeNodesRef = useRef<{
     sources: AudioBufferSourceNode[];
-    trackGains: Map<string, { gain: GainNode; pan: StereoPannerNode }>;
+    trackGains: Map<string, { gain: GainNode; pan: StereoPannerNode; panned: boolean }>;
     drumBuses: Map<string, DrumMasterBus>;
   }>({
     sources: [],
@@ -318,6 +318,8 @@ export const StudioView: React.FC<StudioViewProps> = ({
   const recordingTargetTrackIdRef = useRef<string>('');
   const flushHeldSynthNotesRef = useRef<(() => void) | null>(null);
   const finalizeRecordingRef = useRef<(() => Promise<void>) | null>(null);
+  const micMonitorRef = useRef(micMonitor);
+  micMonitorRef.current = micMonitor;
 
   const applyPlayheadTransforms = useCallback((sec: number) => {
     const t = `translateX(${sec * pixelsPerSecRef.current}px)`;
@@ -891,21 +893,31 @@ export const StudioView: React.FC<StudioViewProps> = ({
     };
   }, [disableMic]);
 
-  // Live track volume / pan / mute / solo updates while playing (0.75 headroom gain staging)
+  // Live track volume / pan / mute / solo updates while playing
+  // Solo imported audio tracks run at exact unity 1.0 (0 dB loss); multi-track mixes use 0.9 headroom
   useEffect(() => {
     const hasSolo = project.tracks.some((t) => t.solo);
+    const audibleTracks = project.tracks.filter((t) => (hasSolo ? t.solo : !t.muted));
+    const singleAudioMode =
+      audibleTracks.filter((t) => t.clips.length > 0 || (t.type === 'drums')).length === 1 &&
+      audibleTracks.some((t) => t.type === 'audio' && t.clips.length > 0);
     const ctx = audioHub.getContext();
     const masterIn = audioHub.getMasterInput();
     project.tracks.forEach((tr) => {
       let nodes = activeNodesRef.current.trackGains.get(tr.id);
+      const shouldPan = Math.abs(tr.pan) >= 0.005;
       if (!nodes && isPlayingRef.current) {
         const g = ctx.createGain();
         const p = ctx.createStereoPanner();
         g.gain.value = 0;
         p.pan.value = tr.pan;
-        g.connect(p);
-        p.connect(masterIn);
-        nodes = { gain: g, pan: p };
+        if (shouldPan) {
+          g.connect(p);
+          p.connect(masterIn);
+        } else {
+          g.connect(masterIn);
+        }
+        nodes = { gain: g, pan: p, panned: shouldPan };
         activeNodesRef.current.trackGains.set(tr.id, nodes);
         if (tr.type === 'drums' && !activeNodesRef.current.drumBuses.has(tr.id)) {
           activeNodesRef.current.drumBuses.set(tr.id, createDrumMasterBus(ctx, g));
@@ -913,7 +925,27 @@ export const StudioView: React.FC<StudioViewProps> = ({
       }
       if (!nodes) return;
       const audible = hasSolo ? tr.solo : !tr.muted;
-      nodes.gain.gain.setTargetAtTime(audible ? tr.volume * CHANNEL_HEADROOM_GAIN : 0, ctx.currentTime, 0.02);
+      const headroom = singleAudioMode && tr.type === 'audio' ? SINGLE_SONG_UNITY_GAIN : CHANNEL_HEADROOM_GAIN;
+      nodes.gain.gain.setTargetAtTime(audible ? tr.volume * headroom : 0, ctx.currentTime, 0.02);
+      if (shouldPan !== nodes.panned) {
+        try {
+          nodes.gain.disconnect();
+        } catch {
+          // ignore
+        }
+        if (shouldPan) {
+          nodes.gain.connect(nodes.pan);
+          nodes.pan.connect(masterIn);
+        } else {
+          try {
+            nodes.pan.disconnect();
+          } catch {
+            // ignore
+          }
+          nodes.gain.connect(masterIn);
+        }
+        nodes.panned = shouldPan;
+      }
       nodes.pan.pan.setTargetAtTime(tr.pan, ctx.currentTime, 0.02);
     });
   }, [project.tracks]);
@@ -982,20 +1014,30 @@ export const StudioView: React.FC<StudioViewProps> = ({
       const masterIn = audioHub.getMasterInput();
       const proj = projectRef.current;
       const hasSolo = proj.tracks.some((t) => t.solo);
+      const audibleTracks = proj.tracks.filter((t) => (hasSolo ? t.solo : !t.muted));
+      const singleAudioMode =
+        audibleTracks.filter((t) => t.clips.length > 0 || (t.type === 'drums')).length === 1 &&
+        audibleTracks.some((t) => t.type === 'audio' && t.clips.length > 0);
       const now = ctx.currentTime;
 
       proj.tracks.forEach((track) => {
         const tGain = ctx.createGain();
         const audible = hasSolo ? track.solo : !track.muted;
-        const targetVol = audible ? track.volume * CHANNEL_HEADROOM_GAIN : 0;
+        const headroom = singleAudioMode && track.type === 'audio' ? SINGLE_SONG_UNITY_GAIN : CHANNEL_HEADROOM_GAIN;
+        const targetVol = audible ? track.volume * headroom : 0;
         // Brief 5ms fade-in prevents zero-crossing pops when jumping into the middle of an audio waveform
         tGain.gain.setValueAtTime(0, now);
         tGain.gain.linearRampToValueAtTime(targetVol, now + 0.005);
         const tPan = ctx.createStereoPanner();
         tPan.pan.value = track.pan;
-        tGain.connect(tPan);
-        tPan.connect(masterIn);
-        activeNodesRef.current.trackGains.set(track.id, { gain: tGain, pan: tPan });
+        const shouldPan = Math.abs(track.pan) >= 0.005;
+        if (shouldPan) {
+          tGain.connect(tPan);
+          tPan.connect(masterIn);
+        } else {
+          tGain.connect(masterIn);
+        }
+        activeNodesRef.current.trackGains.set(track.id, { gain: tGain, pan: tPan, panned: shouldPan });
 
         if (track.type === 'drums') {
           activeNodesRef.current.drumBuses.set(track.id, createDrumMasterBus(ctx, tGain));
@@ -1717,7 +1759,12 @@ export const StudioView: React.FC<StudioViewProps> = ({
     if (isPlayingRef.current) {
       scheduleAudioClipsFrom(playheadRef.current);
     }
-  }, [audioBufferMap, onImmediatePersistSession, onRegisterRecordedBuffer, onUpdateProject, scheduleAudioClipsFrom, selectedTrackId]);
+    // Release mic hardware when not actively monitoring so mobile/Bluetooth EarPods
+    // immediately return from HFP mono call mode to full-quality stereo A2DP playback!
+    if (!micMonitorRef.current) {
+      disableMic();
+    }
+  }, [audioBufferMap, disableMic, onImmediatePersistSession, onRegisterRecordedBuffer, onUpdateProject, scheduleAudioClipsFrom, selectedTrackId]);
 
   finalizeRecordingRef.current = finalizeRecording;
 

@@ -92,7 +92,7 @@ export const MasterEqLimiterBar: React.FC<MasterEqLimiterBarProps> = React.memo(
                 </div>
                 <div className="text-[10px] font-mono-tabular text-zinc-400">
                   {mastering.bypass
-                    ? 'Original Unmodified Sound · Peak-Protected'
+                    ? 'Original Bit-Clean Sound · Unmodified'
                     : `100Hz Lowshelf · Limiter (${mastering.limiterCeilingDb.toFixed(1)} dB)`}
                 </div>
               </div>

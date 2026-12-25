@@ -38,7 +38,7 @@ export function createTrack(type: TrackType, index: number, customName?: string)
     muted: false,
     solo: false,
     armed: type === 'mic',
-    volume: 0.95,
+    volume: type === 'audio' ? 1.0 : 0.95,
     pan: 0,
     vocalFx: 'studio-clean',
     autoPitch: {
