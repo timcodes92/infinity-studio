@@ -82,6 +82,7 @@ import { LiveFxPerformanceRack } from './LiveFxPerformanceRack';
 import { NewTrackModal } from './NewTrackModal';
 import { VirtualSynthRack } from './VirtualSynthRack';
 import { VocalFxRack } from './VocalFxRack';
+import { ConfirmDeleteModal } from '../ConfirmDeleteModal';
 
 interface StudioViewProps {
   project: StudioProject;
@@ -248,6 +249,11 @@ export const StudioView: React.FC<StudioViewProps> = ({
   const [rawMicMode, setRawMicMode] = useState<boolean>(false);
   const [activeMicLabel, setActiveMicLabel] = useState<string>('');
   const [usingBluetoothMic, setUsingBluetoothMic] = useState<boolean>(false);
+  const [pendingDelete, setPendingDelete] = useState<
+    | { kind: 'track'; trackId: string; name: string }
+    | { kind: 'clip'; trackId: string; clipId: string; name: string }
+    | null
+  >(null);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const projectRef = useRef(project);
@@ -2823,15 +2829,14 @@ export const StudioView: React.FC<StudioViewProps> = ({
 
   const handleDeleteClip = () => {
     if (!selectedClipRef) return;
-    onUpdateProject((prev) => ({
-      ...prev,
-      tracks: prev.tracks.map((t) =>
-        t.id === selectedClipRef.trackId
-          ? { ...t, clips: t.clips.filter((c) => c.id !== selectedClipRef.clipId) }
-          : t
-      ),
-    }));
-    setSelectedClipRef(null);
+    const track = projectRef.current.tracks.find((t) => t.id === selectedClipRef.trackId);
+    const clip = track?.clips.find((c) => c.id === selectedClipRef.clipId);
+    setPendingDelete({
+      kind: 'clip',
+      trackId: selectedClipRef.trackId,
+      clipId: selectedClipRef.clipId,
+      name: clip?.name || 'selected clip',
+    });
   };
 
   const handleExportWav = async () => {
@@ -3471,10 +3476,7 @@ export const StudioView: React.FC<StudioViewProps> = ({
                         <button
                           type="button"
                           onClick={() =>
-                            onUpdateProject((prev) => ({
-                              ...prev,
-                              tracks: prev.tracks.filter((t) => t.id !== track.id),
-                            }))
+                            setPendingDelete({ kind: 'track', trackId: track.id, name: track.name })
                           }
                           className="w-7 h-7 rounded-md text-zinc-500 hover:text-[#F12C4C] flex items-center justify-center cursor-pointer"
                           aria-label="Delete track"
@@ -3882,10 +3884,7 @@ export const StudioView: React.FC<StudioViewProps> = ({
                             <button
                               type="button"
                               onClick={() =>
-                                onUpdateProject((prev) => ({
-                                  ...prev,
-                                  tracks: prev.tracks.filter((t) => t.id !== track.id),
-                                }))
+                                setPendingDelete({ kind: 'track', trackId: track.id, name: track.name })
                               }
                               title="Delete Track"
                               className="w-6 h-6 rounded-md text-zinc-500 hover:text-[#F12C4C] flex items-center justify-center cursor-pointer"
@@ -4299,6 +4298,43 @@ export const StudioView: React.FC<StudioViewProps> = ({
         onAddTrack={handleAddTrack}
         onImportTrack={() => fileInputRef.current?.click()}
         onOpenLiveFx={() => handleSelectRackTab('livefx')}
+      />
+
+      <ConfirmDeleteModal
+        isOpen={Boolean(pendingDelete)}
+        title={pendingDelete?.kind === 'track' ? 'Delete Track?' : 'Delete Clip?'}
+        itemName={pendingDelete?.name}
+        message={
+          pendingDelete?.kind === 'track'
+            ? `Are you sure you want to delete track "${pendingDelete.name}" and all clips inside it?`
+            : pendingDelete?.kind === 'clip'
+            ? `Are you sure you want to delete "${pendingDelete.name}"?`
+            : undefined
+        }
+        confirmLabel="Yes, Delete"
+        onCancel={() => setPendingDelete(null)}
+        onConfirm={() => {
+          if (!pendingDelete) return;
+          if (pendingDelete.kind === 'track') {
+            onUpdateProject((prev) => ({
+              ...prev,
+              tracks: prev.tracks.filter((t) => t.id !== pendingDelete.trackId),
+            }));
+            if (selectedClipRef?.trackId === pendingDelete.trackId) {
+              setSelectedClipRef(null);
+            }
+          } else {
+            onUpdateProject((prev) => ({
+              ...prev,
+              tracks: prev.tracks.map((t) =>
+                t.id === pendingDelete.trackId
+                  ? { ...t, clips: t.clips.filter((c) => c.id !== pendingDelete.clipId) }
+                  : t
+              ),
+            }));
+            setSelectedClipRef(null);
+          }
+        }}
       />
     </div>
   );

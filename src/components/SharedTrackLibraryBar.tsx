@@ -6,6 +6,7 @@ import {
   useDraggingSharedTrack,
 } from '../audio/dragTrackStore';
 import { SharedTrackEntry, StudioMode } from '../types/studio';
+import { ConfirmDeleteModal } from './ConfirmDeleteModal';
 
 interface SharedTrackLibraryBarProps {
   tracks: SharedTrackEntry[];
@@ -35,6 +36,11 @@ export const SharedTrackLibraryBar: React.FC<SharedTrackLibraryBarProps> = React
 }) => {
   const [collapsed, setCollapsed] = useState(false);
   const [isUploading, setIsUploading] = useState(false);
+  const [pendingDelete, setPendingDelete] = useState<
+    | { kind: 'single'; entry: SharedTrackEntry }
+    | { kind: 'all' }
+    | null
+  >(null);
   const fileRef = useRef<HTMLInputElement | null>(null);
   const draggingTrack = useDraggingSharedTrack();
 
@@ -91,7 +97,7 @@ export const SharedTrackLibraryBar: React.FC<SharedTrackLibraryBarProps> = React
               <>
                 <button
                   type="button"
-                  onClick={onClearAll}
+                  onClick={() => setPendingDelete({ kind: 'all' })}
                   title="Clear all imported tracks"
                   className="px-2.5 py-1.5 rounded-lg bg-[#1A1A22] border border-[#2D2D38] hover:border-[#F12C4C]/60 text-xs font-semibold text-zinc-300 hover:text-[#F12C4C] inline-flex items-center gap-1 cursor-pointer transition-colors"
                 >
@@ -154,7 +160,7 @@ export const SharedTrackLibraryBar: React.FC<SharedTrackLibraryBarProps> = React
                     </div>
                     <button
                       type="button"
-                      onClick={() => onRemoveTrack(entry.id)}
+                      onClick={() => setPendingDelete({ kind: 'single', entry })}
                       aria-label={`Remove ${entry.name}`}
                       className="h-7 w-7 rounded-lg flex items-center justify-center text-zinc-500 hover:text-[#F12C4C] hover:bg-[#F12C4C]/10 shrink-0 cursor-pointer"
                     >
@@ -195,6 +201,27 @@ export const SharedTrackLibraryBar: React.FC<SharedTrackLibraryBarProps> = React
           </div>
         )}
       </div>
+
+      <ConfirmDeleteModal
+        isOpen={Boolean(pendingDelete)}
+        title={pendingDelete?.kind === 'all' ? 'Clear Audio Crate?' : 'Remove Audio Track?'}
+        message={
+          pendingDelete?.kind === 'all'
+            ? `Are you sure you want to delete all ${tracks.length} tracks from your Audio Crate?`
+            : pendingDelete?.kind === 'single'
+            ? `Are you sure you want to delete "${pendingDelete.entry.name}" from your Audio Crate?`
+            : undefined
+        }
+        confirmLabel={pendingDelete?.kind === 'all' ? 'Yes, Clear All' : 'Yes, Delete'}
+        onCancel={() => setPendingDelete(null)}
+        onConfirm={() => {
+          if (pendingDelete?.kind === 'all') {
+            onClearAll();
+          } else if (pendingDelete?.kind === 'single') {
+            onRemoveTrack(pendingDelete.entry.id);
+          }
+        }}
+      />
     </section>
   );
 });

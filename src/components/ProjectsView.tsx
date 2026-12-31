@@ -23,6 +23,7 @@ import { useAuth } from '../context/AuthContext';
 import { StudioProject } from '../types/studio';
 import { triggerBlobDownload } from '../audio/wavExporter';
 import { AuthErrorNotice } from './AuthErrorNotice';
+import { ConfirmDeleteModal } from './ConfirmDeleteModal';
 
 interface ProjectsViewProps {
   vaultProjects: StudioProject[];
@@ -80,6 +81,7 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
   const [renameDraft, setRenameDraft] = useState('');
   const [exportingId, setExportingId] = useState<string | null>(null);
   const [jsonImportError, setJsonImportError] = useState<string | null>(null);
+  const [pendingDeleteProject, setPendingDeleteProject] = useState<StudioProject | null>(null);
   const jsonInputRef = useRef<HTMLInputElement | null>(null);
 
   const startRename = (proj: StudioProject) => {
@@ -576,7 +578,7 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
 
                     <button
                       type="button"
-                      onClick={() => onDeleteProject(proj.id)}
+                      onClick={() => setPendingDeleteProject(proj)}
                       className="h-8 px-3 rounded-lg bg-[#18181D] border border-[#26262E] hover:border-rose-500/50 text-zinc-400 hover:text-rose-300 text-xs font-medium inline-flex items-center justify-center gap-1.5 cursor-pointer"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
@@ -589,6 +591,24 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
           </div>
         )}
       </div>
+
+      <ConfirmDeleteModal
+        isOpen={Boolean(pendingDeleteProject)}
+        title="Delete Project?"
+        itemName={pendingDeleteProject?.name}
+        message={
+          pendingDeleteProject
+            ? `Are you sure you want to delete "${pendingDeleteProject.name}" from your Projects Vault?`
+            : undefined
+        }
+        confirmLabel="Yes, Delete"
+        onCancel={() => setPendingDeleteProject(null)}
+        onConfirm={() => {
+          if (pendingDeleteProject) {
+            onDeleteProject(pendingDeleteProject.id);
+          }
+        }}
+      />
     </section>
   );
 };
