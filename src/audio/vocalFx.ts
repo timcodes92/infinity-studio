@@ -387,3 +387,35 @@ export function buildVocalFxChain(
     },
   };
 }
+
+/**
+ * Bake the selected Vocal FX preset cleanly into a raw hardware mic fallback take
+ * so Bluetooth/mobile backup recordings still carry reverb, warmth, EQ, and presence
+ * on playback, save, reopen, and WAV export.
+ */
+export async function renderOfflineVocalFx(
+  sourceBuffer: AudioBuffer,
+  vocalFx: VocalFxChainId
+): Promise<AudioBuffer> {
+  if (!sourceBuffer || sourceBuffer.length < 256 || !vocalFx || vocalFx === 'studio-clean') {
+    return sourceBuffer;
+  }
+  try {
+    const sr = sourceBuffer.sampleRate || 44100;
+    const tailSamples = Math.floor(sr * 0.45);
+    const offline = new OfflineAudioContext(
+      Math.min(2, Math.max(1, sourceBuffer.numberOfChannels)),
+      sourceBuffer.length + tailSamples,
+      sr
+    );
+    const chain = buildVocalFxChain(offline, vocalFx, null);
+    chain.output.connect(offline.destination);
+    const src = offline.createBufferSource();
+    src.buffer = sourceBuffer;
+    src.connect(chain.input);
+    src.start(0);
+    return await offline.startRendering();
+  } catch {
+    return sourceBuffer;
+  }
+}

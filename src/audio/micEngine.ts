@@ -306,6 +306,43 @@ export function bufferHasSignal(buf: AudioBuffer | null | undefined, minPeak = 0
 }
 
 /**
+ * Gently normalize quiet microphone captures (common on phone/built-in mics & Bluetooth)
+ * to a clear studio-ready level so vocals are always audible over mastered beats on export.
+ * Ignores pure silence below 0.002 so background hiss is never blown up.
+ */
+export function normalizeRecordedVocalBuffer(
+  ctx: BaseAudioContext,
+  buf: AudioBuffer,
+  targetPeak = 0.82,
+  maxGain = 10
+): AudioBuffer {
+  if (!buf || buf.length < 256) return buf;
+  const numCh = buf.numberOfChannels;
+  let peak = 0;
+  for (let ch = 0; ch < numCh; ch++) {
+    const data = buf.getChannelData(ch);
+    for (let i = 0; i < data.length; i++) {
+      const v = Math.abs(data[i]);
+      if (v > peak) peak = v;
+    }
+  }
+  if (peak < 0.002 || !Number.isFinite(peak)) return buf;
+  if (peak >= 0.72 && peak <= 0.98) return buf;
+
+  const gain = peak > 0.98 ? 0.95 / peak : Math.min(maxGain, targetPeak / peak);
+  const out = ctx.createBuffer(numCh, buf.length, buf.sampleRate);
+  for (let ch = 0; ch < numCh; ch++) {
+    const src = buf.getChannelData(ch);
+    const dst = out.getChannelData(ch);
+    for (let i = 0; i < src.length; i++) {
+      const s = src[i] * gain;
+      dst[i] = Math.max(-0.98, Math.min(0.98, s));
+    }
+  }
+  return out;
+}
+
+/**
  * Resolve the cleanest, non-silent AudioBuffer across raw mic MediaRecorder (primary safety),
  * post-FX PCM chunks (preferred when AutoPitch/FX ran cleanly), and post-FX MediaRecorder backup.
  */
@@ -319,21 +356,21 @@ export async function resolveBestRecordedBuffer(params: {
 
   const pcmBuf = pcmChunksHaveSignal(pcmChunks) ? mergePcmChunksToBuffer(ctx, pcmChunks) : null;
   if (pcmBuf && bufferHasSignal(pcmBuf)) {
-    return { buffer: pcmBuf, usedRawFallback: false };
+    return { buffer: normalizeRecordedVocalBuffer(ctx, pcmBuf), usedRawFallback: false };
   }
 
   const fxBuf = await decodeMediaBlobsToBuffer(ctx, fxBlobs);
   if (fxBuf && bufferHasSignal(fxBuf)) {
-    return { buffer: fxBuf, usedRawFallback: false };
+    return { buffer: normalizeRecordedVocalBuffer(ctx, fxBuf), usedRawFallback: false };
   }
 
   const rawBuf = await decodeMediaBlobsToBuffer(ctx, rawMicBlobs);
   if (rawBuf && rawBuf.length >= 256) {
-    return { buffer: rawBuf, usedRawFallback: true };
+    return { buffer: normalizeRecordedVocalBuffer(ctx, rawBuf), usedRawFallback: true };
   }
 
   // Last resort: return whatever captured buffer exists even if very quiet
-  if (pcmBuf && pcmBuf.length >= 512) return { buffer: pcmBuf, usedRawFallback: false };
-  if (fxBuf && fxBuf.length >= 256) return { buffer: fxBuf, usedRawFallback: false };
+  if (pcmBuf && pcmBuf.length >= 512) return { buffer: normalizeRecordedVocalBuffer(ctx, pcmBuf), usedRawFallback: false };
+  if (fxBuf && fxBuf.length >= 256) return { buffer: normalizeRecordedVocalBuffer(ctx, fxBuf), usedRawFallback: false };
   return { buffer: null, usedRawFallback: false };
 }

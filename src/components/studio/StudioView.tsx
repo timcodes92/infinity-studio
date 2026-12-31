@@ -53,11 +53,17 @@ import {
   createSafeMediaRecorder,
   isMicStreamLive,
   listAudioInputs,
+  normalizeRecordedVocalBuffer,
   resolveBestRecordedBuffer,
   stopMediaRecorderSafely,
 } from '../../audio/micEngine';
 import { createDrumMasterBus, DRUM_ROWS, DrumMasterBus, triggerDrumHit, triggerSynthNote } from '../../audio/synthAndDrums';
-import { buildVocalFxChain, ensureAutoPitchWorklet, VocalChainController } from '../../audio/vocalFx';
+import {
+  buildVocalFxChain,
+  ensureAutoPitchWorklet,
+  renderOfflineVocalFx,
+  VocalChainController,
+} from '../../audio/vocalFx';
 import { encodeAudioBufferToWav, renderProjectMixdown, triggerBlobDownload } from '../../audio/wavExporter';
 import { sendStudioNotification } from '../../utils/studioNotifications';
 import {
@@ -92,6 +98,7 @@ interface StudioViewProps {
   onRegisterAudioFile?: (file: File) => Promise<{ entry: SharedTrackEntry; buffer: AudioBuffer }>;
   onRegisterRecordedBuffer?: (blobId: string, name: string, buffer: AudioBuffer) => Promise<boolean>;
   onImmediatePersistSession?: (snapshot?: StudioProject) => void;
+  onRegisterPendingFinalize?: (promise: Promise<unknown>) => void;
   onExplodeTrackToStems?: (entry: SharedTrackEntry) => Promise<void>;
   onExportWav?: () => Promise<void>;
   onActiveSectionChange?: (sectionLabel: string) => void;
@@ -193,6 +200,7 @@ export const StudioView: React.FC<StudioViewProps> = ({
   onRegisterAudioFile,
   onRegisterRecordedBuffer,
   onImmediatePersistSession,
+  onRegisterPendingFinalize,
   onExplodeTrackToStems,
   onExportWav,
   onActiveSectionChange,
@@ -1641,130 +1649,148 @@ export const StudioView: React.FC<StudioViewProps> = ({
     isRecordingRef.current = false;
     setIsRecording(false);
 
-    // Stop BOTH raw hardware MediaRecorder and post-FX MediaRecorder cleanly
-    const rawMr = rawMicRecorderRef.current;
-    rawMicRecorderRef.current = null;
-    const fxMr = mediaRecorderRef.current;
-    mediaRecorderRef.current = null;
-    await Promise.all([stopMediaRecorderSafely(rawMr), stopMediaRecorderSafely(fxMr)]);
+    const finalizePromise = (async () => {
+      // Stop BOTH raw hardware MediaRecorder and post-FX MediaRecorder cleanly
+      const rawMr = rawMicRecorderRef.current;
+      rawMicRecorderRef.current = null;
+      const fxMr = mediaRecorderRef.current;
+      mediaRecorderRef.current = null;
+      await Promise.all([stopMediaRecorderSafely(rawMr), stopMediaRecorderSafely(fxMr)]);
 
-    if (!targetTrack) return;
+      if (!targetTrack) return;
 
-    const startSec = Math.max(0, recordStartSecRef.current - projectRef.current.micLatencyMs / 1000);
+      const startSec = Math.max(0, recordStartSecRef.current - projectRef.current.micLatencyMs / 1000);
 
-    if (targetTrack.type === 'synth') {
-      const notes = [...recordedMidiNotesRef.current];
-      recordedMidiNotesRef.current = [];
-      if (notes.length === 0) {
-        setRecordFeedback('Play keys on the Piano while Rec is active to capture a Synth Take.');
+      if (targetTrack.type === 'synth') {
+        const notes = [...recordedMidiNotesRef.current];
+        recordedMidiNotesRef.current = [];
+        if (notes.length === 0) {
+          setRecordFeedback('Play keys on the Piano while Rec is active to capture a Synth Take.');
+          window.setTimeout(() => setRecordFeedback(null), 3500);
+          return;
+        }
+        const maxEnd = Math.max(...notes.map((n) => n.startSec + n.durationSec), 1.5);
+        const takeName = `Piano Take ${targetTrack.clips.length + 1}`;
+        const clip: AudioClip = {
+          id: makeId('clp'),
+          name: takeName,
+          startSec,
+          offsetSec: 0,
+          durationSec: maxEnd,
+          sourceDurationSec: maxEnd,
+          peaks: computeSynthClipPeaks(notes, maxEnd, 192),
+          synthNotes: notes,
+          synthPreset: targetTrack.synthPreset,
+        };
+        const nextTracks = projectRef.current.tracks.map((t) =>
+          t.id === targetTrack.id ? { ...t, clips: [...t.clips, clip] } : t
+        );
+        const nextProj = { ...projectRef.current, tracks: nextTracks, updatedAt: Date.now() };
+        projectRef.current = nextProj;
+        onUpdateProject((prev) => ({
+          ...prev,
+          tracks: prev.tracks.map((t) =>
+            t.id === targetTrack.id ? { ...t, clips: [...t.clips, clip] } : t
+          ),
+        }));
+        onImmediatePersistSession?.(nextProj);
+        setSelectedClipRef({ trackId: targetTrack.id, clipId: clip.id });
+        setRecordFeedback(`✓ ${takeName} saved to "${targetTrack.name}".`);
         window.setTimeout(() => setRecordFeedback(null), 3500);
         return;
       }
-      const maxEnd = Math.max(...notes.map((n) => n.startSec + n.durationSec), 1.5);
-      const takeName = `Piano Take ${targetTrack.clips.length + 1}`;
+
+      const chunks = recordedChunksRef.current;
+      recordedChunksRef.current = [];
+      const fxBlobs = mediaRecBlobsRef.current;
+      mediaRecBlobsRef.current = [];
+      const rawMicBlobs = rawMicBlobsRef.current;
+      rawMicBlobsRef.current = [];
+
+      const ctx = await audioHub.forceResumeContext();
+      const { buffer: rawResolvedBuf, usedRawFallback } = await resolveBestRecordedBuffer({
+        ctx,
+        rawMicBlobs,
+        pcmChunks: chunks,
+        fxBlobs,
+      });
+
+      if (!rawResolvedBuf || rawResolvedBuf.length < 256) {
+        setRecordFeedback('No mic signal captured — check mic selection (or try built-in mic with EarPods) and speak/sing while Rec is active.');
+        window.setTimeout(() => setRecordFeedback(null), 4500);
+        return;
+      }
+
+      let audioBuf = rawResolvedBuf;
+      let bakedFxOnFallback = false;
+      if (usedRawFallback && targetTrack.vocalFx && targetTrack.vocalFx !== 'studio-clean') {
+        const fxRendered = await renderOfflineVocalFx(rawResolvedBuf, targetTrack.vocalFx);
+        audioBuf = normalizeRecordedVocalBuffer(ctx, fxRendered);
+        bakedFxOnFallback = fxRendered !== rawResolvedBuf;
+      }
+
+      const blobId = makeId('aud');
+      audioBufferMap.current.set(blobId, audioBuf);
+      const takeName = `Vocal Take ${targetTrack.clips.length + 1}`;
       const clip: AudioClip = {
         id: makeId('clp'),
         name: takeName,
         startSec,
         offsetSec: 0,
-        durationSec: maxEnd,
-        sourceDurationSec: maxEnd,
-        peaks: computeSynthClipPeaks(notes, maxEnd, 192),
-        synthNotes: notes,
-        synthPreset: targetTrack.synthPreset,
+        durationSec: audioBuf.duration,
+        sourceDurationSec: audioBuf.duration,
+        audioBlobId: blobId,
+        peaks: computeWaveformPeaks(audioBuf, 480),
       };
+
       const nextTracks = projectRef.current.tracks.map((t) =>
-        t.id === targetTrack.id ? { ...t, clips: [...t.clips, clip] } : t
+        t.id === targetTrack.id ? { ...t, muted: false, clips: [...t.clips, clip] } : t
       );
       const nextProj = { ...projectRef.current, tracks: nextTracks, updatedAt: Date.now() };
       projectRef.current = nextProj;
+
       onUpdateProject((prev) => ({
         ...prev,
         tracks: prev.tracks.map((t) =>
-          t.id === targetTrack.id ? { ...t, clips: [...t.clips, clip] } : t
+          t.id === targetTrack.id ? { ...t, muted: false, clips: [...t.clips, clip] } : t
         ),
       }));
+      // Immediately flush clip metadata + audio link to IndexedDB & snapshot so recording is NEVER lost
       onImmediatePersistSession?.(nextProj);
+
+      let savedToDisk = true;
+      if (onRegisterRecordedBuffer) {
+        savedToDisk = await onRegisterRecordedBuffer(blobId, takeName, audioBuf);
+      }
+
       setSelectedClipRef({ trackId: targetTrack.id, clipId: clip.id });
-      setRecordFeedback(`✓ ${takeName} saved to "${targetTrack.name}".`);
-      window.setTimeout(() => setRecordFeedback(null), 3500);
-      return;
-    }
-
-    const chunks = recordedChunksRef.current;
-    recordedChunksRef.current = [];
-    const fxBlobs = mediaRecBlobsRef.current;
-    mediaRecBlobsRef.current = [];
-    const rawMicBlobs = rawMicBlobsRef.current;
-    rawMicBlobsRef.current = [];
-
-    const ctx = await audioHub.forceResumeContext();
-    const { buffer: audioBuf, usedRawFallback } = await resolveBestRecordedBuffer({
-      ctx,
-      rawMicBlobs,
-      pcmChunks: chunks,
-      fxBlobs,
-    });
-
-    if (!audioBuf || audioBuf.length < 256) {
-      setRecordFeedback('No mic signal captured — check mic selection (or try built-in mic with EarPods) and speak/sing while Rec is active.');
+      setMicError(null);
+      if (!savedToDisk) {
+        setRecordFeedback(`⚠ ${takeName} captured in session, but storage was full — click Export .WAV to keep it safe.`);
+      } else if (usedRawFallback) {
+        setRecordFeedback(
+          bakedFxOnFallback
+            ? `✓ ${takeName} saved with Vocal FX (direct mic backup) to "${targetTrack.name}".`
+            : `✓ ${takeName} saved cleanly (direct mic backup) to "${targetTrack.name}".`
+        );
+      } else {
+        setRecordFeedback(`✓ ${takeName} recorded and saved to "${targetTrack.name}".`);
+      }
       window.setTimeout(() => setRecordFeedback(null), 4500);
-      return;
-    }
 
-    const blobId = makeId('aud');
-    audioBufferMap.current.set(blobId, audioBuf);
-    const takeName = `Vocal Take ${targetTrack.clips.length + 1}`;
-    let savedToDisk = true;
-    if (onRegisterRecordedBuffer) {
-      savedToDisk = await onRegisterRecordedBuffer(blobId, takeName, audioBuf);
-    }
+      if (isPlayingRef.current) {
+        scheduleAudioClipsFrom(playheadRef.current);
+      }
+      // Release mic hardware when not actively monitoring so mobile/Bluetooth EarPods
+      // immediately return from HFP mono call mode to full-quality stereo A2DP playback!
+      if (!micMonitorRef.current) {
+        disableMic();
+      }
+    })();
 
-    const clip: AudioClip = {
-      id: makeId('clp'),
-      name: takeName,
-      startSec,
-      offsetSec: 0,
-      durationSec: audioBuf.duration,
-      sourceDurationSec: audioBuf.duration,
-      audioBlobId: blobId,
-      peaks: computeWaveformPeaks(audioBuf, 480),
-    };
-
-    const nextTracks = projectRef.current.tracks.map((t) =>
-      t.id === targetTrack.id ? { ...t, muted: false, clips: [...t.clips, clip] } : t
-    );
-    const nextProj = { ...projectRef.current, tracks: nextTracks, updatedAt: Date.now() };
-    projectRef.current = nextProj;
-
-    onUpdateProject((prev) => ({
-      ...prev,
-      tracks: prev.tracks.map((t) =>
-        t.id === targetTrack.id ? { ...t, muted: false, clips: [...t.clips, clip] } : t
-      ),
-    }));
-    // Immediately flush clip metadata + audio link to IndexedDB & snapshot so recording is NEVER lost
-    onImmediatePersistSession?.(nextProj);
-    setSelectedClipRef({ trackId: targetTrack.id, clipId: clip.id });
-    setMicError(null);
-    if (!savedToDisk) {
-      setRecordFeedback(`⚠ ${takeName} captured in session, but storage was full — click Export .WAV to keep it safe.`);
-    } else if (usedRawFallback) {
-      setRecordFeedback(`✓ ${takeName} saved cleanly (direct mic backup) to "${targetTrack.name}".`);
-    } else {
-      setRecordFeedback(`✓ ${takeName} recorded and saved to "${targetTrack.name}".`);
-    }
-    window.setTimeout(() => setRecordFeedback(null), 4500);
-
-    if (isPlayingRef.current) {
-      scheduleAudioClipsFrom(playheadRef.current);
-    }
-    // Release mic hardware when not actively monitoring so mobile/Bluetooth EarPods
-    // immediately return from HFP mono call mode to full-quality stereo A2DP playback!
-    if (!micMonitorRef.current) {
-      disableMic();
-    }
-  }, [audioBufferMap, disableMic, onImmediatePersistSession, onRegisterRecordedBuffer, onUpdateProject, scheduleAudioClipsFrom, selectedTrackId]);
+    onRegisterPendingFinalize?.(finalizePromise);
+    await finalizePromise;
+  }, [audioBufferMap, disableMic, onImmediatePersistSession, onRegisterPendingFinalize, onRegisterRecordedBuffer, onUpdateProject, scheduleAudioClipsFrom, selectedTrackId]);
 
   finalizeRecordingRef.current = finalizeRecording;
 

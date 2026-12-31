@@ -138,6 +138,35 @@ function projectRichnessScore(proj: StudioProject): number {
   return hasRealStem + realClips * 5 + allClips;
 }
 
+function mergeLocalProjects(...lists: StudioProject[][]): StudioProject[] {
+  const byId = new Map<string, StudioProject>();
+  for (const list of lists) {
+    for (const proj of list) {
+      if (!proj || typeof proj.id !== 'string') continue;
+      const existing = byId.get(proj.id);
+      const normalized = isLegacyDefaultMastering(proj.mastering)
+        ? { ...proj, mastering: createDefaultMastering() }
+        : proj;
+      if (!existing) {
+        byId.set(proj.id, normalized);
+        continue;
+      }
+      const existingTime = existing.updatedAt || 0;
+      const nextTime = normalized.updatedAt || 0;
+      if (nextTime > existingTime) {
+        byId.set(proj.id, normalized);
+      } else if (nextTime === existingTime) {
+        const existingScore = projectRichnessScore(existing);
+        const nextScore = projectRichnessScore(normalized);
+        if (nextScore >= existingScore) {
+          byId.set(proj.id, normalized);
+        }
+      }
+    }
+  }
+  return Array.from(byId.values()).sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+}
+
 function mergeProjects(...lists: StudioProject[][]): StudioProject[] {
   const byId = new Map<string, StudioProject>();
   for (const list of lists) {
@@ -232,7 +261,16 @@ export default function App() {
   const audioBufferMap = useRef<Map<string, AudioBuffer>>(new Map());
   const rawAudioBufferMap = useRef<Map<string, RawAudioEntry>>(new Map());
   const pendingAudioWritesRef = useRef<Map<string, Promise<boolean>>>(new Map());
+  const pendingFinalizeRef = useRef<Promise<unknown> | null>(null);
   const stemBeforeSaveFlushRef = useRef<(() => void) | null>(null);
+  const registerPendingFinalize = useCallback((promise: Promise<unknown>) => {
+    const tracked = promise.finally(() => {
+      if (pendingFinalizeRef.current === tracked) {
+        pendingFinalizeRef.current = null;
+      }
+    });
+    pendingFinalizeRef.current = tracked;
+  }, []);
   const sharedTracksRef = useRef<SharedTrackEntry[]>(sharedTracks);
   sharedTracksRef.current = sharedTracks;
   const quickImportInputRef = useRef<HTMLInputElement | null>(null);
@@ -545,17 +583,15 @@ export default function App() {
     for (const cand of candidates) {
       const candTime = cand.updatedAt || 0;
       const bestTime = best.updatedAt || 0;
-      const candScore = projectRichnessScore(cand);
-      const bestScore = projectRichnessScore(best);
-
-      if (candTime > bestTime + 60_000) {
+      if (candTime > bestTime) {
         best = cand;
-      } else if (bestTime > candTime + 60_000) {
-        // keep best
-      } else if (candScore > bestScore) {
-        best = cand;
-      } else if (candScore === bestScore && candTime >= bestTime) {
-        if (candTime > bestTime || cand === fullFromDb || cand === activeProjectRef.current) {
+      } else if (candTime === bestTime) {
+        const candScore = projectRichnessScore(cand);
+        const bestScore = projectRichnessScore(best);
+        if (
+          candScore > bestScore ||
+          (candScore === bestScore && (cand === activeProjectRef.current || cand === fullFromDb))
+        ) {
           best = cand;
         }
       }
@@ -574,7 +610,7 @@ export default function App() {
         if (cancelled) return;
 
         const localProjects = loadVaultProjects();
-        const merged = mergeProjects(localProjects, dbProjects);
+        const merged = mergeLocalProjects(localProjects, dbProjects);
         setVaultProjects(merged);
 
         const preHydrateFp = getProjectFingerprint(activeProjectRef.current);
@@ -693,9 +729,17 @@ export default function App() {
     setStudioFocusRequest({ nonce: Date.now(), rackTab, trackId });
   }, []);
 
-  // Save & Save As: flush pending Stems state, persist full audio ArrayBuffers + project to InfinityProjectsDB + Vault + optional Cloud
+  // Save & Save As: flush pending recording/Stems state, persist full audio ArrayBuffers + project to InfinityProjectsDB + Vault + optional Cloud
   const persistProjectToVault = useCallback(
     async (projectName?: string, saveAsNewCopy = false) => {
+      // Wait for any in-flight recording finalization so the take just stopped is always saved
+      if (pendingFinalizeRef.current) {
+        try {
+          await pendingFinalizeRef.current;
+        } catch {
+          // ignore
+        }
+      }
       // Flush any debounced Stems fader/pitch/speed edits synchronously before reading ref
       try {
         stemBeforeSaveFlushRef.current?.();
@@ -728,12 +772,12 @@ export default function App() {
         { saveAsNewCopy: false }
       );
 
-      // Keep the full unstripped project winning unconditionally in memory
-      const nextVaultProjects = [
-        fullProjectToSave,
-        ...vaultProjectsRef.current.filter((p) => p.id !== fullProjectToSave.id),
-      ];
-      const mergedProjects = mergeProjects(localVaultList, nextVaultProjects);
+      // Keep the full unstripped saved project winning unconditionally in memory
+      const others = mergeLocalProjects(
+        localVaultList.filter((p) => p.id !== fullProjectToSave.id),
+        vaultProjectsRef.current.filter((p) => p.id !== fullProjectToSave.id)
+      );
+      const mergedProjects = [fullProjectToSave, ...others];
       setVaultProjects(mergedProjects);
 
       activeProjectRef.current = fullProjectToSave;
@@ -958,8 +1002,57 @@ export default function App() {
 
   const exportProjectAudioWav = useCallback(
     async (proj: StudioProject, preferMode?: 'studio' | 'stems') => {
-      const target = await resolveLatestProjectVersion(proj);
+      if (pendingFinalizeRef.current) {
+        try {
+          await pendingFinalizeRef.current;
+        } catch {
+          // ignore
+        }
+      }
+      try {
+        stemBeforeSaveFlushRef.current?.();
+      } catch {
+        // ignore
+      }
+
+      const target =
+        activeProjectRef.current.id === proj.id
+          ? activeProjectRef.current
+          : await resolveLatestProjectVersion(proj);
+
+      const neededIds = collectReferencedBlobIds(target);
+      const pendingWrites: Promise<boolean>[] = [];
+      for (const id of neededIds) {
+        const pending = pendingAudioWritesRef.current.get(id);
+        if (pending) pendingWrites.push(pending);
+      }
+      if (pendingWrites.length > 0) {
+        await Promise.allSettled(pendingWrites);
+      }
+
       await ensureProjectAudioHydrated(target);
+
+      const missingIds = Array.from(neededIds).filter((id) => !audioBufferMap.current.has(id));
+      const anyTrackSolo = target.tracks.some((tr) => tr.solo);
+      const micTracksWithClips = target.tracks.filter(
+        (tr) => tr.type === 'mic' && tr.clips.some((c) => Boolean(c.audioBlobId))
+      );
+      const silencedVocalTracks = micTracksWithClips.filter((tr) =>
+        anyTrackSolo ? !tr.solo : tr.muted
+      );
+
+      if (missingIds.length > 0) {
+        showVaultToast(
+          `⚠ Exporting WAV, but ${missingIds.length} audio/vocal file(s) are missing on this device.`
+        );
+      } else if (
+        micTracksWithClips.length > 0 &&
+        silencedVocalTracks.length === micTracksWithClips.length
+      ) {
+        showVaultToast(
+          '⚠ Vocal track is muted or excluded by Solo — unmute it to hear vocals in the exported WAV.'
+        );
+      }
 
       const stemBlobId = target.stemData?.audioBlobId;
       const stemBuf = stemBlobId ? audioBufferMap.current.get(stemBlobId) : undefined;
@@ -984,7 +1077,7 @@ export default function App() {
         'wav-export'
       );
     },
-    [ensureProjectAudioHydrated, resolveLatestProjectVersion]
+    [ensureProjectAudioHydrated, resolveLatestProjectVersion, showVaultToast]
   );
 
   const handleExportVaultProjectWav = useCallback(
@@ -1078,30 +1171,37 @@ export default function App() {
   );
 
   // Immediately persist recorded vocal takes (aud_*) to memory & InfinityProjectsDB
-  // and return true only when disk persistence actually succeeded.
+  // and track the write in pendingAudioWritesRef so Save / Export never races ahead of disk flush.
   const registerRecordedAudioBuffer = useCallback(
     async (blobId: string, name: string, buffer: AudioBuffer): Promise<boolean> => {
       audioBufferMap.current.set(blobId, buffer);
-      try {
-        const wavBlob = encodeAudioBufferToWav(buffer);
-        const ab = await wavBlob.arrayBuffer();
-        const rawCopy = ab.slice(0);
-        rawAudioBufferMap.current.set(blobId, {
-          arrayBuffer: rawCopy,
-          name: `${name}.wav`,
-          mimeType: 'audio/wav',
-        });
-        const ok = await saveAudioBufferToInfinityDB({
-          id: blobId,
-          arrayBuffer: rawCopy.slice(0),
-          name: `${name}.wav`,
-          mimeType: 'audio/wav',
-          updatedAt: Date.now(),
-        });
-        return ok;
-      } catch {
-        return false;
-      }
+      const writePromise = (async () => {
+        try {
+          const wavBlob = encodeAudioBufferToWav(buffer);
+          const ab = await wavBlob.arrayBuffer();
+          const rawCopy = ab.slice(0);
+          rawAudioBufferMap.current.set(blobId, {
+            arrayBuffer: rawCopy,
+            name: `${name}.wav`,
+            mimeType: 'audio/wav',
+          });
+          return await saveAudioBufferToInfinityDB({
+            id: blobId,
+            arrayBuffer: rawCopy.slice(0),
+            name: `${name}.wav`,
+            mimeType: 'audio/wav',
+            updatedAt: Date.now(),
+          });
+        } catch {
+          return false;
+        }
+      })().finally(() => {
+        if (pendingAudioWritesRef.current.get(blobId) === writePromise) {
+          pendingAudioWritesRef.current.delete(blobId);
+        }
+      });
+      pendingAudioWritesRef.current.set(blobId, writePromise);
+      return writePromise;
     },
     []
   );
@@ -1280,6 +1380,18 @@ export default function App() {
   const handleQuickExportMixdown = async () => {
     setIsExportingDrawer(true);
     try {
+      if (pendingFinalizeRef.current) {
+        try {
+          await pendingFinalizeRef.current;
+        } catch {
+          // ignore
+        }
+      }
+      try {
+        stemBeforeSaveFlushRef.current?.();
+      } catch {
+        // ignore
+      }
       await exportProjectAudioWav(
         activeProjectRef.current,
         activeMode === 'stems' ? 'stems' : activeMode === 'studio' ? 'studio' : undefined
@@ -1381,6 +1493,7 @@ export default function App() {
             onRegisterAudioFile={registerAudioFileToLibrary}
             onRegisterRecordedBuffer={registerRecordedAudioBuffer}
             onImmediatePersistSession={handleImmediatePersistSession}
+            onRegisterPendingFinalize={registerPendingFinalize}
             onExplodeTrackToStems={async (entry) => {
               const buf = await resolveSharedBuffer(entry);
               if (!buf) return;
@@ -1416,6 +1529,8 @@ export default function App() {
             onRegisterAudioFile={registerAudioFileToLibrary}
             onRegisterRecordedBuffer={registerRecordedAudioBuffer}
             onImmediatePersistSession={handleImmediatePersistSession}
+            onRegisterPendingFinalize={registerPendingFinalize}
+            onExportStemWav={() => exportProjectAudioWav(activeProjectRef.current, 'stems')}
             onRegisterBeforeSaveFlush={(fn) => {
               stemBeforeSaveFlushRef.current = fn;
             }}

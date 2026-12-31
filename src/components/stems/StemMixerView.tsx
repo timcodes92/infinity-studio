@@ -54,10 +54,16 @@ import {
   createSafeMediaRecorder,
   isMicStreamLive,
   listAudioInputs,
+  normalizeRecordedVocalBuffer,
   resolveBestRecordedBuffer,
   stopMediaRecorderSafely,
 } from '../../audio/micEngine';
-import { buildVocalFxChain, ensureAutoPitchWorklet, VocalChainController } from '../../audio/vocalFx';
+import {
+  buildVocalFxChain,
+  ensureAutoPitchWorklet,
+  renderOfflineVocalFx,
+  VocalChainController,
+} from '../../audio/vocalFx';
 import { encodeAudioBufferToWav, renderStemMixdown, triggerBlobDownload } from '../../audio/wavExporter';
 import { sendStudioNotification } from '../../utils/studioNotifications';
 import {
@@ -87,6 +93,8 @@ interface StemMixerViewProps {
   onRegisterAudioFile?: (file: File) => Promise<{ entry: SharedTrackEntry; buffer: AudioBuffer }>;
   onRegisterRecordedBuffer?: (blobId: string, name: string, buffer: AudioBuffer) => Promise<boolean>;
   onImmediatePersistSession?: (snapshot?: StudioProject) => void;
+  onRegisterPendingFinalize?: (promise: Promise<unknown>) => void;
+  onExportStemWav?: () => Promise<void>;
   onRegisterBeforeSaveFlush?: (fn: (() => void) | null) => void;
   onExplodeStemsToStudio?: (params: {
     sourceBuffer: AudioBuffer;
@@ -252,6 +260,8 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
   onRegisterAudioFile,
   onRegisterRecordedBuffer,
   onImmediatePersistSession,
+  onRegisterPendingFinalize,
+  onExportStemWav,
   onRegisterBeforeSaveFlush,
   onExplodeStemsToStudio,
 }) => {
@@ -290,7 +300,9 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
   const [playbackSpeed, setPlaybackSpeed] = useState(
     () => project.stemData.playbackSpeed ?? 1.0
   );
-  const [preservePitch, setPreservePitch] = useState(true);
+  const [preservePitch, setPreservePitch] = useState(
+    () => project.stemData.preservePitch !== false
+  );
 
   // A/B Section Looping
   const [loopA, setLoopA] = useState<number | null>(null);
@@ -381,6 +393,7 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
   const stemGraphRef = useRef<SixStemGraph | null>(null);
   const sourceNodeRef = useRef<AudioBufferSourceNode | null>(null);
   const overdubSourcesRef = useRef<AudioBufferSourceNode[]>([]);
+  const overdubExtraNodesRef = useRef<AudioNode[]>([]);
   const overdubGainRef = useRef<GainNode | null>(null);
   const currentSecRef = useRef(0);
   const isPlayingRef = useRef(false);
@@ -464,6 +477,7 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
       setStemSolo(nextSolo);
       setPitchSemitones(project.stemData.pitchSemitones ?? 0);
       setPlaybackSpeed(project.stemData.playbackSpeed ?? 1.0);
+      setPreservePitch(project.stemData.preservePitch !== false);
       setActivePreset(inferStemPreset(nextMute, nextSolo));
     }
   }, [project.id, project.stemData, inferStemPreset]);
@@ -482,6 +496,7 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
       stemSolo: stemSoloRef.current,
       pitchSemitones: pitchRef.current,
       playbackSpeed: speedRef.current,
+      preservePitch: preservePitchRef.current,
     };
     projectRef.current = { ...projectRef.current, stemData: nextStemData };
     onUpdateProject((prev) => ({
@@ -493,11 +508,12 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
         stemSolo: stemSoloRef.current,
         pitchSemitones: pitchRef.current,
         playbackSpeed: speedRef.current,
+        preservePitch: preservePitchRef.current,
       },
     }));
   }, [onUpdateProject]);
 
-  // Register synchronous flush so clicking Save ALWAYS captures latest Stems faders/pitch/speed
+  // Register synchronous flush so clicking Save ALWAYS captures latest Stems faders/pitch/speed/keep-key
   useEffect(() => {
     if (!onRegisterBeforeSaveFlush) return;
     onRegisterBeforeSaveFlush(flushStemSettingsSync);
@@ -506,7 +522,7 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
     };
   }, [flushStemSettingsSync, onRegisterBeforeSaveFlush]);
 
-  // Persist stem mixer splits, pitch, and speed into project state
+  // Persist stem mixer splits, pitch, speed, and keep-key into project state
   useEffect(() => {
     if (stemPersistTimerRef.current !== null) {
       window.clearTimeout(stemPersistTimerRef.current);
@@ -522,6 +538,7 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
           stemSolo,
           pitchSemitones,
           playbackSpeed,
+          preservePitch,
         },
       }));
     }, 180);
@@ -531,7 +548,7 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
         stemPersistTimerRef.current = null;
       }
     };
-  }, [stemVol, stemMute, stemSolo, pitchSemitones, playbackSpeed, onUpdateProject]);
+  }, [stemVol, stemMute, stemSolo, pitchSemitones, playbackSpeed, preservePitch, onUpdateProject]);
 
   const stopSource = useCallback(() => {
     if (sourceNodeRef.current) {
@@ -553,6 +570,16 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
         }
       }
       overdubSourcesRef.current = [];
+    }
+    if (overdubExtraNodesRef.current.length > 0) {
+      for (const n of overdubExtraNodesRef.current) {
+        try {
+          n.disconnect();
+        } catch {
+          // ignore
+        }
+      }
+      overdubExtraNodesRef.current = [];
     }
   }, []);
 
@@ -1006,46 +1033,62 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
       src.start(startCtxTime, clamped);
       sourceNodeRef.current = src;
 
-      // Schedule recorded mic vocal takes on top of the stems in real time
-      const micTrack = projectRef.current.tracks.find((t) => t.type === 'mic');
-      if (micTrack && !micTrack.muted && micTrack.clips.length > 0) {
+      // Schedule ALL audible recorded mic vocal tracks on top of the stems in real time
+      const micTracks = projectRef.current.tracks.filter(
+        (t) => t.type === 'mic' && t.clips.length > 0
+      );
+      const anyMicSolo = micTracks.some((t) => t.solo);
+      const audibleMicTracks = micTracks.filter((t) => (anyMicSolo ? t.solo : !t.muted));
+      if (audibleMicTracks.length > 0) {
         if (!overdubGainRef.current) {
           const og = ctx.createGain();
           og.connect(audioHub.getMasterInput());
           overdubGainRef.current = og;
         }
-        overdubGainRef.current.gain.setValueAtTime(
-          micTrack.volume * CHANNEL_HEADROOM_GAIN,
-          ctx.currentTime
-        );
+        overdubGainRef.current.gain.setValueAtTime(1.0, ctx.currentTime);
         const speed = Math.max(0.5, speedRef.current);
-        for (const clip of micTrack.clips) {
-          if (!clip.audioBlobId) continue;
-          const vBuf = audioBufferMap.current.get(clip.audioBlobId);
-          if (!vBuf || vBuf.duration <= 0.02) continue;
-          const clipDur = clip.durationSec > 0 ? clip.durationSec : vBuf.duration;
-          const clipEnd = clip.startSec + clipDur;
-          if (clipEnd <= clamped) continue;
-
-          const vSrc = ctx.createBufferSource();
-          vSrc.buffer = vBuf;
-          vSrc.playbackRate.value = speed;
-          vSrc.connect(overdubGainRef.current);
-          globalAudio.registerSource('stems', vSrc);
-
-          const maxBufOffset = Math.max(0, vBuf.duration - 0.015);
-          if (clamped <= clip.startSec) {
-            const delaySec = (clip.startSec - clamped) / speed;
-            const playOffset = Math.max(0, Math.min(maxBufOffset, clip.offsetSec));
-            const playDur = Math.max(0.01, Math.min(clipDur, vBuf.duration - playOffset));
-            vSrc.start(startCtxTime + delaySec, playOffset, playDur);
+        for (const micTrack of audibleMicTracks) {
+          const trGain = ctx.createGain();
+          trGain.gain.setValueAtTime(micTrack.volume * CHANNEL_HEADROOM_GAIN, ctx.currentTime);
+          if (Math.abs(micTrack.pan || 0) >= 0.005) {
+            const panNode = ctx.createStereoPanner();
+            panNode.pan.setValueAtTime(micTrack.pan, ctx.currentTime);
+            trGain.connect(panNode);
+            panNode.connect(overdubGainRef.current);
+            overdubExtraNodesRef.current.push(panNode);
           } else {
-            const passed = clamped - clip.startSec;
-            const playOffset = Math.max(0, Math.min(maxBufOffset, clip.offsetSec + passed));
-            const remaining = Math.max(0.01, Math.min(clipDur - passed, vBuf.duration - playOffset));
-            vSrc.start(startCtxTime, playOffset, remaining);
+            trGain.connect(overdubGainRef.current);
           }
-          overdubSourcesRef.current.push(vSrc);
+          overdubExtraNodesRef.current.push(trGain);
+
+          for (const clip of micTrack.clips) {
+            if (!clip.audioBlobId) continue;
+            const vBuf = audioBufferMap.current.get(clip.audioBlobId);
+            if (!vBuf || vBuf.duration <= 0.02) continue;
+            const clipDur = clip.durationSec > 0 ? clip.durationSec : vBuf.duration;
+            const clipEnd = clip.startSec + clipDur;
+            if (clipEnd <= clamped) continue;
+
+            const vSrc = ctx.createBufferSource();
+            vSrc.buffer = vBuf;
+            vSrc.playbackRate.value = speed;
+            vSrc.connect(trGain);
+            globalAudio.registerSource('stems', vSrc);
+
+            const maxBufOffset = Math.max(0, vBuf.duration - 0.015);
+            if (clamped <= clip.startSec) {
+              const delaySec = (clip.startSec - clamped) / speed;
+              const playOffset = Math.max(0, Math.min(maxBufOffset, clip.offsetSec));
+              const playDur = Math.max(0.01, Math.min(clipDur, vBuf.duration - playOffset));
+              vSrc.start(startCtxTime + delaySec, playOffset, playDur);
+            } else {
+              const passed = clamped - clip.startSec;
+              const playOffset = Math.max(0, Math.min(maxBufOffset, clip.offsetSec + passed));
+              const remaining = Math.max(0.01, Math.min(clipDur - passed, vBuf.duration - playOffset));
+              vSrc.start(startCtxTime, playOffset, remaining);
+            }
+            overdubSourcesRef.current.push(vSrc);
+          }
         }
       }
     },
@@ -1373,114 +1416,131 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
     isRecordingRef.current = false;
     setIsRecording(false);
 
-    const rawMr = rawMicRecorderRef.current;
-    rawMicRecorderRef.current = null;
-    const fxMr = mediaRecorderRef.current;
-    mediaRecorderRef.current = null;
-    await Promise.all([stopMediaRecorderSafely(rawMr), stopMediaRecorderSafely(fxMr)]);
+    const finalizePromise = (async () => {
+      const rawMr = rawMicRecorderRef.current;
+      rawMicRecorderRef.current = null;
+      const fxMr = mediaRecorderRef.current;
+      mediaRecorderRef.current = null;
+      await Promise.all([stopMediaRecorderSafely(rawMr), stopMediaRecorderSafely(fxMr)]);
 
-    const chunks = recordedChunksRef.current;
-    recordedChunksRef.current = [];
-    const fxBlobs = mediaRecBlobsRef.current;
-    mediaRecBlobsRef.current = [];
-    const rawMicBlobs = rawMicBlobsRef.current;
-    rawMicBlobsRef.current = [];
+      const chunks = recordedChunksRef.current;
+      recordedChunksRef.current = [];
+      const fxBlobs = mediaRecBlobsRef.current;
+      mediaRecBlobsRef.current = [];
+      const rawMicBlobs = rawMicBlobsRef.current;
+      rawMicBlobsRef.current = [];
 
-    const ctx = await audioHub.forceResumeContext();
-    const { buffer: audioBuf, usedRawFallback } = await resolveBestRecordedBuffer({
-      ctx,
-      rawMicBlobs,
-      pcmChunks: chunks,
-      fxBlobs,
-    });
+      const ctx = await audioHub.forceResumeContext();
+      const { buffer: rawResolvedBuf, usedRawFallback } = await resolveBestRecordedBuffer({
+        ctx,
+        rawMicBlobs,
+        pcmChunks: chunks,
+        fxBlobs,
+      });
 
-    if (!audioBuf || audioBuf.length < 256) {
-      setRecordFeedback(
-        'No mic signal captured — check Mic Source (try built-in mic with EarPods) and sing/speak while Rec is active.'
-      );
-      window.setTimeout(() => setRecordFeedback(null), 4500);
-      return;
-    }
-
-    let targetTrack =
-      projectRef.current.tracks.find((t) => t.armed && t.type === 'mic') ||
-      projectRef.current.tracks.find((t) => t.type === 'mic');
-
-    let addedNewTrack = false;
-    if (!targetTrack) {
-      const freshMic = createTrack('mic', projectRef.current.tracks.length, 'Lead Vocals');
-      freshMic.armed = true;
-      targetTrack = freshMic;
-      addedNewTrack = true;
-    }
-
-    const blobId = makeId('aud');
-    audioBufferMap.current.set(blobId, audioBuf);
-    const takeName = `Vocal Take ${targetTrack.clips.length + 1} (Stems)`;
-    let savedToDisk = true;
-    if (onRegisterRecordedBuffer) {
-      savedToDisk = await onRegisterRecordedBuffer(blobId, takeName, audioBuf);
-    }
-
-    const clip: AudioClip = {
-      id: makeId('clp'),
-      name: takeName,
-      startSec: Math.max(0, recordStartSecRef.current),
-      offsetSec: 0,
-      durationSec: audioBuf.duration,
-      sourceDurationSec: audioBuf.duration,
-      audioBlobId: blobId,
-      peaks: computeWaveformPeaks(audioBuf, 480),
-    };
-
-    const nextTracks = addedNewTrack
-      ? [
-          ...projectRef.current.tracks.map((t) => ({ ...t, armed: false })),
-          { ...targetTrack, clips: [...targetTrack.clips, clip] },
-        ]
-      : projectRef.current.tracks.map((t) =>
-          t.id === targetTrack!.id ? { ...t, muted: false, clips: [...t.clips, clip] } : t
+      if (!rawResolvedBuf || rawResolvedBuf.length < 256) {
+        setRecordFeedback(
+          'No mic signal captured — check Mic Source (try built-in mic with EarPods) and sing/speak while Rec is active.'
         );
-    const nextProj = { ...projectRef.current, tracks: nextTracks, updatedAt: Date.now() };
-    projectRef.current = nextProj;
+        window.setTimeout(() => setRecordFeedback(null), 4500);
+        return;
+      }
 
-    onUpdateProject((prev) => {
-      const existing =
-        prev.tracks.find((t) => t.id === targetTrack!.id) ||
-        prev.tracks.find((t) => t.type === 'mic');
-      if (!existing) {
-        const fresh = { ...targetTrack!, clips: [clip] };
+      let targetTrack =
+        projectRef.current.tracks.find((t) => t.armed && t.type === 'mic') ||
+        projectRef.current.tracks.find((t) => t.type === 'mic');
+
+      let addedNewTrack = false;
+      if (!targetTrack) {
+        const freshMic = createTrack('mic', projectRef.current.tracks.length, 'Lead Vocals');
+        freshMic.armed = true;
+        targetTrack = freshMic;
+        addedNewTrack = true;
+      }
+
+      let audioBuf = rawResolvedBuf;
+      let bakedFxOnFallback = false;
+      if (usedRawFallback && targetTrack.vocalFx && targetTrack.vocalFx !== 'studio-clean') {
+        const fxRendered = await renderOfflineVocalFx(rawResolvedBuf, targetTrack.vocalFx);
+        audioBuf = normalizeRecordedVocalBuffer(ctx, fxRendered);
+        bakedFxOnFallback = fxRendered !== rawResolvedBuf;
+      }
+
+      const blobId = makeId('aud');
+      audioBufferMap.current.set(blobId, audioBuf);
+      const takeName = `Vocal Take ${targetTrack.clips.length + 1} (Stems)`;
+      const clip: AudioClip = {
+        id: makeId('clp'),
+        name: takeName,
+        startSec: Math.max(0, recordStartSecRef.current),
+        offsetSec: 0,
+        durationSec: audioBuf.duration,
+        sourceDurationSec: audioBuf.duration,
+        audioBlobId: blobId,
+        peaks: computeWaveformPeaks(audioBuf, 480),
+      };
+
+      const nextTracks = addedNewTrack
+        ? [
+            ...projectRef.current.tracks.map((t) => ({ ...t, armed: false })),
+            { ...targetTrack, clips: [...targetTrack.clips, clip] },
+          ]
+        : projectRef.current.tracks.map((t) =>
+            t.id === targetTrack!.id ? { ...t, muted: false, clips: [...t.clips, clip] } : t
+          );
+      const nextProj = { ...projectRef.current, tracks: nextTracks, updatedAt: Date.now() };
+      projectRef.current = nextProj;
+
+      onUpdateProject((prev) => {
+        const existing =
+          prev.tracks.find((t) => t.id === targetTrack!.id) ||
+          prev.tracks.find((t) => t.type === 'mic');
+        if (!existing) {
+          const fresh = { ...targetTrack!, clips: [clip] };
+          return {
+            ...prev,
+            tracks: [...prev.tracks.map((t) => ({ ...t, armed: false })), fresh],
+          };
+        }
         return {
           ...prev,
-          tracks: [...prev.tracks.map((t) => ({ ...t, armed: false })), fresh],
+          tracks: prev.tracks.map((t) =>
+            t.id === existing.id ? { ...t, muted: false, clips: [...t.clips, clip] } : t
+          ),
         };
-      }
-      return {
-        ...prev,
-        tracks: prev.tracks.map((t) =>
-          t.id === existing.id ? { ...t, muted: false, clips: [...t.clips, clip] } : t
-        ),
-      };
-    });
-    // Persist recording metadata immediately to IndexedDB & snapshot so take is never lost
-    onImmediatePersistSession?.(nextProj);
+      });
+      // Persist recording metadata immediately to IndexedDB & snapshot so take is never lost
+      onImmediatePersistSession?.(nextProj);
 
-    setMicError(null);
-    if (!savedToDisk) {
-      setRecordFeedback(`⚠ ${takeName} captured in session, but storage was full — click Export .WAV to keep it safe.`);
-    } else if (usedRawFallback) {
-      setRecordFeedback(`✓ ${takeName} saved cleanly (direct mic backup) to "${targetTrack.name}".`);
-    } else {
-      setRecordFeedback(
-        `✓ ${takeName} recorded and saved to "${targetTrack.name}" (ready in Stems & Studio).`
-      );
-    }
-    window.setTimeout(() => setRecordFeedback(null), 4500);
-    // Release mic hardware when not monitoring so Bluetooth EarPods immediately return to stereo A2DP!
-    if (!micMonitorRef.current) {
-      disableMic();
-    }
-  }, [audioBufferMap, disableMic, onImmediatePersistSession, onRegisterRecordedBuffer, onUpdateProject]);
+      let savedToDisk = true;
+      if (onRegisterRecordedBuffer) {
+        savedToDisk = await onRegisterRecordedBuffer(blobId, takeName, audioBuf);
+      }
+
+      setMicError(null);
+      if (!savedToDisk) {
+        setRecordFeedback(`⚠ ${takeName} captured in session, but storage was full — click Export .WAV to keep it safe.`);
+      } else if (usedRawFallback) {
+        setRecordFeedback(
+          bakedFxOnFallback
+            ? `✓ ${takeName} saved with Vocal FX (direct mic backup) to "${targetTrack.name}".`
+            : `✓ ${takeName} saved cleanly (direct mic backup) to "${targetTrack.name}".`
+        );
+      } else {
+        setRecordFeedback(
+          `✓ ${takeName} recorded and saved to "${targetTrack.name}" (ready in Stems & Studio).`
+        );
+      }
+      window.setTimeout(() => setRecordFeedback(null), 4500);
+      // Release mic hardware when not monitoring so Bluetooth EarPods immediately return to stereo A2DP!
+      if (!micMonitorRef.current) {
+        disableMic();
+      }
+    })();
+
+    onRegisterPendingFinalize?.(finalizePromise);
+    await finalizePromise;
+  }, [audioBufferMap, disableMic, onImmediatePersistSession, onRegisterPendingFinalize, onRegisterRecordedBuffer, onUpdateProject]);
 
   finalizeRecordingRef.current = finalizeRecording;
 
@@ -1939,21 +1999,28 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
   );
 
   const handleExportCurrentStemMix = async () => {
+    flushStemSettingsSync();
+    if (onExportStemWav) {
+      await onExportStemWav();
+      return;
+    }
     if (!audioBuffer) return;
+    const latest = projectRef.current;
     const snapshot: StudioProject = {
-      ...project,
+      ...latest,
       stemData: {
-        ...project.stemData,
-        stemVol,
-        stemMute,
-        stemSolo,
-        pitchSemitones,
-        playbackSpeed,
+        ...latest.stemData,
+        stemVol: stemVolRef.current,
+        stemMute: stemMuteRef.current,
+        stemSolo: stemSoloRef.current,
+        pitchSemitones: pitchRef.current,
+        playbackSpeed: speedRef.current,
+        preservePitch: preservePitchRef.current,
       },
     };
     const rendered = await renderStemMixdown(snapshot, audioBuffer, audioBufferMap.current);
     const wav = encodeAudioBufferToWav(rendered);
-    const safe = (project.stemData.trackName || project.name || 'infinity-stems').replace(/[^a-z0-9-_]+/gi, '_');
+    const safe = (snapshot.stemData.trackName || snapshot.name || 'infinity-stems').replace(/[^a-z0-9-_]+/gi, '_');
     triggerBlobDownload(wav, `${safe}_stems_mastered.wav`);
     void sendStudioNotification(
       'Export Complete',

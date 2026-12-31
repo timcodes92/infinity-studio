@@ -129,6 +129,7 @@ export interface StemMixerData {
   stemSolo?: Record<SixStemKey, boolean>;
   pitchSemitones?: number;
   playbackSpeed?: number;
+  preservePitch?: boolean;
 }
 
 export interface SharedTrackEntry {

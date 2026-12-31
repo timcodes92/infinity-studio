@@ -164,8 +164,9 @@ export async function renderProjectMixdown(
           src.buffer = buf;
           src.connect(trackGain);
           const maxBufOffset = Math.max(0, buf.duration - 0.015);
-          const playOffset = Math.max(0, Math.min(maxBufOffset, clip.offsetSec));
-          const playDur = Math.max(0.01, Math.min(clip.durationSec, buf.duration - playOffset));
+          const playOffset = Math.max(0, Math.min(maxBufOffset, clip.offsetSec || 0));
+          const requestedDur = clip.durationSec > 0 ? clip.durationSec : buf.duration;
+          const playDur = Math.max(0.01, Math.min(requestedDur, buf.duration - playOffset));
           src.start(Math.max(0, clip.startSec), playOffset, playDur);
         }
       }
@@ -268,6 +269,77 @@ export async function renderBeatMakerWav(
   return offline.startRendering();
 }
 
+/**
+ * High-quality offline granular pitch shifter matching the live GranularPitchProcessor
+ * (3584-sample complementary Hann window + Catmull-Rom 4-point cubic interpolation)
+ * so exported Stems WAVs match live Pitch & Keep Key settings identically.
+ */
+function pitchShiftAudioBuffer(
+  ctx: BaseAudioContext,
+  sourceBuffer: AudioBuffer,
+  semitones: number
+): AudioBuffer {
+  if (!Number.isFinite(semitones) || Math.abs(semitones) < 0.04) return sourceBuffer;
+  const clampedSemi = Math.max(-12, Math.min(12, semitones));
+  const sr = sourceBuffer.sampleRate;
+  const len = sourceBuffer.length;
+  const out = ctx.createBuffer(2, len, sr);
+  const inL = sourceBuffer.getChannelData(0);
+  const inR = sourceBuffer.numberOfChannels > 1 ? sourceBuffer.getChannelData(1) : inL;
+  const outL = out.getChannelData(0);
+  const outR = out.getChannelData(1);
+
+  const bufSize = 16384;
+  const ringL = new Float32Array(bufSize);
+  const ringR = new Float32Array(bufSize);
+  const grainSize = 3584;
+  const baseDelay = 96;
+  const grainSec = grainSize / sr;
+  const ratio = Math.pow(2, clampedSemi / 12);
+  const freqShift = (1 - ratio) / grainSec;
+
+  const readCubic = (ring: Float32Array, writeIdx: number, delaySamples: number): number => {
+    let idx = writeIdx - delaySamples;
+    while (idx < 0) idx += bufSize;
+    idx %= bufSize;
+    const i1 = Math.floor(idx);
+    const frac = idx - i1;
+    const i0 = (i1 - 1 + bufSize) % bufSize;
+    const i2 = (i1 + 1) % bufSize;
+    const i3 = (i1 + 2) % bufSize;
+    const y0 = ring[i0];
+    const y1 = ring[i1];
+    const y2 = ring[i2];
+    const y3 = ring[i3];
+    const c1 = 0.5 * (y2 - y0);
+    const c2 = y0 - 2.5 * y1 + 2 * y2 - 0.5 * y3;
+    const c3 = 0.5 * (y3 - y0) + 1.5 * (y1 - y2);
+    return ((c3 * frac + c2) * frac + c1) * frac + y1;
+  };
+
+  let writeIdx = 0;
+  let phase0 = 0;
+  for (let i = 0; i < len; i++) {
+    ringL[writeIdx] = inL[i];
+    ringR[writeIdx] = inR[i];
+    writeIdx = (writeIdx + 1) % bufSize;
+
+    phase0 += freqShift / sr;
+    if (phase0 >= 1) phase0 -= Math.floor(phase0);
+    if (phase0 < 0) phase0 += Math.ceil(-phase0);
+    const phase1 = (phase0 + 0.5) % 1;
+
+    const d0 = phase0 * grainSize + baseDelay;
+    const d1 = phase1 * grainSize + baseDelay;
+    const w0 = 0.5 * (1 - Math.cos(2 * Math.PI * phase0));
+    const w1 = 1 - w0;
+
+    outL[i] = readCubic(ringL, writeIdx, d0) * w0 + readCubic(ringL, writeIdx, d1) * w1;
+    outR[i] = readCubic(ringR, writeIdx, d0) * w0 + readCubic(ringR, writeIdx, d1) * w1;
+  }
+  return out;
+}
+
 export async function renderStemMixdown(
   project: StudioProject,
   sourceBuffer: AudioBuffer,
@@ -275,11 +347,22 @@ export async function renderStemMixdown(
 ): Promise<AudioBuffer> {
   const sampleRate = sourceBuffer.sampleRate || 44100;
   const speed = Math.max(0.5, Math.min(1.5, project.stemData.playbackSpeed ?? 1));
+  const preservePitch = project.stemData.preservePitch !== false;
+  const speedComp = preservePitch && Math.abs(speed - 1) > 0.01 ? -12 * Math.log2(speed) : 0;
+  const effectiveShift = Math.max(
+    -12,
+    Math.min(12, (project.stemData.pitchSemitones ?? 0) + speedComp)
+  );
+
   let maxEndSec = sourceBuffer.duration / speed;
 
-  const micTracks = audioBufferMap
-    ? project.tracks.filter((tr) => tr.type === 'mic' && !tr.muted && tr.clips.length > 0)
+  const allMicTracks = audioBufferMap
+    ? project.tracks.filter((tr) => tr.type === 'mic' && tr.clips.some((c) => Boolean(c.audioBlobId)))
     : [];
+  const anyMicSolo = allMicTracks.some((tr) => tr.solo);
+  const micTracks = anyMicSolo
+    ? allMicTracks.filter((tr) => tr.solo)
+    : allMicTracks.filter((tr) => !tr.muted);
 
   if (audioBufferMap) {
     micTracks.forEach((tr) => {
@@ -297,9 +380,15 @@ export async function renderStemMixdown(
   const totalSec = Math.min(600, maxEndSec + 0.5);
   const offline = new OfflineAudioContext(2, Math.ceil(totalSec * sampleRate), sampleRate);
 
+  const pitchedSource = pitchShiftAudioBuffer(offline, sourceBuffer, effectiveShift);
+
   const graph = buildSixStemGraph(offline, null);
   const headroomGain = offline.createGain();
-  headroomGain.gain.value = SINGLE_SONG_UNITY_GAIN;
+  // Leave slight headroom when mixing vocals over full-volume songs so vocals always cut through cleanly
+  const hasAudibleVocals = micTracks.some((tr) =>
+    tr.clips.some((c) => Boolean(c.audioBlobId && audioBufferMap?.has(c.audioBlobId)))
+  );
+  headroomGain.gain.value = hasAudibleVocals ? CHANNEL_HEADROOM_GAIN : SINGLE_SONG_UNITY_GAIN;
   const mastering = buildMasteringChain(offline, project.mastering);
 
   const stemIds: SixStemId[] = ['vocals', 'bass', 'drums', 'melody', 'percussion', 'backing'];
@@ -325,7 +414,7 @@ export async function renderStemMixdown(
   graph.setStemLevels(effective);
 
   const src = offline.createBufferSource();
-  src.buffer = sourceBuffer;
+  src.buffer = pitchedSource;
   src.playbackRate.value = speed;
 
   src.connect(graph.input);
@@ -339,7 +428,14 @@ export async function renderStemMixdown(
     micTracks.forEach((tr) => {
       const vocalGain = offline.createGain();
       vocalGain.gain.value = tr.volume * CHANNEL_HEADROOM_GAIN;
-      vocalGain.connect(mastering.input);
+      if (Math.abs(tr.pan || 0) >= 0.005) {
+        const vocalPan = offline.createStereoPanner();
+        vocalPan.pan.value = Math.max(-1, Math.min(1, tr.pan || 0));
+        vocalGain.connect(vocalPan);
+        vocalPan.connect(mastering.input);
+      } else {
+        vocalGain.connect(mastering.input);
+      }
 
       tr.clips.forEach((clip) => {
         if (!clip.audioBlobId) return;
@@ -350,8 +446,9 @@ export async function renderStemMixdown(
         vSrc.playbackRate.value = speed;
         vSrc.connect(vocalGain);
         const maxBufOffset = Math.max(0, buf.duration - 0.015);
-        const playOffset = Math.max(0, Math.min(maxBufOffset, clip.offsetSec));
-        const playDur = Math.max(0.01, Math.min(clip.durationSec || buf.duration, buf.duration - playOffset));
+        const playOffset = Math.max(0, Math.min(maxBufOffset, clip.offsetSec || 0));
+        const requestedDur = clip.durationSec > 0 ? clip.durationSec : buf.duration;
+        const playDur = Math.max(0.01, Math.min(requestedDur, buf.duration - playOffset));
         vSrc.start(Math.max(0, clip.startSec) / speed, playOffset, playDur);
       });
     });
