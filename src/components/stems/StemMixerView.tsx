@@ -75,6 +75,7 @@ import {
 } from '../../types/studio';
 import { MasterEqLimiterBar } from '../MasterEqLimiterBar';
 import { ProUnlockedBadge } from '../ProUnlockedBadge';
+import { SavedRecordingItem, SavedRecordingsPanel } from '../SavedRecordingsPanel';
 import { WaveformCanvas } from '../WaveformCanvas';
 
 interface StemMixerViewProps {
@@ -95,6 +96,11 @@ interface StemMixerViewProps {
   onImmediatePersistSession?: (snapshot?: StudioProject) => void;
   onRegisterPendingFinalize?: (promise: Promise<unknown>) => void;
   onExportStemWav?: () => Promise<void>;
+  savedRecordings?: SavedRecordingItem[];
+  playingRecordingId?: string | null;
+  onTogglePlayRecording?: (item: SavedRecordingItem) => void;
+  onDownloadRecordingWav?: (item: SavedRecordingItem) => void;
+  onDeleteRecording?: (item: SavedRecordingItem) => void;
   onRegisterBeforeSaveFlush?: (fn: (() => void) | null) => void;
   onExplodeStemsToStudio?: (params: {
     sourceBuffer: AudioBuffer;
@@ -262,6 +268,11 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
   onImmediatePersistSession,
   onRegisterPendingFinalize,
   onExportStemWav,
+  savedRecordings = [],
+  playingRecordingId = null,
+  onTogglePlayRecording,
+  onDownloadRecordingWav,
+  onDeleteRecording,
   onRegisterBeforeSaveFlush,
   onExplodeStemsToStudio,
 }) => {
@@ -2699,6 +2710,20 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
             </div>
           );
         })()}
+
+        {onTogglePlayRecording &&
+          onDownloadRecordingWav &&
+          onDeleteRecording && (
+            <SavedRecordingsPanel
+              compact
+              title="Saved Vocal Recordings"
+              recordings={savedRecordings}
+              playingBlobId={playingRecordingId}
+              onTogglePlay={onTogglePlayRecording}
+              onDownloadWav={onDownloadRecordingWav}
+              onDelete={onDeleteRecording}
+            />
+          )}
       </div>
 
       {/* Real-Time Bass Boost (110Hz) & Master Limiter Strip */}

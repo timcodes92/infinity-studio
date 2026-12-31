@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { audioHub, createDefaultMastering, isLegacyDefaultMastering } from './audio/audioContext';
 import { createStarterProject, createTrack, makeId } from './audio/defaultProject';
 import { globalAudio, PlaybackOwner } from './audio/globalAudioManager';
@@ -19,6 +19,8 @@ import { GlobalMiniPlayer } from './components/GlobalMiniPlayer';
 import { Header } from './components/Header';
 import { MobileBottomNav } from './components/MobileBottomNav';
 import { ProjectsView } from './components/ProjectsView';
+import { RecordingsModal } from './components/RecordingsModal';
+import { SavedRecordingItem } from './components/SavedRecordingsPanel';
 import { SaveProjectModal } from './components/SaveProjectModal';
 import { SearchModal, StudioRackTarget } from './components/SearchModal';
 import { SharedTrackLibraryBar } from './components/SharedTrackLibraryBar';
@@ -34,10 +36,13 @@ import {
   saveCloudProject,
 } from './storage/cloudProjects';
 import {
+  deleteAudioBufferFromInfinityDB,
   deleteProjectFromInfinityDB,
+  listAllRecordedAudioFromInfinityDB,
   loadAllProjectsFromInfinityDB,
   loadAudioBufferFromInfinityDB,
   loadSingleProjectFromInfinityDB,
+  PersistedAudioMetadata,
   pruneUnusedAudioBuffersInInfinityDB,
   purgeLegacyIndexedDB,
   renameProjectInInfinityDB,
@@ -257,6 +262,10 @@ export default function App() {
   );
   const justSavedTimerRef = useRef<number | null>(null);
   const [vaultToast, setVaultToast] = useState<string | null>(null);
+  const [recordingsModalOpen, setRecordingsModalOpen] = useState(false);
+  const [persistedRecordings, setPersistedRecordings] = useState<PersistedAudioMetadata[]>([]);
+  const [playingRecordingId, setPlayingRecordingId] = useState<string | null>(null);
+  const recordingPreviewSrcRef = useRef<AudioBufferSourceNode | null>(null);
 
   const audioBufferMap = useRef<Map<string, AudioBuffer>>(new Map());
   const rawAudioBufferMap = useRef<Map<string, RawAudioEntry>>(new Map());
@@ -608,6 +617,11 @@ export default function App() {
       try {
         const dbProjects = await loadAllProjectsFromInfinityDB();
         if (cancelled) return;
+
+        const storedRecs = await listAllRecordedAudioFromInfinityDB();
+        if (!cancelled) {
+          setPersistedRecordings(storedRecs);
+        }
 
         const localProjects = loadVaultProjects();
         const merged = mergeLocalProjects(localProjects, dbProjects);
@@ -984,6 +998,11 @@ export default function App() {
         for (const t of sharedTracksRef.current) {
           keepIds.add(t.id);
         }
+        // Keep all explicitly saved vocal recordings (aud_*) safe in Saved Recordings
+        // until the user chooses to delete a recording directly.
+        for (const rec of persistedRecordings) {
+          keepIds.add(rec.id);
+        }
         for (const p of nextList) {
           for (const blobId of collectReferencedBlobIds(p)) {
             keepIds.add(blobId);
@@ -997,7 +1016,7 @@ export default function App() {
       }
       showVaultToast('Project deleted.');
     },
-    [profileReady, showVaultToast, user]
+    [persistedRecordings, profileReady, showVaultToast, user]
   );
 
   const exportProjectAudioWav = useCallback(
@@ -1185,13 +1204,26 @@ export default function App() {
             name: `${name}.wav`,
             mimeType: 'audio/wav',
           });
-          return await saveAudioBufferToInfinityDB({
+          const ok = await saveAudioBufferToInfinityDB({
             id: blobId,
             arrayBuffer: rawCopy.slice(0),
             name: `${name}.wav`,
             mimeType: 'audio/wav',
             updatedAt: Date.now(),
           });
+          if (ok) {
+            setPersistedRecordings((prev) => [
+              {
+                id: blobId,
+                name: `${name}.wav`,
+                mimeType: 'audio/wav',
+                updatedAt: Date.now(),
+                byteLength: rawCopy.byteLength,
+              },
+              ...prev.filter((r) => r.id !== blobId),
+            ]);
+          }
+          return ok;
         } catch {
           return false;
         }
@@ -1377,6 +1409,228 @@ export default function App() {
     }
   };
 
+  const stopRecordingPreview = useCallback(() => {
+    if (recordingPreviewSrcRef.current) {
+      try {
+        recordingPreviewSrcRef.current.onended = null;
+        recordingPreviewSrcRef.current.stop();
+        recordingPreviewSrcRef.current.disconnect();
+      } catch {
+        // ignore
+      }
+      recordingPreviewSrcRef.current = null;
+    }
+    setPlayingRecordingId(null);
+  }, []);
+
+  const resolveRecordingBuffer = useCallback(async (blobId: string): Promise<AudioBuffer | null> => {
+    const cached = audioBufferMap.current.get(blobId);
+    if (cached) return cached;
+    const ctx = audioHub.getContext();
+    const raw = rawAudioBufferMap.current.get(blobId);
+    if (raw) {
+      try {
+        const decoded = await ctx.decodeAudioData(raw.arrayBuffer.slice(0));
+        audioBufferMap.current.set(blobId, decoded);
+        return decoded;
+      } catch {
+        // fall through
+      }
+    }
+    const rec = await loadAudioBufferFromInfinityDB(blobId);
+    if (!rec) return null;
+    try {
+      rawAudioBufferMap.current.set(blobId, {
+        arrayBuffer: rec.arrayBuffer.slice(0),
+        name: rec.name,
+        mimeType: rec.mimeType,
+      });
+      const decoded = await ctx.decodeAudioData(rec.arrayBuffer.slice(0));
+      audioBufferMap.current.set(blobId, decoded);
+      return decoded;
+    } catch {
+      return null;
+    }
+  }, []);
+
+  const savedRecordings = useMemo<SavedRecordingItem[]>(() => {
+    const byId = new Map<string, SavedRecordingItem>();
+
+    // Index all mic clips across active + vault projects so names & durations are always accurate
+    const allProjects = [
+      activeProject,
+      ...vaultProjects.filter((p) => p.id !== activeProject.id),
+    ];
+    for (const proj of allProjects) {
+      for (const tr of proj.tracks || []) {
+        if (tr.type !== 'mic') continue;
+        for (const clip of tr.clips || []) {
+          if (!clip.audioBlobId) continue;
+          if (!byId.has(clip.audioBlobId)) {
+            byId.set(clip.audioBlobId, {
+              blobId: clip.audioBlobId,
+              name: clip.name || 'Vocal Take',
+              durationSec: clip.durationSec || clip.sourceDurationSec,
+              updatedAt: proj.updatedAt || 0,
+              projectName: proj.name,
+              trackName: tr.name,
+            });
+          }
+        }
+      }
+    }
+
+    // Merge persisted aud_* records from InfinityProjectsDB so no recording is ever hidden
+    for (const rec of persistedRecordings) {
+      const existing = byId.get(rec.id);
+      const cleanName = rec.name.replace(/\.wav$/i, '');
+      const cachedBuf = audioBufferMap.current.get(rec.id);
+      if (existing) {
+        existing.updatedAt = Math.max(existing.updatedAt, rec.updatedAt);
+        existing.byteLength = rec.byteLength;
+        if (!existing.durationSec && cachedBuf) existing.durationSec = cachedBuf.duration;
+      } else {
+        byId.set(rec.id, {
+          blobId: rec.id,
+          name: cleanName || 'Vocal Take',
+          durationSec: cachedBuf?.duration,
+          updatedAt: rec.updatedAt,
+          byteLength: rec.byteLength,
+        });
+      }
+    }
+
+    return Array.from(byId.values()).sort((a, b) => b.updatedAt - a.updatedAt);
+  }, [activeProject, persistedRecordings, vaultProjects]);
+
+  const handleTogglePlayRecording = useCallback(
+    async (item: SavedRecordingItem) => {
+      if (playingRecordingId === item.blobId) {
+        stopRecordingPreview();
+        return;
+      }
+      stopRecordingPreview();
+      globalAudio.stopAll();
+      const buf = await resolveRecordingBuffer(item.blobId);
+      if (!buf) {
+        showVaultToast(`Could not load audio for "${item.name}" on this device.`);
+        return;
+      }
+      const ctx = await audioHub.forceResumeContext();
+      const src = ctx.createBufferSource();
+      src.buffer = buf;
+      src.connect(ctx.destination);
+      src.onended = () => {
+        if (recordingPreviewSrcRef.current === src) {
+          recordingPreviewSrcRef.current = null;
+          setPlayingRecordingId(null);
+        }
+      };
+      recordingPreviewSrcRef.current = src;
+      setPlayingRecordingId(item.blobId);
+      src.start(0);
+    },
+    [playingRecordingId, resolveRecordingBuffer, showVaultToast, stopRecordingPreview]
+  );
+
+  const handleDownloadRecordingWav = useCallback(
+    async (item: SavedRecordingItem) => {
+      const buf = await resolveRecordingBuffer(item.blobId);
+      if (!buf) {
+        showVaultToast(`Could not load audio for "${item.name}" to download.`);
+        return;
+      }
+      const wav = encodeAudioBufferToWav(buf);
+      const safe = (item.name || 'vocal-take').replace(/[^a-z0-9-_]+/gi, '_');
+      triggerBlobDownload(wav, `${safe}.wav`);
+    },
+    [resolveRecordingBuffer, showVaultToast]
+  );
+
+  const handleAddRecordingToStudio = useCallback(
+    async (item: SavedRecordingItem) => {
+      const buf = await resolveRecordingBuffer(item.blobId);
+      if (!buf) {
+        showVaultToast(`Could not load "${item.name}" on this device.`);
+        return;
+      }
+      const existingMic = activeProjectRef.current.tracks.find((t) => t.type === 'mic');
+      const clip = {
+        id: makeId('clp'),
+        name: item.name,
+        startSec: 0,
+        offsetSec: 0,
+        durationSec: buf.duration,
+        sourceDurationSec: buf.duration,
+        audioBlobId: item.blobId,
+        peaks: computeWaveformPeaks(buf, 480),
+      };
+      handleUpdateProject((prev) => {
+        if (existingMic) {
+          return {
+            ...prev,
+            tracks: prev.tracks.map((t) =>
+              t.id === existingMic.id ? { ...t, muted: false, clips: [...t.clips, clip] } : t
+            ),
+          };
+        }
+        const freshMic = createTrack('mic', prev.tracks.length, 'Lead Vocals');
+        freshMic.clips = [clip];
+        return {
+          ...prev,
+          tracks: [...prev.tracks, freshMic],
+        };
+      });
+      setActiveMode('studio');
+      showVaultToast(`Added "${item.name}" to Studio.`);
+    },
+    [handleUpdateProject, resolveRecordingBuffer, showVaultToast]
+  );
+
+  const handleDeleteRecording = useCallback(
+    (item: SavedRecordingItem) => {
+      if (playingRecordingId === item.blobId) {
+        stopRecordingPreview();
+      }
+      audioBufferMap.current.delete(item.blobId);
+      rawAudioBufferMap.current.delete(item.blobId);
+      setPersistedRecordings((prev) => prev.filter((r) => r.id !== item.blobId));
+
+      // Remove matching clips from active project so timeline stays in sync
+      handleUpdateProject((prev) => ({
+        ...prev,
+        tracks: prev.tracks.map((t) => ({
+          ...t,
+          clips: t.clips.filter((c) => c.audioBlobId !== item.blobId),
+        })),
+      }));
+
+      // Remove matching clips from any saved vault projects too
+      setVaultProjects((prev) =>
+        prev.map((p) => {
+          const hasRef = p.tracks.some((t) =>
+            t.clips.some((c) => c.audioBlobId === item.blobId)
+          );
+          if (!hasRef) return p;
+          const updated: StudioProject = {
+            ...p,
+            updatedAt: Date.now(),
+            tracks: p.tracks.map((t) => ({
+              ...t,
+              clips: t.clips.filter((c) => c.audioBlobId !== item.blobId),
+            })),
+          };
+          void saveProjectToInfinityDB(updated);
+          return updated;
+        })
+      );
+
+      void deleteAudioBufferFromInfinityDB(item.blobId);
+      showVaultToast(`Deleted recording "${item.name}".`);
+    },
+    [handleUpdateProject, playingRecordingId, showVaultToast, stopRecordingPreview]
+  );
+
   const handleQuickExportMixdown = async () => {
     setIsExportingDrawer(true);
     try {
@@ -1432,6 +1686,7 @@ export default function App() {
         projectBpm={activeProject.bpm}
         projectKeyLabel={`${activeProject.musicalKey} ${activeProject.musicalScale}`}
         vaultCount={vaultProjects.length}
+        recordingsCount={savedRecordings.length}
         isExporting={isExportingDrawer}
         justSaved={justSaved}
         hasUnsavedChanges={hasUnsavedChanges}
@@ -1447,6 +1702,7 @@ export default function App() {
         onImportAudioClick={() => quickImportInputRef.current?.click()}
         onExportMixdown={() => void handleQuickExportMixdown()}
         onOpenSearchClick={() => setSearchOpen(true)}
+        onOpenRecordingsClick={() => setRecordingsModalOpen(true)}
       />
       <input
         ref={quickImportInputRef}
@@ -1494,6 +1750,11 @@ export default function App() {
             onRegisterRecordedBuffer={registerRecordedAudioBuffer}
             onImmediatePersistSession={handleImmediatePersistSession}
             onRegisterPendingFinalize={registerPendingFinalize}
+            savedRecordings={savedRecordings}
+            playingRecordingId={playingRecordingId}
+            onTogglePlayRecording={(item) => void handleTogglePlayRecording(item)}
+            onDownloadRecordingWav={(item) => void handleDownloadRecordingWav(item)}
+            onDeleteRecording={handleDeleteRecording}
             onExplodeTrackToStems={async (entry) => {
               const buf = await resolveSharedBuffer(entry);
               if (!buf) return;
@@ -1531,6 +1792,11 @@ export default function App() {
             onImmediatePersistSession={handleImmediatePersistSession}
             onRegisterPendingFinalize={registerPendingFinalize}
             onExportStemWav={() => exportProjectAudioWav(activeProjectRef.current, 'stems')}
+            savedRecordings={savedRecordings}
+            playingRecordingId={playingRecordingId}
+            onTogglePlayRecording={(item) => void handleTogglePlayRecording(item)}
+            onDownloadRecordingWav={(item) => void handleDownloadRecordingWav(item)}
+            onDeleteRecording={handleDeleteRecording}
             onRegisterBeforeSaveFlush={(fn) => {
               stemBeforeSaveFlushRef.current = fn;
             }}
@@ -1542,6 +1808,12 @@ export default function App() {
           <ProjectsView
             vaultProjects={vaultProjects}
             activeProject={activeProject}
+            savedRecordings={savedRecordings}
+            playingRecordingId={playingRecordingId}
+            onTogglePlayRecording={(item) => void handleTogglePlayRecording(item)}
+            onDownloadRecordingWav={(item) => void handleDownloadRecordingWav(item)}
+            onAddRecordingToStudio={(item) => void handleAddRecordingToStudio(item)}
+            onDeleteRecording={handleDeleteRecording}
             justSaved={justSaved}
             hasUnsavedChanges={hasUnsavedChanges}
             isSyncingCloud={isSyncingCloud}
@@ -1565,8 +1837,21 @@ export default function App() {
       <MobileBottomNav
         activeMode={activeMode}
         vaultCount={vaultProjects.length}
+        recordingsCount={savedRecordings.length}
         onChangeMode={handleChangeMode}
         onImportAudioClick={() => quickImportInputRef.current?.click()}
+        onOpenRecordingsClick={() => setRecordingsModalOpen(true)}
+      />
+
+      <RecordingsModal
+        isOpen={recordingsModalOpen}
+        recordings={savedRecordings}
+        playingRecordingId={playingRecordingId}
+        onClose={() => setRecordingsModalOpen(false)}
+        onTogglePlay={(item) => void handleTogglePlayRecording(item)}
+        onDownloadWav={(item) => void handleDownloadRecordingWav(item)}
+        onAddToStudio={(item) => void handleAddRecordingToStudio(item)}
+        onDelete={handleDeleteRecording}
       />
 
       <SaveProjectModal

@@ -275,3 +275,73 @@ export async function pruneUnusedAudioBuffersInInfinityDB(
     }
   });
 }
+
+export interface PersistedAudioMetadata {
+  id: string;
+  name: string;
+  mimeType: string;
+  updatedAt: number;
+  byteLength: number;
+}
+
+export async function listAllRecordedAudioFromInfinityDB(): Promise<PersistedAudioMetadata[]> {
+  const db = await openInfinityProjectsDB();
+  if (!db) return [];
+  return new Promise((resolve) => {
+    try {
+      const tx = db.transaction(PROJECT_AUDIO_STORE, 'readonly');
+      const store = tx.objectStore(PROJECT_AUDIO_STORE);
+      const req = store.getAll();
+      req.onsuccess = () => {
+        const rows = Array.isArray(req.result) ? (req.result as PersistedProjectAudioRecord[]) : [];
+        const recordings: PersistedAudioMetadata[] = rows
+          .filter((r) => Boolean(r && typeof r.id === 'string' && r.id.startsWith('aud_')))
+          .map((r) => ({
+            id: r.id,
+            name: r.name || 'Vocal Take',
+            mimeType: r.mimeType || 'audio/wav',
+            updatedAt: r.updatedAt || 0,
+            byteLength: r.arrayBuffer instanceof ArrayBuffer ? r.arrayBuffer.byteLength : 0,
+          }))
+          .sort((a, b) => b.updatedAt - a.updatedAt);
+        db.close();
+        resolve(recordings);
+      };
+      req.onerror = () => {
+        db.close();
+        resolve([]);
+      };
+    } catch {
+      db.close();
+      resolve([]);
+    }
+  });
+}
+
+export async function deleteAudioBufferFromInfinityDB(id: string): Promise<boolean> {
+  if (!id) return false;
+  const db = await openInfinityProjectsDB();
+  if (!db) return false;
+  return new Promise((resolve) => {
+    try {
+      const tx = db.transaction(PROJECT_AUDIO_STORE, 'readwrite');
+      tx.objectStore(PROJECT_AUDIO_STORE).delete(id);
+      tx.oncomplete = () => {
+        db.close();
+        resolve(true);
+      };
+      tx.onerror = () => {
+        db.close();
+        resolve(false);
+      };
+      tx.onabort = () => {
+        db.close();
+        resolve(false);
+      };
+    } catch {
+      db.close();
+      resolve(false);
+    }
+  });
+}
+

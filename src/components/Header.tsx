@@ -11,6 +11,7 @@ import {
   LogIn,
   LogOut,
   Menu,
+  Mic,
   Plus,
   Search,
   Send,
@@ -35,6 +36,7 @@ interface HeaderProps {
   projectBpm: number;
   projectKeyLabel: string;
   vaultCount: number;
+  recordingsCount?: number;
   isExporting?: boolean;
   justSaved?: boolean;
   hasUnsavedChanges?: boolean;
@@ -50,6 +52,7 @@ interface HeaderProps {
   onImportAudioClick: () => void;
   onExportMixdown: () => void;
   onOpenSearchClick: () => void;
+  onOpenRecordingsClick?: () => void;
 }
 
 export const Header: React.FC<HeaderProps> = ({
@@ -59,6 +62,7 @@ export const Header: React.FC<HeaderProps> = ({
   projectBpm,
   projectKeyLabel,
   vaultCount,
+  recordingsCount = 0,
   isExporting = false,
   justSaved = false,
   hasUnsavedChanges = false,
@@ -74,6 +78,7 @@ export const Header: React.FC<HeaderProps> = ({
   onImportAudioClick,
   onExportMixdown,
   onOpenSearchClick,
+  onOpenRecordingsClick,
 }) => {
   const { user, isSigningIn, authError, signInWithGoogle, signOutUser } = useAuth();
   const { isInstallable, isInstalled, isIOS, install } = usePWAInstall();
@@ -188,6 +193,22 @@ export const Header: React.FC<HeaderProps> = ({
               <StemLayersIcon className="w-3.5 h-3.5 text-[#00E5FF]" />
               <span>Stems</span>
             </button>
+
+            {onOpenRecordingsClick && (
+              <button
+                type="button"
+                onClick={onOpenRecordingsClick}
+                className="px-3 py-1.5 rounded-lg text-xs lg:text-sm font-semibold whitespace-nowrap shrink-0 border border-transparent text-zinc-300 hover:text-white hover:bg-[#141418] transition-colors cursor-pointer inline-flex items-center gap-1.5"
+              >
+                <Mic className="w-3.5 h-3.5 text-[#F12C4C]" />
+                <span>Recordings</span>
+                {recordingsCount > 0 && (
+                  <span className="px-1.5 py-0.2 rounded bg-[#F12C4C] text-[10px] font-mono-tabular font-bold text-white">
+                    {recordingsCount}
+                  </span>
+                )}
+              </button>
+            )}
           </nav>
 
           {/* Zone 3: Search + Quick Actions + Google User Chip + 3-Line Menu (Desktop & Mobile) */}
@@ -532,6 +553,22 @@ export const Header: React.FC<HeaderProps> = ({
                 <StemLayersIcon className="w-4 h-4 text-[#00E5FF]" />
                 <span>Stems</span>
               </button>
+
+              {onOpenRecordingsClick && (
+                <button
+                  type="button"
+                  onClick={() => navigateAndClose(onOpenRecordingsClick)}
+                  className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl border bg-[#16161C] border-[#26262E] hover:border-[#F12C4C]/60 text-zinc-100 flex items-center justify-between text-left text-sm font-semibold cursor-pointer transition-colors"
+                >
+                  <span className="flex items-center gap-2.5">
+                    <Mic className="w-4 h-4 text-[#F12C4C]" />
+                    <span>Saved Recordings</span>
+                  </span>
+                  <span className="px-2 py-0.5 rounded bg-[#F12C4C]/20 text-[#F12C4C] text-[11px] font-mono-tabular font-bold">
+                    {recordingsCount}
+                  </span>
+                </button>
+              )}
             </div>
 
             {/* Alerts & Install */}

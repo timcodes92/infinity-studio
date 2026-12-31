@@ -24,10 +24,17 @@ import { StudioProject } from '../types/studio';
 import { triggerBlobDownload } from '../audio/wavExporter';
 import { AuthErrorNotice } from './AuthErrorNotice';
 import { ConfirmDeleteModal } from './ConfirmDeleteModal';
+import { SavedRecordingItem, SavedRecordingsPanel } from './SavedRecordingsPanel';
 
 interface ProjectsViewProps {
   vaultProjects: StudioProject[];
   activeProject: StudioProject;
+  savedRecordings?: SavedRecordingItem[];
+  playingRecordingId?: string | null;
+  onTogglePlayRecording?: (item: SavedRecordingItem) => void;
+  onDownloadRecordingWav?: (item: SavedRecordingItem) => void;
+  onAddRecordingToStudio?: (item: SavedRecordingItem) => void;
+  onDeleteRecording?: (item: SavedRecordingItem) => void;
   justSaved?: boolean;
   hasUnsavedChanges?: boolean;
   isSyncingCloud?: boolean;
@@ -61,6 +68,12 @@ function formatSavedDate(ts: number): string {
 export const ProjectsView: React.FC<ProjectsViewProps> = ({
   vaultProjects,
   activeProject,
+  savedRecordings = [],
+  playingRecordingId = null,
+  onTogglePlayRecording,
+  onDownloadRecordingWav,
+  onAddRecordingToStudio,
+  onDeleteRecording,
   justSaved = false,
   hasUnsavedChanges = false,
   isSyncingCloud = false,
@@ -187,6 +200,20 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
             </button>
           </div>
         </div>
+
+        {/* Dedicated Saved Recordings Section (Above the Fold) */}
+        {onTogglePlayRecording && onDownloadRecordingWav && onDeleteRecording && (
+          <div id="saved-recordings" className="scroll-mt-20">
+            <SavedRecordingsPanel
+              recordings={savedRecordings}
+              playingBlobId={playingRecordingId}
+              onTogglePlay={onTogglePlayRecording}
+              onDownloadWav={onDownloadRecordingWav}
+              onAddToStudio={onAddRecordingToStudio}
+              onDelete={onDeleteRecording}
+            />
+          </div>
+        )}
 
         {/* Google Account Cloud Sync Bar + Active Session Save Strip */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">

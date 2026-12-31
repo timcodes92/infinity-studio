@@ -83,6 +83,7 @@ import { NewTrackModal } from './NewTrackModal';
 import { VirtualSynthRack } from './VirtualSynthRack';
 import { VocalFxRack } from './VocalFxRack';
 import { ConfirmDeleteModal } from '../ConfirmDeleteModal';
+import { SavedRecordingItem, SavedRecordingsPanel } from '../SavedRecordingsPanel';
 
 interface StudioViewProps {
   project: StudioProject;
@@ -100,6 +101,11 @@ interface StudioViewProps {
   onRegisterRecordedBuffer?: (blobId: string, name: string, buffer: AudioBuffer) => Promise<boolean>;
   onImmediatePersistSession?: (snapshot?: StudioProject) => void;
   onRegisterPendingFinalize?: (promise: Promise<unknown>) => void;
+  savedRecordings?: SavedRecordingItem[];
+  playingRecordingId?: string | null;
+  onTogglePlayRecording?: (item: SavedRecordingItem) => void;
+  onDownloadRecordingWav?: (item: SavedRecordingItem) => void;
+  onDeleteRecording?: (item: SavedRecordingItem) => void;
   onExplodeTrackToStems?: (entry: SharedTrackEntry) => Promise<void>;
   onExportWav?: () => Promise<void>;
   onActiveSectionChange?: (sectionLabel: string) => void;
@@ -202,6 +208,11 @@ export const StudioView: React.FC<StudioViewProps> = ({
   onRegisterRecordedBuffer,
   onImmediatePersistSession,
   onRegisterPendingFinalize,
+  savedRecordings = [],
+  playingRecordingId = null,
+  onTogglePlayRecording,
+  onDownloadRecordingWav,
+  onDeleteRecording,
   onExplodeTrackToStems,
   onExportWav,
   onActiveSectionChange,
@@ -4281,6 +4292,23 @@ export const StudioView: React.FC<StudioViewProps> = ({
             onUpdateTrack={updateTrack}
           />
         )}
+
+        {rackTab === 'vocal' &&
+          onTogglePlayRecording &&
+          onDownloadRecordingWav &&
+          onDeleteRecording && (
+            <div className="px-3 sm:px-4 pb-4">
+              <SavedRecordingsPanel
+                compact
+                title="Saved Vocal Recordings"
+                recordings={savedRecordings}
+                playingBlobId={playingRecordingId}
+                onTogglePlay={onTogglePlayRecording}
+                onDownloadWav={onDownloadRecordingWav}
+                onDelete={onDeleteRecording}
+              />
+            </div>
+          )}
 
         {rackTab === 'livefx' && (
           <LiveFxPerformanceRack

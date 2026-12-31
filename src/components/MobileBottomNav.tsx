@@ -1,25 +1,29 @@
 import React from 'react';
-import { FolderOpen, Plus } from 'lucide-react';
+import { FolderOpen, Mic, Plus } from 'lucide-react';
 import { StudioMode } from '../types/studio';
 import { MultiTrackIcon, StemLayersIcon } from './BandLabIcons';
 
 interface MobileBottomNavProps {
   activeMode: StudioMode;
   vaultCount: number;
+  recordingsCount?: number;
   onChangeMode: (mode: StudioMode) => void;
   onImportAudioClick: () => void;
+  onOpenRecordingsClick?: () => void;
 }
 
 export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
   activeMode,
   vaultCount,
+  recordingsCount = 0,
   onChangeMode,
   onImportAudioClick,
+  onOpenRecordingsClick,
 }) => {
   return (
     <nav
       aria-label="Mobile studio navigation"
-      className="md:hidden fixed bottom-0 left-0 right-0 z-40 h-16 bg-[#060609] border-t border-[#1E1E29] px-2 pb-[env(safe-area-inset-bottom)] flex items-center justify-around"
+      className="md:hidden fixed bottom-0 left-0 right-0 z-40 h-16 bg-[#060609] border-t border-[#1E1E29] px-1.5 pb-[env(safe-area-inset-bottom)] flex items-center justify-around"
     >
       <button
         type="button"
@@ -76,6 +80,24 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
         <span className="text-[10px] font-semibold tracking-tight">Stems</span>
         {activeMode === 'stems' && <span className="w-5 h-0.5 rounded-full bg-[#00E5FF]" />}
       </button>
+
+      {onOpenRecordingsClick && (
+        <button
+          type="button"
+          onClick={onOpenRecordingsClick}
+          className="flex-1 h-full flex flex-col items-center justify-center gap-0.5 relative transition-colors cursor-pointer text-zinc-400 hover:text-white"
+        >
+          <div className="relative">
+            <Mic className="w-[18px] h-[18px] text-[#F12C4C]" />
+            {recordingsCount > 0 && (
+              <span className="absolute -top-1 -right-2 min-w-[14px] h-[14px] px-1 rounded-full bg-[#F12C4C] text-[8px] font-mono-tabular font-bold text-white flex items-center justify-center">
+                {recordingsCount}
+              </span>
+            )}
+          </div>
+          <span className="text-[10px] font-semibold tracking-tight">Recordings</span>
+        </button>
+      )}
     </nav>
   );
 };
