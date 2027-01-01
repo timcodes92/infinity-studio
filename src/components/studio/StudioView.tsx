@@ -1115,14 +1115,6 @@ export const StudioView: React.FC<StudioViewProps> = ({
         const end = Math.max(0, c.startSec) + Math.max(0, clipDur);
         if (end > maxEnd) maxEnd = end;
       }
-      if (tr.type === 'drums' && tr.clips.length === 0 && tr.drumPattern) {
-        const hasSteps = Object.values(tr.drumPattern).some((steps) =>
-          Array.isArray(steps) && steps.some(Boolean)
-        );
-        if (hasSteps) {
-          maxEnd = Math.max(maxEnd, barSecLocal * 4);
-        }
-      }
     }
     return maxEnd;
   }, [audioBufferMap]);
@@ -1241,7 +1233,7 @@ export const StudioView: React.FC<StudioViewProps> = ({
               wrappedStepTimelineSec >= c.startSec &&
               wrappedStepTimelineSec < c.startSec + c.durationSec
           );
-          const patternToUse = activeClip?.drumPattern || (track.clips.length === 0 ? track.drumPattern : null);
+          const patternToUse = activeClip?.drumPattern || null;
           if (!patternToUse) return;
           const kit = activeClip?.drumKit || track.drumKit;
           const swing = activeClip?.drumSwing ?? track.drumSwing;
@@ -1309,7 +1301,7 @@ export const StudioView: React.FC<StudioViewProps> = ({
                 stepTimelineSec >= c.startSec &&
                 stepTimelineSec < c.startSec + c.durationSec
             );
-            const patternToUse = activeClip?.drumPattern || (track.clips.length === 0 ? track.drumPattern : null);
+            const patternToUse = activeClip?.drumPattern || null;
             if (!patternToUse) return;
 
             const kit = activeClip?.drumKit || track.drumKit;

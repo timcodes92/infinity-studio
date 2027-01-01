@@ -97,12 +97,6 @@ export async function renderProjectMixdown(
       const end = Math.max(0, clip.startSec) + Math.max(0, dur);
       if (end > maxEndSec) maxEndSec = end;
     });
-    if (track.type === 'drums' && track.clips.length === 0) {
-      const hasSteps = DRUM_ROWS.some((r) => track.drumPattern?.[r.id]?.some(Boolean));
-      if (hasSteps && barDur * 4 > maxEndSec) {
-        maxEndSec = barDur * 4;
-      }
-    }
   });
 
   // Preserve native 48 kHz phone songs & recordings without dulling highs via downsampling
@@ -116,11 +110,9 @@ export async function renderProjectMixdown(
   const audibleAudioTracksWithClips = activeTracks.filter(
     (t) => t.type === 'audio' && t.clips.some((c) => Boolean(c.audioBlobId && audioBufferMap.has(c.audioBlobId)))
   );
-  const hasOtherAudibleContent = activeTracks.some((t) => {
-    if (t.type === 'audio') return false;
-    if (t.clips.length > 0) return true;
-    return t.type === 'drums' && DRUM_ROWS.some((r) => t.drumPattern?.[r.id]?.some(Boolean));
-  });
+  const hasOtherAudibleContent = activeTracks.some(
+    (t) => t.type !== 'audio' && t.clips.length > 0
+  );
   const singleAudioMode = audibleAudioTracksWithClips.length === 1 && !hasOtherAudibleContent;
 
   // Add slight tail for reverb/release
@@ -144,41 +136,6 @@ export async function renderProjectMixdown(
 
     const drumBus: DrumMasterBus | null =
       track.type === 'drums' ? createDrumMasterBus(offline, trackGain) : null;
-
-    if (track.type === 'drums' && track.clips.length === 0) {
-      const hasSteps = DRUM_ROWS.some((r) => track.drumPattern?.[r.id]?.some(Boolean));
-      if (hasSteps) {
-        const totalDrumBars = Math.max(4, Math.ceil(maxEndSec / barDur));
-        const hatRolls = track.drumHatRolls;
-        const stepVels = track.drumStepVelocities;
-        const glides = track.drum808GlideSteps;
-        const dropFx = Boolean(track.drumDropFxEnabled);
-
-        for (let r = 0; r < totalDrumBars; r++) {
-          if (dropFx && r > 0 && r % 4 === 0) {
-            drumBus?.scheduleTapeStopDropAt(r * barDur, stepSec);
-          }
-          for (let s = 0; s < 16; s++) {
-            const swingOffset = s % 2 === 1 ? track.drumSwing * stepSec : 0;
-            const hitTime = r * barDur + s * stepSec + swingOffset;
-            if (hitTime >= maxEndSec) break;
-            DRUM_ROWS.forEach((row) => {
-              if (track.drumRowMuted?.[row.id]) return;
-              if (track.drumPattern?.[row.id]?.[s]) {
-                const rowVol = track.drumRowVolumes?.[row.id] ?? 1;
-                const stepVel = stepVels?.[row.id]?.[s] ?? 1;
-                triggerDrumHit(offline, trackGain, row.id, track.drumKit, hitTime, 0.88 * rowVol * stepVel, {
-                  bus: drumBus || undefined,
-                  glideSemitones: row.id === '808' ? (glides?.[s] ?? 0) : 0,
-                  hihatRoll: row.id === 'hihat' ? Boolean(hatRolls?.[s]) : false,
-                  stepSec,
-                });
-              }
-            });
-          }
-        }
-      }
-    }
 
     track.clips.forEach((clip) => {
       if (clip.audioBlobId) {

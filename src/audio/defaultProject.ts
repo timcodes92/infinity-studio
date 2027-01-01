@@ -51,7 +51,7 @@ export function createTrack(type: TrackType, index: number, customName?: string)
     },
     synthPreset: 'rhodes',
     drumKit: 'afrobeats',
-    drumPattern: type === 'drums' ? getGenreGroovePattern('afrobeats') : createEmptyDrumPattern(),
+    drumPattern: createEmptyDrumPattern(),
     drumSwing: 0.08,
     drumRowVolumes: createDefaultDrumRowVolumes(),
     drumRowMuted: createDefaultDrumRowMuted(),
