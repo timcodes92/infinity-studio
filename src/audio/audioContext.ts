@@ -307,11 +307,18 @@ export function buildMasteringChain(ctx: BaseAudioContext, initial: MasteringSet
     dynamicsBusGate.gain.setValueAtTime(next === 'dynamics' ? 1 : 0, t);
   };
 
+  const isOfflineCtx =
+    typeof OfflineAudioContext !== 'undefined' && ctx instanceof OfflineAudioContext;
+
   const setSmooth = (param: AudioParam, target: number, t: number, tc = 0.015) => {
     if (!Number.isFinite(target)) return;
     try {
       param.cancelScheduledValues(t);
-      param.setTargetAtTime(target, t, tc);
+      if (isOfflineCtx) {
+        param.setValueAtTime(target, t);
+      } else {
+        param.setTargetAtTime(target, t, tc);
+      }
     } catch {
       param.value = target;
     }

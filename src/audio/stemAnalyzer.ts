@@ -639,20 +639,32 @@ function buildStemBankInternal(
       const activeInstrCount = instrumentalKeys.filter((id) => lv[id] >= 0.4).length;
       const isKaraokeMode = !allFlat && !isBoostOnly && lv.vocals <= 0.15 && activeInstrCount >= 3;
 
+      const isOfflineCtx =
+        typeof OfflineAudioContext !== 'undefined' && ctx instanceof OfflineAudioContext;
+      const setStemParam = (param: AudioParam, val: number) => {
+        if (!Number.isFinite(val)) return;
+        if (isOfflineCtx) {
+          param.cancelScheduledValues(t);
+          param.setValueAtTime(val, t);
+        } else {
+          param.setTargetAtTime(val, t, 0.02);
+        }
+      };
+
       // Always update per-stem gains so LED meters remain responsive in every mode
-      gains.vocals.gain.setTargetAtTime(lv.vocals, t, 0.02);
-      gains.bass.gain.setTargetAtTime(lv.bass, t, 0.02);
-      bassGateL.gain.setTargetAtTime(lv.bass, t, 0.02);
-      bassGateR.gain.setTargetAtTime(lv.bass, t, 0.02);
-      gains.drums.gain.setTargetAtTime(lv.drums, t, 0.02);
-      gains.melody.gain.setTargetAtTime(lv.melody, t, 0.02);
-      melodyMonoBleed.gain.setTargetAtTime(lv.melody * 0.14, t, 0.02);
-      gains.percussion.gain.setTargetAtTime(lv.percussion, t, 0.02);
-      percGateL.gain.setTargetAtTime(lv.percussion, t, 0.02);
-      percGateR.gain.setTargetAtTime(lv.percussion, t, 0.02);
-      gains.backing.gain.setTargetAtTime(lv.backing, t, 0.02);
-      backingSideToL.gain.setTargetAtTime(1.05, t, 0.02);
-      backingSideToR.gain.setTargetAtTime(-1.05, t, 0.02);
+      setStemParam(gains.vocals.gain, lv.vocals);
+      setStemParam(gains.bass.gain, lv.bass);
+      setStemParam(bassGateL.gain, lv.bass);
+      setStemParam(bassGateR.gain, lv.bass);
+      setStemParam(gains.drums.gain, lv.drums);
+      setStemParam(gains.melody.gain, lv.melody);
+      setStemParam(melodyMonoBleed.gain, lv.melody * 0.14);
+      setStemParam(gains.percussion.gain, lv.percussion);
+      setStemParam(percGateL.gain, lv.percussion);
+      setStemParam(percGateR.gain, lv.percussion);
+      setStemParam(gains.backing.gain, lv.backing);
+      setStemParam(backingSideToL.gain, 1.05);
+      setStemParam(backingSideToR.gain, -1.05);
 
       // Update phase-clean serial EQ boosts (dB) used only in isBoostOnly mode
       const toBoostDb = (lvl: number, maxDb: number) => Math.max(0, Math.min(maxDb, (lvl - 1) * maxDb * 2));
@@ -663,31 +675,31 @@ function buildStemBankInternal(
       const percDb = toBoostDb(lv.percussion, 5.0);
       const backDb = toBoostDb(lv.backing, 4.5);
 
-      boostBassShelf.gain.setTargetAtTime(bassDb, t, 0.02);
-      boostDrumsKick.gain.setTargetAtTime(drumsDb * 0.65, t, 0.02);
-      boostDrumsSnap.gain.setTargetAtTime(drumsDb * 0.5, t, 0.02);
-      boostBackingWarm.gain.setTargetAtTime(backDb, t, 0.02);
-      boostMelodyMid.gain.setTargetAtTime(melDb, t, 0.02);
-      boostVocalPres.gain.setTargetAtTime(vocDb, t, 0.02);
-      boostPercAir.gain.setTargetAtTime(percDb, t, 0.02);
+      setStemParam(boostBassShelf.gain, bassDb);
+      setStemParam(boostDrumsKick.gain, drumsDb * 0.65);
+      setStemParam(boostDrumsSnap.gain, drumsDb * 0.5);
+      setStemParam(boostBackingWarm.gain, backDb);
+      setStemParam(boostMelodyMid.gain, melDb);
+      setStemParam(boostVocalPres.gain, vocDb);
+      setStemParam(boostPercAir.gain, percDb);
 
       // Gentle headroom trim proportional to boost so sound stays loud, punchy & clipping-free
       const totalBoostDb = bassDb + drumsDb * 0.6 + vocDb * 0.5 + melDb * 0.5 + percDb * 0.35 + backDb * 0.4;
       const trimDb = -Math.min(3.5, totalBoostDb * 0.18);
-      boostTrimGain.gain.setTargetAtTime(Math.pow(10, trimDb / 20), t, 0.02);
+      setStemParam(boostTrimGain.gain, Math.pow(10, trimDb / 20));
 
       // Karaoke instrumental bus gains (keeps full punchy beat & bass while dipping center vocal)
       const lowLvl = Math.max(lv.bass, lv.drums * 0.95);
       const sideLvl = Math.min(1.35, 0.62 * lv.melody + 0.5 * lv.backing);
       const airLvl = Math.min(1.2, 0.55 * lv.percussion + 0.2 * lv.melody);
       const midLvl = Math.min(0.85, 0.42 * lv.drums + 0.26 * lv.melody);
-      kLowGainL.gain.setTargetAtTime(lowLvl, t, 0.02);
-      kLowGainR.gain.setTargetAtTime(lowLvl, t, 0.02);
-      kSideToL.gain.setTargetAtTime(sideLvl, t, 0.02);
-      kSideToR.gain.setTargetAtTime(-sideLvl, t, 0.02);
-      kMidTrim.gain.setTargetAtTime(midLvl, t, 0.02);
-      kHighGainL.gain.setTargetAtTime(airLvl, t, 0.02);
-      kHighGainR.gain.setTargetAtTime(airLvl, t, 0.02);
+      setStemParam(kLowGainL.gain, lowLvl);
+      setStemParam(kLowGainR.gain, lowLvl);
+      setStemParam(kSideToL.gain, sideLvl);
+      setStemParam(kSideToR.gain, -sideLvl);
+      setStemParam(kMidTrim.gain, midLvl);
+      setStemParam(kHighGainL.gain, airLvl);
+      setStemParam(kHighGainR.gain, airLvl);
 
       // Non-overlapping bus switch prevents 0ms dry vs 6ms wetLimiter comb-filtering / hollow sound!
       dryBypassGain.gain.cancelScheduledValues(t);

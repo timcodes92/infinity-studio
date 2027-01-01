@@ -725,18 +725,23 @@ export default function App() {
     audioHub.updateMastering(activeProject.mastering);
   }, [activeProject.mastering]);
 
-  // Fast In-Memory Project State Update (keeps activeProjectRef immediately fresh for instant saves)
+  // Fast In-Memory Project State Update (updates activeProjectRef synchronously so instant Save/Export never reads stale state)
   const handleUpdateProject = useCallback((updater: (prev: StudioProject) => StudioProject) => {
-    setActiveProject((prev) => {
-      const next = { ...updater(prev), updatedAt: Date.now() };
-      activeProjectRef.current = next;
-      return next;
-    });
+    const next = { ...updater(activeProjectRef.current), updatedAt: Date.now() };
+    activeProjectRef.current = next;
+    setActiveProject(next);
   }, []);
 
   const handleChangeMode = useCallback((mode: StudioMode) => {
+    if (activeMode === 'stems' && mode !== 'stems') {
+      try {
+        stemBeforeSaveFlushRef.current?.();
+      } catch {
+        // ignore flush errors
+      }
+    }
     setActiveMode(mode);
-  }, []);
+  }, [activeMode]);
 
   const handleOpenStudioFocus = useCallback((rackTab: StudioRackTarget, trackId?: string) => {
     setActiveMode('studio');
@@ -1073,14 +1078,35 @@ export default function App() {
         );
       }
 
-      const stemBlobId = target.stemData?.audioBlobId;
+      const stemData = target.stemData;
+      const stemIds: Array<'vocals' | 'bass' | 'drums' | 'melody' | 'percussion' | 'backing'> = [
+        'vocals',
+        'bass',
+        'drums',
+        'melody',
+        'percussion',
+        'backing',
+      ];
+      const hasCustomStemMix = Boolean(
+        stemData &&
+          (Math.abs((stemData.pitchSemitones ?? 0)) >= 0.05 ||
+            Math.abs((stemData.playbackSpeed ?? 1) - 1) >= 0.01 ||
+            stemIds.some(
+              (id) =>
+                Boolean(stemData.stemMute?.[id]) ||
+                Boolean(stemData.stemSolo?.[id]) ||
+                Math.abs((stemData.stemVol?.[id] ?? 1) - 1) >= 0.02
+            ))
+      );
+      const stemBlobId = stemData?.audioBlobId;
       const stemBuf = stemBlobId ? audioBufferMap.current.get(stemBlobId) : undefined;
       const hasStudioAudioClips = target.tracks.some((tr) =>
         tr.clips.some((c) => Boolean(c.audioBlobId))
       );
       const useStemExport =
         Boolean(stemBuf) &&
-        (preferMode === 'stems' || (!hasStudioAudioClips && preferMode !== 'studio'));
+        (preferMode === 'stems' ||
+          (preferMode !== 'studio' && (!hasStudioAudioClips || hasCustomStemMix)));
 
       const rendered =
         useStemExport && stemBuf
