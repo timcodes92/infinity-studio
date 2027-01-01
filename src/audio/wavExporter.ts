@@ -38,13 +38,17 @@ export function encodeAudioBufferToWav(buffer: AudioBuffer): Blob {
   const chR = numChannels > 1 ? buffer.getChannelData(1) : chL;
 
   let offset = 44;
+  const toInt16 = (sample: number): number => {
+    const clean = Number.isFinite(sample) ? Math.max(-1, Math.min(1, sample)) : 0;
+    // Subtle TPDF dither (~0.5 LSB) prevents 16-bit truncation grain on quiet tails and vocals
+    const dither = (Math.random() - Math.random()) * 0.5;
+    return Math.max(-32768, Math.min(32767, Math.round(clean * 32767 + dither)));
+  };
   for (let i = 0; i < length; i++) {
-    const l = Math.max(-1, Math.min(1, chL[i]));
-    const r = Math.max(-1, Math.min(1, chR[i]));
-    view.setInt16(offset, l < 0 ? l * 0x8000 : l * 0x7fff, true);
+    view.setInt16(offset, toInt16(chL[i]), true);
     offset += 2;
     if (numChannels > 1) {
-      view.setInt16(offset, r < 0 ? r * 0x8000 : r * 0x7fff, true);
+      view.setInt16(offset, toInt16(chR[i]), true);
       offset += 2;
     }
   }
@@ -67,7 +71,7 @@ export async function renderProjectMixdown(
   project: StudioProject,
   audioBufferMap: Map<string, AudioBuffer>
 ): Promise<AudioBuffer> {
-  const sampleRate = 44100;
+  let maxSourceSampleRate = 44100;
   let maxEndSec = 0;
 
   const hasSolo = project.tracks.some((t) => t.solo);
@@ -81,8 +85,13 @@ export async function renderProjectMixdown(
       let dur = clip.durationSec;
       if (clip.audioBlobId) {
         const buf = audioBufferMap.get(clip.audioBlobId);
-        if (buf && (!dur || dur <= 0)) {
-          dur = buf.duration;
+        if (buf) {
+          if (Number.isFinite(buf.sampleRate) && buf.sampleRate > maxSourceSampleRate) {
+            maxSourceSampleRate = buf.sampleRate;
+          }
+          if (!dur || dur <= 0) {
+            dur = buf.duration;
+          }
         }
       }
       const end = Math.max(0, clip.startSec) + Math.max(0, dur);
@@ -96,9 +105,23 @@ export async function renderProjectMixdown(
     }
   });
 
+  // Preserve native 48 kHz phone songs & recordings without dulling highs via downsampling
+  const sampleRate = Math.max(44100, Math.min(48000, Math.round(maxSourceSampleRate)));
+
   if (maxEndSec <= 0) {
     maxEndSec = 8;
   }
+
+  // Match live Studio playback: when exporting a single song track by itself, keep exact 1.0 unity loudness
+  const audibleAudioTracksWithClips = activeTracks.filter(
+    (t) => t.type === 'audio' && t.clips.some((c) => Boolean(c.audioBlobId && audioBufferMap.has(c.audioBlobId)))
+  );
+  const hasOtherAudibleContent = activeTracks.some((t) => {
+    if (t.type === 'audio') return false;
+    if (t.clips.length > 0) return true;
+    return t.type === 'drums' && DRUM_ROWS.some((r) => t.drumPattern?.[r.id]?.some(Boolean));
+  });
+  const singleAudioMode = audibleAudioTracksWithClips.length === 1 && !hasOtherAudibleContent;
 
   // Add slight tail for reverb/release
   const totalSec = Math.min(600, maxEndSec + 1.5);
@@ -109,7 +132,8 @@ export async function renderProjectMixdown(
 
   activeTracks.forEach((track) => {
     const trackGain = offline.createGain();
-    trackGain.gain.value = track.volume * CHANNEL_HEADROOM_GAIN;
+    const headroom = singleAudioMode && track.type === 'audio' ? SINGLE_SONG_UNITY_GAIN : CHANNEL_HEADROOM_GAIN;
+    trackGain.gain.value = track.volume * headroom;
     const trackPan = offline.createStereoPanner();
     trackPan.pan.value = track.pan;
 
@@ -227,7 +251,7 @@ export async function renderBeatMakerWav(
   mastering: MasteringSettings,
   bars = 8
 ): Promise<AudioBuffer> {
-  const sampleRate = 44100;
+  const sampleRate = 48000;
   const stepSec = 60 / Math.max(40, bpm) / 4;
   const barDur = stepSec * 16;
   const totalSec = Math.min(180, bars * barDur + 1.0);
@@ -345,7 +369,7 @@ export async function renderStemMixdown(
   sourceBuffer: AudioBuffer,
   audioBufferMap?: Map<string, AudioBuffer>
 ): Promise<AudioBuffer> {
-  const sampleRate = sourceBuffer.sampleRate || 44100;
+  const sampleRate = Math.max(44100, Math.min(48000, Math.round(sourceBuffer.sampleRate || 44100)));
   const speed = Math.max(0.5, Math.min(1.5, project.stemData.playbackSpeed ?? 1));
   const preservePitch = project.stemData.preservePitch !== false;
   const speedComp = preservePitch && Math.abs(speed - 1) > 0.01 ? -12 * Math.log2(speed) : 0;

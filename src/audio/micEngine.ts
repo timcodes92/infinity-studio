@@ -187,18 +187,21 @@ export function createSafeMediaRecorder(
 ): MediaRecorder | null {
   if (typeof MediaRecorder === 'undefined') return null;
   const mimeType = pickSupportedRecorderMimeType();
-  try {
-    const rec = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
-    rec.ondataavailable = (ev) => {
-      if (ev.data && ev.data.size > 0) {
-        onChunk(ev.data);
-      }
-    };
-    rec.start(250);
-    return rec;
-  } catch {
+  const attempts: MediaRecorderOptions[] = mimeType
+    ? [
+        { mimeType, audioBitsPerSecond: 192000 },
+        { mimeType, audioBitsPerSecond: 128000 },
+        { mimeType },
+        {},
+      ]
+    : [{ audioBitsPerSecond: 192000 }, { audioBitsPerSecond: 128000 }, {}];
+
+  for (const options of attempts) {
     try {
-      const rec = new MediaRecorder(stream);
+      const rec =
+        Object.keys(options).length > 0
+          ? new MediaRecorder(stream, options)
+          : new MediaRecorder(stream);
       rec.ondataavailable = (ev) => {
         if (ev.data && ev.data.size > 0) {
           onChunk(ev.data);
@@ -207,9 +210,10 @@ export function createSafeMediaRecorder(
       rec.start(250);
       return rec;
     } catch {
-      return null;
+      // Try next supported option fallback
     }
   }
+  return null;
 }
 
 export async function stopMediaRecorderSafely(mr: MediaRecorder | null): Promise<void> {
