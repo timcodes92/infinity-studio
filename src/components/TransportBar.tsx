@@ -307,6 +307,7 @@ export const TransportBar: React.FC<TransportBarProps> = React.memo(({
         <button
           type="button"
           onClick={() => onUpdateProject({ metronomeEnabled: !project.metronomeEnabled })}
+          title={project.metronomeEnabled ? 'Turn Metronome Click OFF' : 'Turn Metronome Click ON'}
           className={`h-8 px-2.5 rounded-lg border text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer ${
             project.metronomeEnabled
               ? 'bg-[#00E5FF]/15 border-[#00E5FF]/50 text-[#00E5FF]'
@@ -314,7 +315,7 @@ export const TransportBar: React.FC<TransportBarProps> = React.memo(({
           }`}
         >
           <MetronomeIcon className="w-3.5 h-3.5" />
-          <span>Click</span>
+          <span>{project.metronomeEnabled ? 'Click: ON' : 'Click: OFF'}</span>
         </button>
 
         <button
