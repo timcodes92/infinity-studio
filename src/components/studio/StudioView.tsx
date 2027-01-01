@@ -765,6 +765,7 @@ export const StudioView: React.FC<StudioViewProps> = ({
     micStreamRef.current = null;
     micSourceRef.current = null;
     micPreampRef.current = null;
+    micAnalyserRef.current = null;
     silentSinkRef.current = null;
     recorderProcRef.current = null;
     vocalChainRef.current = null;
@@ -818,21 +819,6 @@ export const StudioView: React.FC<StudioViewProps> = ({
         window.setTimeout(() => setRecordFeedback(null), 4500);
       }
 
-      const src = ctx.createMediaStreamSource(stream);
-      micSourceRef.current = src;
-
-      // Clean unity preamp prevents hot phone mics from hard-clipping
-      const micPreampGain = ctx.createGain();
-      micPreampGain.gain.value = 1.0;
-      micPreampRef.current = micPreampGain;
-
-      const analyser = ctx.createAnalyser();
-      analyser.fftSize = 512;
-      micAnalyserRef.current = analyser;
-
-      src.connect(micPreampGain);
-      micPreampGain.connect(analyser);
-
       const vocalTrack =
         projectRef.current.tracks.find((t) => t.armed && t.type === 'mic') ||
         projectRef.current.tracks.find((t) => t.id === selectedTrackId && t.type === 'mic') ||
@@ -841,7 +827,25 @@ export const StudioView: React.FC<StudioViewProps> = ({
       const autoPitchEnabled = Boolean(vocalTrack?.autoPitch?.enabled);
       const needsLiveFxGraph = micMonitor || autoPitchEnabled;
 
+      // CRITICAL: Only bind the mic MediaStream onto the playback AudioContext when live
+      // monitoring or AutoPitch is explicitly enabled. Leaving audioHub.getContext() completely
+      // decoupled prevents Android Chrome / iOS Safari / Bluetooth from freezing or silencing
+      // the playing song when pressing Record!
       if (needsLiveFxGraph) {
+        const src = ctx.createMediaStreamSource(stream);
+        micSourceRef.current = src;
+
+        const micPreampGain = ctx.createGain();
+        micPreampGain.gain.value = 1.0;
+        micPreampRef.current = micPreampGain;
+
+        const analyser = ctx.createAnalyser();
+        analyser.fftSize = 512;
+        micAnalyserRef.current = analyser;
+
+        src.connect(micPreampGain);
+        micPreampGain.connect(analyser);
+
         let apNode: AudioWorkletNode | null = null;
         if (autoPitchEnabled) {
           try {
@@ -1868,6 +1872,9 @@ export const StudioView: React.FC<StudioViewProps> = ({
       setSelectedTrackId(targetTrack.id);
       setRackTab('vocal');
 
+      const interruptedBefore = audioHub.getLastInterruptedAt();
+      const wasPlayingBeforeMic = isPlayingRef.current;
+
       if (!micActive || !isMicStreamLive(micStreamRef.current)) {
         const micOk = await enableMic();
         if (!micOk) {
@@ -1876,8 +1883,60 @@ export const StudioView: React.FC<StudioViewProps> = ({
           return;
         }
       }
-      // Guarantee AudioContext is running AFTER mic opens so earphone beat never cuts out!
-      await audioHub.forceResumeContext();
+      // Guarantee AudioContext is running & clock advancing AFTER mic opens
+      const postMicCtx = await audioHub.forceResumeContext();
+      const wasInterrupted =
+        audioHub.getLastInterruptedAt() > interruptedBefore ||
+        postMicCtx.state !== 'running' ||
+        activeNodesRef.current.sources.length === 0;
+
+      recordingTargetTrackIdRef.current = targetTrack.id;
+      manualTimelineScrollUntilRef.current = 0;
+      followPlayheadInScrollView(playheadRef.current, true);
+
+      globalAudio.claim('studio', handleStop, {
+        title: projectRef.current.name,
+        subtitle: 'Multi-Track Studio (REC)',
+        returnLabel: 'Return to Studio',
+        currentSec: playheadRef.current,
+        durationSec: getTimelineMaxSec(),
+        isPlaying: true,
+        onTogglePlay: handleStop,
+        onSeek: (sec) => seekToSec(sec),
+      });
+      recordedChunksRef.current = [];
+      mediaRecBlobsRef.current = [];
+      rawMicBlobsRef.current = [];
+      recordedMidiNotesRef.current = [];
+      recordStartSecRef.current = playheadRef.current;
+
+      // Single crystal-clear MediaRecorder directly on hardware mic stream (prevents mobile session resets/static)
+      if (isMicStreamLive(micStreamRef.current)) {
+        rawMicRecorderRef.current = createSafeMediaRecorder(micStreamRef.current!, (blob) => {
+          rawMicBlobsRef.current.push(blob);
+        });
+      }
+      // Only spin up the secondary post-FX MediaRecorder when AutoPitch is explicitly enabled
+      if (targetTrack.autoPitch?.enabled && mediaDestRef.current?.stream) {
+        mediaRecorderRef.current = createSafeMediaRecorder(mediaDestRef.current.stream, (blob) => {
+          mediaRecBlobsRef.current.push(blob);
+        });
+      }
+
+      isRecordingRef.current = true;
+      setIsRecording(true);
+
+      if (!wasPlayingBeforeMic) {
+        isPlayingRef.current = true;
+        setIsPlaying(true);
+        scheduleAudioClipsFrom(playheadRef.current);
+        startPlaybackLoop();
+      } else if (wasInterrupted) {
+        // Only re-schedule if Android/iOS actually interrupted the audio context during mic open
+        audioAnchorCtxTimeRef.current = postMicCtx.currentTime - playheadRef.current;
+        scheduleAudioClipsFrom(playheadRef.current);
+      }
+      return;
     }
 
     recordingTargetTrackIdRef.current = targetTrack.id;
@@ -1900,34 +1959,14 @@ export const StudioView: React.FC<StudioViewProps> = ({
     recordedMidiNotesRef.current = [];
     recordStartSecRef.current = playheadRef.current;
 
-    if (targetTrack.type !== 'synth') {
-      // Single crystal-clear MediaRecorder directly on hardware mic stream (prevents mobile session resets/static)
-      if (isMicStreamLive(micStreamRef.current)) {
-        rawMicRecorderRef.current = createSafeMediaRecorder(micStreamRef.current!, (blob) => {
-          rawMicBlobsRef.current.push(blob);
-        });
-      }
-      // Only spin up the secondary post-FX MediaRecorder when AutoPitch is explicitly enabled
-      if (targetTrack.autoPitch?.enabled && mediaDestRef.current?.stream) {
-        mediaRecorderRef.current = createSafeMediaRecorder(mediaDestRef.current.stream, (blob) => {
-          mediaRecBlobsRef.current.push(blob);
-        });
-      }
-    }
-
     isRecordingRef.current = true;
     setIsRecording(true);
 
-    const liveCtx = audioHub.getContext();
     if (!isPlayingRef.current) {
       isPlayingRef.current = true;
       setIsPlaying(true);
       scheduleAudioClipsFrom(playheadRef.current);
       startPlaybackLoop();
-    } else {
-      // Re-anchor & keep song/beat playing uninterrupted after mic activation
-      audioAnchorCtxTimeRef.current = liveCtx.currentTime - playheadRef.current;
-      scheduleAudioClipsFrom(playheadRef.current);
     }
   }, [
     enableMic,

@@ -425,6 +425,7 @@ class AudioEngineHub {
   private currentSettings: MasteringSettings = createDefaultMastering();
   private gestureHooked = false;
   private silentUnlocked = false;
+  private lastInterruptedAt = 0;
 
   constructor() {
     if (typeof window !== 'undefined' && !this.gestureHooked) {
@@ -477,8 +478,9 @@ class AudioEngineHub {
         const c = this.ctx;
         if (!c) return;
         const hidden = typeof document !== 'undefined' && document.hidden;
-        if (!hidden && (c.state === 'suspended' || (c.state as string) === 'interrupted')) {
-          if (globalAudio.getActiveOwner() !== null) {
+        if (c.state === 'suspended' || (c.state as string) === 'interrupted') {
+          this.lastInterruptedAt = Date.now();
+          if (!hidden && globalAudio.getActiveOwner() !== null) {
             void c.resume().catch(() => {});
           }
         }
@@ -507,23 +509,42 @@ class AudioEngineHub {
     return ctx;
   }
 
+  public getLastInterruptedAt(): number {
+    return this.lastInterruptedAt;
+  }
+
   /**
    * Extra-resilient resume used right after getUserMedia() / Bluetooth route changes,
-   * where mobile browsers briefly interrupt or suspend the AudioContext.
+   * where mobile browsers briefly interrupt, suspend, or freeze AudioContext.currentTime.
    */
   public async forceResumeContext(): Promise<AudioContext> {
     const ctx = this.getContext();
     if (typeof document !== 'undefined' && document.hidden) {
       return ctx;
     }
-    for (let attempt = 0; attempt < 3 && ctx.state !== 'running'; attempt++) {
+    for (let attempt = 0; attempt < 4 && ctx.state !== 'running'; attempt++) {
       try {
         await ctx.resume();
       } catch {
         // ignore and retry once route settles
       }
       if ((ctx.state as string) === 'running') break;
-      await new Promise((r) => window.setTimeout(r, 70 * (attempt + 1)));
+      await new Promise((r) => window.setTimeout(r, 60 * (attempt + 1)));
+    }
+    // Detect Android Chrome silent clock-freeze after mic route switches and kick the audio sink once
+    if ((ctx.state as string) === 'running') {
+      const t0 = ctx.currentTime;
+      await new Promise((r) => window.setTimeout(r, 45));
+      if (ctx.currentTime <= t0 + 0.001 && !document.hidden) {
+        this.lastInterruptedAt = Date.now();
+        try {
+          await ctx.suspend();
+          await new Promise((r) => window.setTimeout(r, 25));
+          await ctx.resume();
+        } catch {
+          // ignore
+        }
+      }
     }
     return ctx;
   }

@@ -620,6 +620,7 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
     micStreamRef.current = null;
     micSourceRef.current = null;
     micPreampRef.current = null;
+    micAnalyserRef.current = null;
     silentSinkRef.current = null;
     recorderProcRef.current = null;
     vocalChainRef.current = null;
@@ -671,20 +672,6 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
         window.setTimeout(() => setRecordFeedback(null), 4500);
       }
 
-      const src = ctx.createMediaStreamSource(stream);
-      micSourceRef.current = src;
-
-      const micPreampGain = ctx.createGain();
-      micPreampGain.gain.value = 1.0;
-      micPreampRef.current = micPreampGain;
-
-      const analyser = ctx.createAnalyser();
-      analyser.fftSize = 512;
-      micAnalyserRef.current = analyser;
-
-      src.connect(micPreampGain);
-      micPreampGain.connect(analyser);
-
       const vocalTrack =
         projectRef.current.tracks.find((t) => t.armed && t.type === 'mic') ||
         projectRef.current.tracks.find((t) => t.type === 'mic');
@@ -692,7 +679,25 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
       const autoPitchEnabled = Boolean(vocalTrack?.autoPitch?.enabled);
       const needsLiveFxGraph = micMonitor || autoPitchEnabled;
 
+      // CRITICAL: Only bind the mic MediaStream onto the playback AudioContext when live
+      // monitoring or AutoPitch is explicitly enabled. Leaving audioHub.getContext() completely
+      // decoupled prevents Android Chrome / iOS Safari / Bluetooth from freezing or silencing
+      // the playing song when pressing Record!
       if (needsLiveFxGraph) {
+        const src = ctx.createMediaStreamSource(stream);
+        micSourceRef.current = src;
+
+        const micPreampGain = ctx.createGain();
+        micPreampGain.gain.value = 1.0;
+        micPreampRef.current = micPreampGain;
+
+        const analyser = ctx.createAnalyser();
+        analyser.fftSize = 512;
+        micAnalyserRef.current = analyser;
+
+        src.connect(micPreampGain);
+        micPreampGain.connect(analyser);
+
         let apNode: AudioWorkletNode | null = null;
         if (autoPitchEnabled) {
           try {
@@ -1601,7 +1606,9 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
       return;
     }
 
-    const resumeSec = isPlayingRef.current ? getLivePlaybackSec() : currentSecRef.current;
+    const interruptedBefore = audioHub.getLastInterruptedAt();
+    const wasPlayingBeforeMic = isPlayingRef.current;
+    const resumeSec = wasPlayingBeforeMic ? getLivePlaybackSec() : currentSecRef.current;
 
     if (!micActive || !isMicStreamLive(micStreamRef.current)) {
       const ok = await enableMic();
@@ -1612,8 +1619,12 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
       }
     }
 
-    // Guarantee AudioContext is running AFTER mic opens so EarPods/earphones keep playing the stems!
-    await audioHub.forceResumeContext();
+    // Guarantee AudioContext is running & clock advancing AFTER mic opens
+    const postMicCtx = await audioHub.forceResumeContext();
+    const wasInterrupted =
+      audioHub.getLastInterruptedAt() > interruptedBefore ||
+      postMicCtx.state !== 'running' ||
+      !sourceNodeRef.current;
 
     recordedChunksRef.current = [];
     mediaRecBlobsRef.current = [];
@@ -1641,7 +1652,7 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
     setIsRecording(true);
     setRecordFeedback(null);
 
-    if (!isPlayingRef.current) {
+    if (!wasPlayingBeforeMic) {
       globalAudio.claim('stems', () => handleStop(), {
         title: trackNameRef.current,
         subtitle: '6-Stem Isolator (REC)',
@@ -1655,8 +1666,8 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
       isPlayingRef.current = true;
       setIsPlaying(true);
       await startFromOffset(resumeSec);
-    } else {
-      // Re-anchor & keep song audible after Bluetooth/mobile mic activation
+    } else if (wasInterrupted) {
+      // Only re-launch if Android/iOS actually interrupted the audio context during mic open
       const graph = await ensureGraph();
       launchSourceAtOffset(graph, resumeSec);
     }

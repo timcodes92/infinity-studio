@@ -81,20 +81,15 @@ export interface AcquiredMicResult {
   inputs: AudioInputOption[];
 }
 
-function buildAudioConstraints(deviceId: string | undefined, rawMode: boolean): MediaTrackConstraints {
-  const base: MediaTrackConstraints = rawMode
-    ? {
-        echoCancellation: false,
-        noiseSuppression: false,
-        autoGainControl: false,
-      }
-    : {
-        // Clean voice-recorder defaults: reduce feedback, hiss, and background static across
-        // phone mics, laptop mics, and Bluetooth headsets.
-        echoCancellation: true,
-        noiseSuppression: true,
-        autoGainControl: true,
-      };
+function buildAudioConstraints(deviceId: string | undefined, _rawMode: boolean): MediaTrackConstraints {
+  // Explicitly set echoCancellation/noiseSuppression/autoGainControl to false so Android Chrome,
+  // iOS Safari, and Bluetooth headsets stay in normal stereo media playback mode (MODE_NORMAL)
+  // instead of switching to phone-call mode (MODE_IN_COMMUNICATION) which kills song playback!
+  const base: MediaTrackConstraints = {
+    echoCancellation: false,
+    noiseSuppression: false,
+    autoGainControl: false,
+  };
   if (deviceId && deviceId !== 'auto' && deviceId !== 'default') {
     base.deviceId = { ideal: deviceId };
   }
