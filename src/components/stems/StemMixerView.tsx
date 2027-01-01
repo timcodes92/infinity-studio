@@ -2209,7 +2209,7 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
                 className="px-4 py-2 rounded-full bg-[#F12C4C]/15 hover:bg-[#F12C4C]/25 border border-[#F12C4C]/45 text-xs font-semibold text-white inline-flex items-center gap-1.5 transition-colors duration-150 active:scale-95 cursor-pointer"
               >
                 <Download className="w-3.5 h-3.5 text-[#F12C4C]" />
-                <span>Download .WAV</span>
+                <span>Download Mix (.WAV)</span>
               </button>
             </>
           )}
@@ -2237,7 +2237,7 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
               ) : (
                 <>
                   <BookmarkPlus className={`w-3.5 h-3.5 ${hasUnsavedChanges ? 'text-white' : 'text-[#F12C4C]'}`} />
-                  <span>{hasUnsavedChanges ? 'Save Changes' : 'Save Project'}</span>
+                  <span>Save</span>
                 </>
               )}
             </button>
@@ -2253,7 +2253,7 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
               className="px-3 py-2 rounded-full bg-[#12121A] hover:bg-[#1A1A26] border border-[#262634] hover:border-[#00E5FF]/55 text-xs font-semibold text-zinc-200 inline-flex items-center gap-1.5 transition-colors duration-150 active:scale-95 cursor-pointer"
             >
               <Edit3 className="w-3.5 h-3.5 text-[#00E5FF]" />
-              <span>Save As Copy</span>
+              <span>Save As</span>
             </button>
           )}
         </div>

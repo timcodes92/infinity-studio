@@ -96,7 +96,7 @@ export const TransportBar: React.FC<TransportBarProps> = React.memo(({
               ) : (
                 <>
                   <Save className={`w-3 h-3 ${hasUnsaved ? 'text-white' : 'text-[#F12C4C]'}`} />
-                  <span>{hasUnsaved ? 'Save Changes' : 'Save'}</span>
+                  <span>Save</span>
                 </>
               )}
             </button>
@@ -118,16 +118,16 @@ export const TransportBar: React.FC<TransportBarProps> = React.memo(({
                 ? 'text-emerald-400 font-semibold'
                 : hasUnsaved
                 ? 'text-amber-400 font-semibold'
-                : 'text-zinc-500'
+                : 'text-emerald-400/80'
             }`}
           >
             {justSaved
-              ? 'Saved'
+              ? 'Saved ✓'
               : saveStatus === 'saving'
-              ? 'Syncing...'
+              ? 'Saving...'
               : hasUnsaved
-              ? 'Unsaved edits'
-              : 'Saved'}
+              ? 'Auto-saving...'
+              : 'Saved ✓'}
           </span>
         </div>
       </div>
@@ -325,7 +325,7 @@ export const TransportBar: React.FC<TransportBarProps> = React.memo(({
           className="h-8 px-3 rounded-lg bg-[#F12C4C] hover:bg-[#ff3b5c] disabled:opacity-50 text-white text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
         >
           <Download className="w-3.5 h-3.5" />
-          <span>{isExporting ? 'Rendering...' : 'Export .WAV'}</span>
+          <span>{isExporting ? 'Exporting...' : 'Download Mix'}</span>
         </button>
       </div>
     </div>

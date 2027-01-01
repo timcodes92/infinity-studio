@@ -237,7 +237,7 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
                   <span>{activeProject.tracks.length} tracks</span>
                   <span>·</span>
                   <span className={isCurrentActiveInVault && !hasUnsavedChanges ? 'text-emerald-400' : 'text-amber-400'}>
-                    {isCurrentActiveInVault && !hasUnsavedChanges ? 'All Edits Saved' : 'Unsaved Edits'}
+                    {isCurrentActiveInVault && !hasUnsavedChanges ? 'Auto-saved ✓' : 'Auto-saving...'}
                   </span>
                 </div>
               </div>
@@ -262,7 +262,7 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
                 ) : (
                   <>
                     <BookmarkPlus className="w-3.5 h-3.5" />
-                    <span>{isCurrentActiveInVault && hasUnsavedChanges ? 'Save Updates' : 'Save Project'}</span>
+                    <span>Save Project</span>
                   </>
                 )}
               </button>

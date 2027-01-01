@@ -56,6 +56,7 @@ import {
   resolveBestRecordedBuffer,
   stopMediaRecorderSafely,
 } from '../../audio/micEngine';
+import { analyzeChordsAndKey, detectBpmFromBuffer } from '../../audio/stemAnalyzer';
 import { createDrumMasterBus, DRUM_ROWS, DrumMasterBus, triggerDrumHit, triggerSynthNote } from '../../audio/synthAndDrums';
 import {
   buildVocalFxChain,
@@ -2024,13 +2025,16 @@ export const StudioView: React.FC<StudioViewProps> = ({
       peaks = computeWaveformPeaks(audioBuf, 480);
     }
 
+    const hasExistingAudioClip = projectRef.current.tracks.some(
+      (t) => (t.type === 'audio' || t.type === 'mic') && t.clips.some((c) => Boolean(c.audioBlobId))
+    );
     const newTrack = createTrack('audio', project.tracks.length, trackTitle);
     newTrack.armed = false;
     newTrack.clips = [
       {
         id: makeId('clp'),
         name: file.name,
-        startSec: playheadRef.current,
+        startSec: hasExistingAudioClip ? playheadRef.current : 0,
         offsetSec: 0,
         durationSec: audioBuf.duration,
         sourceDurationSec: audioBuf.duration,
@@ -2039,18 +2043,40 @@ export const StudioView: React.FC<StudioViewProps> = ({
       },
     ];
 
+    const shouldAlsoLinkToStems = !projectRef.current.stemData?.audioBlobId;
+    const stemUpdate = shouldAlsoLinkToStems
+      ? (() => {
+          const bpm = detectBpmFromBuffer(audioBuf);
+          const { key, scale, chords } = analyzeChordsAndKey(audioBuf, bpm);
+          return {
+            ...projectRef.current.stemData,
+            trackName: trackTitle,
+            audioBlobId: blobId,
+            detectedBpm: bpm,
+            detectedKey: key,
+            detectedScale: scale,
+            chords,
+          };
+        })()
+      : projectRef.current.stemData;
+
     const nextProj = {
       ...projectRef.current,
       updatedAt: Date.now(),
       tracks: [...projectRef.current.tracks, newTrack],
+      stemData: stemUpdate,
     };
     projectRef.current = nextProj;
     onUpdateProject((prev) => ({
       ...prev,
       tracks: [...prev.tracks, newTrack],
+      stemData: shouldAlsoLinkToStems ? stemUpdate : prev.stemData,
     }));
     onImmediatePersistSession?.(nextProj);
     setSelectedTrackId(newTrack.id);
+    if (!hasExistingAudioClip) {
+      seekToSec(0);
+    }
   };
 
   const updateTrack = useCallback(

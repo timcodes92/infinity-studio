@@ -17,6 +17,7 @@ import {
 } from './audio/wavExporter';
 import { GlobalMiniPlayer } from './components/GlobalMiniPlayer';
 import { Header } from './components/Header';
+import { LiveMixStatusBar } from './components/LiveMixStatusBar';
 import { MobileBottomNav } from './components/MobileBottomNav';
 import { ProjectsView } from './components/ProjectsView';
 import { RecordingsModal } from './components/RecordingsModal';
@@ -327,10 +328,12 @@ export default function App() {
     trackId?: string;
   } | null>(null);
   const [justSaved, setJustSaved] = useState(false);
+  const [isAutoSaving, setIsAutoSaving] = useState(false);
   const [isAppHidden, setIsAppHidden] = useState(
     () => typeof document !== 'undefined' && document.hidden
   );
   const justSavedTimerRef = useRef<number | null>(null);
+  const autoSaveTimerRef = useRef<number | null>(null);
   const [vaultToast, setVaultToast] = useState<string | null>(null);
   const [recordingsModalOpen, setRecordingsModalOpen] = useState(false);
   const [persistedRecordings, setPersistedRecordings] = useState<PersistedAudioMetadata[]>([]);
@@ -484,6 +487,76 @@ export default function App() {
     }, 220);
     return () => window.clearTimeout(t);
   }, [activeProject]);
+
+  // Smart Auto-Save into Projects Vault & IndexedDB whenever a real song/recording/saved project changes
+  useEffect(() => {
+    if (isAudioHydrating) return;
+    const deletedProjIds = loadIdSet(DELETED_PROJECTS_KEY);
+    if (deletedProjIds.has(activeProject.id)) return;
+
+    const alreadyInVault = vaultProjectsRef.current.some((p) => p.id === activeProject.id);
+    const hasRealAudio =
+      Boolean(activeProject.stemData?.audioBlobId) ||
+      activeProject.tracks.some((tr) => tr.clips.some((c) => Boolean(c.audioBlobId)));
+    if (!alreadyInVault && !hasRealAudio) return;
+
+    const currentFp = getProjectFingerprint(activeProject);
+    if (alreadyInVault && currentFp === savedFingerprint) return;
+
+    if (autoSaveTimerRef.current !== null) {
+      window.clearTimeout(autoSaveTimerRef.current);
+    }
+
+    autoSaveTimerRef.current = window.setTimeout(() => {
+      autoSaveTimerRef.current = null;
+      void (async () => {
+        if (pendingFinalizeRef.current) {
+          try {
+            await pendingFinalizeRef.current;
+          } catch {
+            // ignore
+          }
+        }
+        const latest = activeProjectRef.current;
+        if (!latest || loadIdSet(DELETED_PROJECTS_KEY).has(latest.id)) return;
+
+        setIsAutoSaving(true);
+        try {
+          const snapshot = JSON.parse(JSON.stringify(latest)) as StudioProject;
+          snapshot.updatedAt = Date.now();
+          const savedDb = await saveProjectToInfinityDB(snapshot);
+          const { projects: localVaultList } = saveProjectToVault(
+            snapshot,
+            snapshot.name?.trim() || 'Untitled Studio Session',
+            { saveAsNewCopy: false }
+          );
+          if (savedDb || localVaultList.length > 0) {
+            const others = mergeLocalProjects(
+              localVaultList.filter((p) => p.id !== snapshot.id),
+              vaultProjectsRef.current.filter((p) => p.id !== snapshot.id)
+            );
+            const nextList = [snapshot, ...others];
+            vaultProjectsRef.current = nextList;
+            setVaultProjects(nextList);
+            if (activeProjectRef.current.id === latest.id) {
+              setSavedFingerprint(getProjectFingerprint(activeProjectRef.current));
+            }
+          }
+        } catch {
+          // ignore transient auto-save write errors
+        } finally {
+          setIsAutoSaving(false);
+        }
+      })();
+    }, 900);
+
+    return () => {
+      if (autoSaveTimerRef.current !== null) {
+        window.clearTimeout(autoSaveTimerRef.current);
+        autoSaveTimerRef.current = null;
+      }
+    };
+  }, [activeProject, isAudioHydrating, savedFingerprint]);
 
   // Helper to rebuild deterministic exploded stem buffers (stem_<sourceId>_<stemId>) if referenced
   const hydrateVirtualStemClips = useCallback(async (proj: StudioProject) => {
@@ -1273,6 +1346,20 @@ export default function App() {
       const wavBlob = encodeAudioBufferToWav(rendered);
       const safeName = (target.name || 'infinitystudio-mix').replace(/[^a-z0-9-_]+/gi, '_');
       triggerBlobDownload(wavBlob, `${safeName}_mastered.wav`);
+      const hasMasteringEdit =
+        Boolean(target.mastering && !target.mastering.bypass) &&
+        (Math.abs(target.mastering.eqLowGainDb) >= 0.3 ||
+          Math.abs(target.mastering.eqMidGainDb) >= 0.3 ||
+          Math.abs(target.mastering.eqHighGainDb) >= 0.3);
+      const hasAnyMixEdit =
+        hasMasteringEdit ||
+        hasCustomStemMix ||
+        micTracksWithClips.length > 0;
+      showVaultToast(
+        hasAnyMixEdit
+          ? `✓ Downloaded mixed song "${safeName}_mastered.wav" with all your edits!`
+          : `✓ Downloaded "${safeName}_mastered.wav" (Original 0dB — adjust Bass/EQ/Stems first for a custom mix).`
+      );
       void sendStudioNotification(
         'Export Complete',
         'Export Complete: Your studio master is ready!',
@@ -1447,10 +1534,27 @@ export default function App() {
           peaks: entry.peaks.length > 0 ? entry.peaks : computeWaveformPeaks(buffer, 480),
         },
       ];
+      const shouldAlsoLinkToStems = !activeProjectRef.current.stemData?.audioBlobId;
+      const stemUpdate = shouldAlsoLinkToStems
+        ? (() => {
+            const { key, scale, chords } = analyzeChordsAndKey(buffer, entry.bpm);
+            return {
+              ...activeProjectRef.current.stemData,
+              trackName: entry.name,
+              audioBlobId: entry.id,
+              detectedBpm: entry.bpm,
+              detectedKey: key,
+              detectedScale: scale,
+              chords,
+            };
+          })()
+        : activeProjectRef.current.stemData;
+
       const nextProj: StudioProject = {
         ...activeProjectRef.current,
         updatedAt: Date.now(),
         tracks: [...activeProjectRef.current.tracks, newTrack],
+        stemData: stemUpdate,
       };
       activeProjectRef.current = nextProj;
       saveActiveSessionSnapshot(nextProj);
@@ -1458,13 +1562,53 @@ export default function App() {
       handleUpdateProject((prev) => ({
         ...prev,
         tracks: [...prev.tracks, newTrack],
+        stemData: shouldAlsoLinkToStems ? stemUpdate : prev.stemData,
       }));
+      showVaultToast(
+        shouldAlsoLinkToStems
+          ? `✓ "${entry.name}" is LIVE in Studio & Stems — ready to mix!`
+          : `✓ Added "${entry.name}" to Studio!`
+      );
       if (activeMode !== 'studio') {
         setActiveMode('studio');
       }
     },
-    [activeMode, handleUpdateProject, resolveSharedBuffer]
+    [activeMode, handleUpdateProject, resolveSharedBuffer, showVaultToast]
   );
+
+  const handleUseStudioSongInStems = useCallback(async () => {
+    const clip = activeProjectRef.current.tracks
+      .filter((t) => t.type === 'audio')
+      .flatMap((t) => t.clips)
+      .find((c) => Boolean(c.audioBlobId));
+    if (!clip?.audioBlobId) return;
+    let buffer = audioBufferMap.current.get(clip.audioBlobId);
+    if (!buffer) {
+      await ensureProjectAudioHydrated(activeProjectRef.current);
+      buffer = audioBufferMap.current.get(clip.audioBlobId);
+    }
+    if (!buffer) {
+      showVaultToast('Could not load song audio — please re-import it in Stems.');
+      return;
+    }
+    const cleanName = (clip.name || activeProjectRef.current.name).replace(/\.[^.]+$/, '');
+    const bpm = detectBpmFromBuffer(buffer);
+    const { key, scale, chords } = analyzeChordsAndKey(buffer, bpm);
+    handleUpdateProject((prev) => ({
+      ...prev,
+      stemData: {
+        ...prev.stemData,
+        trackName: cleanName,
+        audioBlobId: clip.audioBlobId,
+        detectedBpm: bpm,
+        detectedKey: key,
+        detectedScale: scale,
+        chords,
+      },
+    }));
+    setAudioHydrationTick((n) => n + 1);
+    showVaultToast(`✓ "${cleanName}" is now LIVE in Stems!`);
+  }, [ensureProjectAudioHydrated, handleUpdateProject, showVaultToast]);
 
   const handleSplitStemsFromLibrary = useCallback(
     async (entry: SharedTrackEntry) => {
@@ -1865,6 +2009,23 @@ export default function App() {
   const isActiveInVault = vaultProjects.some((p) => p.id === activeProject.id);
   const hasUnsavedChanges =
     !isActiveInVault || getProjectFingerprint(activeProject) !== savedFingerprint;
+  const effectiveSaveStatus: 'saved' | 'saving' | 'unsaved' = isAutoSaving
+    ? 'saving'
+    : hasUnsavedChanges
+    ? 'unsaved'
+    : 'saved';
+
+  const studioSongClipForStems = activeProject.tracks
+    .filter((t) => t.type === 'audio')
+    .flatMap((t) => t.clips)
+    .find((c) => Boolean(c.audioBlobId));
+  const availableStudioSong =
+    studioSongClipForStems && !activeProject.stemData?.audioBlobId
+      ? {
+          name: (studioSongClipForStems.name || activeProject.name).replace(/\.[^.]+$/, ''),
+          onUse: () => void handleUseStudioSongInStems(),
+        }
+      : null;
 
   const currentLocationLabel =
     activeMode === 'projects'
@@ -1930,9 +2091,19 @@ export default function App() {
         }`}
       >
         <div className={activeMode === 'studio' ? 'flex-1 flex flex-col min-w-0' : 'hidden'}>
+          <LiveMixStatusBar
+            mode="studio"
+            project={activeProject}
+            saveStatus={effectiveSaveStatus}
+            justSaved={justSaved}
+            isExporting={isExportingDrawer}
+            onImportAudio={() => quickImportInputRef.current?.click()}
+            onDownloadMix={() => void handleQuickExportMixdown()}
+            onSaveNow={handleQuickSaveProject}
+          />
           <StudioView
             project={activeProject}
-            saveStatus={hasUnsavedChanges ? 'unsaved' : 'saved'}
+            saveStatus={effectiveSaveStatus}
             justSaved={justSaved}
             audioBufferMap={audioBufferMap}
             audioHydrationTick={audioHydrationTick}
@@ -1970,6 +2141,17 @@ export default function App() {
         </div>
 
         <div className={activeMode === 'stems' ? 'flex-1 flex flex-col min-w-0' : 'hidden'}>
+          <LiveMixStatusBar
+            mode="stems"
+            project={activeProject}
+            saveStatus={effectiveSaveStatus}
+            justSaved={justSaved}
+            isExporting={isExportingDrawer}
+            onImportAudio={() => quickImportInputRef.current?.click()}
+            onDownloadMix={() => void handleQuickExportMixdown()}
+            onSaveNow={handleQuickSaveProject}
+            availableStudioSong={availableStudioSong}
+          />
           <StemMixerView
             project={activeProject}
             audioBufferMap={audioBufferMap}

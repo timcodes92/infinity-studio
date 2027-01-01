@@ -243,7 +243,7 @@ export const Header: React.FC<HeaderProps> = ({
               ) : (
                 <>
                   <BookmarkPlus className="w-3.5 h-3.5" />
-                  <span>{hasUnsavedChanges ? 'Save Changes' : 'Save Project'}</span>
+                  <span>Save Project</span>
                 </>
               )}
             </button>
