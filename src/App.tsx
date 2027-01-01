@@ -1034,9 +1034,10 @@ export default function App() {
       // Always resolve the newest & richest version across memory & InfinityProjectsDB
       const source = await resolveLatestProjectVersion(proj);
       const parsed = JSON.parse(JSON.stringify(source)) as StudioProject;
-      const restored: StudioProject = isLegacyDefaultMastering(parsed.mastering)
+      const withMaster: StudioProject = isLegacyDefaultMastering(parsed.mastering)
         ? { ...parsed, mastering: createDefaultMastering() }
         : parsed;
+      const restored = stripBuiltInStarterDemoClips(withMaster).project;
 
       await ensureProjectAudioHydrated(restored);
       const neededIds = collectReferencedBlobIds(restored);

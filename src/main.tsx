@@ -6,8 +6,25 @@ import { AuthProvider } from './context/AuthContext.tsx';
 import './index.css';
 
 if (import.meta.env.PROD) {
+  let didReloadForSw = false;
+  if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (didReloadForSw) return;
+      didReloadForSw = true;
+      window.location.reload();
+    });
+  }
   registerSW({
     immediate: true,
+    onRegisteredSW(_swUrl, reg) {
+      if (!reg) return;
+      void reg.update().catch(() => {});
+      document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'visible') {
+          void reg.update().catch(() => {});
+        }
+      });
+    },
     onRegisterError() {
       // Ignore SW registration failures inside restricted preview iframes
     },

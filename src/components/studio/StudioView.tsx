@@ -1031,7 +1031,7 @@ export const StudioView: React.FC<StudioViewProps> = ({
       const hasSolo = proj.tracks.some((t) => t.solo);
       const audibleTracks = proj.tracks.filter((t) => (hasSolo ? t.solo : !t.muted));
       const singleAudioMode =
-        audibleTracks.filter((t) => t.clips.length > 0 || (t.type === 'drums')).length === 1 &&
+        audibleTracks.filter((t) => t.clips.length > 0).length === 1 &&
         audibleTracks.some((t) => t.type === 'audio' && t.clips.length > 0);
       const now = ctx.currentTime;
 
