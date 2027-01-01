@@ -123,19 +123,17 @@ export function buildMasteringChain(ctx: BaseAudioContext, initial: MasteringSet
   const input = ctx.createGain();
   const output = ctx.createGain();
 
-  // Pure bit-exact dry bypass branch: NO highpass, NO EQ, NO compressor, NO limiter, NO waveshaper, NO M/S matrix!
-  // Sample-for-sample identical to native Google Files / phone audio player.
-  const dryBypassGain = ctx.createGain();
-  dryBypassGain.gain.value = 1;
-  const processedGain = ctx.createGain();
-  processedGain.gain.value = 0;
+  const finiteClamp = (val: number | undefined, fallback: number, min: number, max: number): number => {
+    const n = typeof val === 'number' && Number.isFinite(val) ? val : fallback;
+    return Math.max(min, Math.min(max, n));
+  };
 
-  // Gentle automatic headroom trim before EQ so boosting Bass adds deep relative weight
-  // without making the whole song quiet or muffled.
+  // Gentle proportional headroom trim before EQ so boosting Bass stays punchy, warm, and loud
+  // without choking or ducking vocals.
   const preEqTrim = ctx.createGain();
   preEqTrim.gain.value = 1.0;
 
-  // Real Bass Boost BiquadFilterNode (lowshelf @ 100 Hz, -12dB to +15dB)
+  // Zero-latency serial EQ core (at 0 dB gain every BiquadFilter is exact bit-transparent unity H(z) = 1).
   const lowEq = ctx.createBiquadFilter();
   lowEq.type = 'lowshelf';
   lowEq.frequency.value = BASS_BOOST_FREQ_HZ;
@@ -143,11 +141,42 @@ export function buildMasteringChain(ctx: BaseAudioContext, initial: MasteringSet
 
   const midEq = ctx.createBiquadFilter();
   midEq.type = 'peaking';
+  midEq.frequency.value = 1400;
+  midEq.Q.value = 0.9;
   midEq.gain.value = 0;
 
   const highEq = ctx.createBiquadFilter();
   highEq.type = 'highshelf';
+  highEq.frequency.value = 10500;
   highEq.gain.value = 0;
+
+  // Transparent soft-knee peak ceiling (strictly linear y = x for |x| <= 0.96, zero oversampling FIR coloration,
+  // zero DynamicsCompressorNode lookahead delay or vocal pumping during Bass boosts!).
+  const safetyClipper = ctx.createWaveShaper();
+  const clipSamples = 4096;
+  const clipCurve = new Float32Array(clipSamples);
+  const kneeStart = 0.96;
+  for (let i = 0; i < clipSamples; i++) {
+    const x = (i * 2) / (clipSamples - 1) - 1;
+    const absX = Math.abs(x);
+    if (absX <= kneeStart) {
+      clipCurve[i] = x;
+    } else {
+      const over = (absX - kneeStart) / (1 - kneeStart);
+      const shaped = kneeStart + (1 - kneeStart) * Math.tanh(over);
+      clipCurve[i] = Math.sign(x) * Math.min(0.995, shaped);
+    }
+  }
+  safetyClipper.curve = clipCurve;
+  safetyClipper.oversample = 'none';
+
+  // Direct zero-latency output gate for Original & EQ-only (Bass Boost) modes
+  const directEqGate = ctx.createGain();
+  directEqGate.gain.value = 1;
+
+  // Optional mastering dynamics / width / limiter gate (only engaged for Master Profiles or Limiter Drive > 0)
+  const dynamicsBusGate = ctx.createGain();
+  dynamicsBusGate.gain.value = 0;
 
   const compDryGain = ctx.createGain();
   const compWetGain = ctx.createGain();
@@ -194,48 +223,33 @@ export function buildMasteringChain(ctx: BaseAudioContext, initial: MasteringSet
   sideToL.gain.value = 1;
   sideToR.gain.value = -1;
 
-  // Gentle Loudness Drive + Transparent Peak Limiter
+  // Optional Loudness Drive + Peak Limiter (engaged ONLY when user explicitly raises Limiter Drive or picks a Master Profile)
   const driveGain = ctx.createGain();
   driveGain.gain.value = 1.0;
 
   const limiter = ctx.createDynamicsCompressor();
   limiter.threshold.value = -0.2;
-  limiter.knee.value = 0.5;
-  limiter.ratio.value = 20;
-  limiter.attack.value = 0.003;
-  limiter.release.value = 0.09;
+  limiter.knee.value = 1.0;
+  limiter.ratio.value = 16;
+  limiter.attack.value = 0.004;
+  limiter.release.value = 0.12;
 
-  // Safety soft clip on processed EQ branch ONLY (never touches dry original audio; zero oversampling FIR coloration)
-  const safetyClipper = ctx.createWaveShaper();
-  const clipSamples = 4096;
-  const clipCurve = new Float32Array(clipSamples);
-  const kneeStart = 0.992;
-  for (let i = 0; i < clipSamples; i++) {
-    const x = (i * 2) / (clipSamples - 1) - 1;
-    const absX = Math.abs(x);
-    if (absX <= kneeStart) {
-      clipCurve[i] = x;
-    } else {
-      const over = (absX - kneeStart) / (1 - kneeStart);
-      const shaped = kneeStart + (1 - kneeStart) * Math.tanh(over);
-      clipCurve[i] = Math.sign(x) * Math.min(0.999, shaped);
-    }
-  }
-  safetyClipper.curve = clipCurve;
-  safetyClipper.oversample = 'none';
+  const dynSafetyClipper = ctx.createWaveShaper();
+  dynSafetyClipper.curve = clipCurve;
+  dynSafetyClipper.oversample = 'none';
 
-  // TRUE BIT-EXACT Dry Original Path -> STRAIGHT to output!
-  // Zero DynamicsCompressorNode lookahead/knee pumping, zero WaveShaper FIR coloration.
-  input.connect(dryBypassGain);
-  dryBypassGain.connect(output);
-
-  // Processed EQ / Mastering Path
+  // Wire serial zero-latency EQ core
   input.connect(preEqTrim);
   preEqTrim.connect(lowEq);
   lowEq.connect(midEq);
   midEq.connect(highEq);
 
-  // Compressor bypass when neutral
+  // Branch A: Pure zero-latency Original / Bass & EQ path (ZERO DynamicsCompressorNode!)
+  highEq.connect(safetyClipper);
+  safetyClipper.connect(directEqGate);
+  directEqGate.connect(output);
+
+  // Branch B: Full mastering dynamics path (only active when user enables Master Profile or Limiter Drive)
   const postCompBus = ctx.createGain();
   highEq.connect(compDryGain);
   compDryGain.connect(postCompBus);
@@ -243,11 +257,9 @@ export function buildMasteringChain(ctx: BaseAudioContext, initial: MasteringSet
   compressor.connect(compWetGain);
   compWetGain.connect(postCompBus);
 
-  // Width bypass when stereoWidth === 100
   postCompBus.connect(widthDryGain);
   widthDryGain.connect(driveGain);
 
-  // Width M/S matrix when stereoWidth !== 100
   postCompBus.connect(splitter);
   splitter.connect(lToMid, 0);
   splitter.connect(rToMid, 1);
@@ -273,92 +285,120 @@ export function buildMasteringChain(ctx: BaseAudioContext, initial: MasteringSet
   widthWetGain.connect(driveGain);
 
   driveGain.connect(limiter);
-  limiter.connect(safetyClipper);
-  safetyClipper.connect(processedGain);
-  processedGain.connect(output);
+  limiter.connect(dynSafetyClipper);
+  dynSafetyClipper.connect(dynamicsBusGate);
+  dynamicsBusGate.connect(output);
+
+  let activePath: 'direct' | 'dynamics' = 'direct';
+
+  const switchOutputPath = (next: 'direct' | 'dynamics', t: number) => {
+    if (next === activePath) {
+      directEqGate.gain.cancelScheduledValues(t);
+      dynamicsBusGate.gain.cancelScheduledValues(t);
+      directEqGate.gain.setValueAtTime(next === 'direct' ? 1 : 0, t);
+      dynamicsBusGate.gain.setValueAtTime(next === 'dynamics' ? 1 : 0, t);
+      return;
+    }
+    activePath = next;
+    // Hard non-overlapping swap prevents 0ms vs 6ms DynamicsCompressor comb-filtering!
+    directEqGate.gain.cancelScheduledValues(t);
+    dynamicsBusGate.gain.cancelScheduledValues(t);
+    directEqGate.gain.setValueAtTime(next === 'direct' ? 1 : 0, t);
+    dynamicsBusGate.gain.setValueAtTime(next === 'dynamics' ? 1 : 0, t);
+  };
+
+  const setSmooth = (param: AudioParam, target: number, t: number, tc = 0.015) => {
+    if (!Number.isFinite(target)) return;
+    try {
+      param.cancelScheduledValues(t);
+      param.setTargetAtTime(target, t, tc);
+    } catch {
+      param.value = target;
+    }
+  };
 
   const update = (s: MasteringSettings) => {
     const t = ctx.currentTime;
 
-    const safeCeilingDb = Math.max(
-      -4,
-      Math.min(-0.1, Number.isFinite(s.limiterCeilingDb) ? s.limiterCeilingDb : -0.2)
-    );
-
-    if (s.bypass) {
-      // Pure bit-exact pass-through: ZERO compressor, ZERO limiter, ZERO waveshaper!
-      dryBypassGain.gain.setTargetAtTime(1, t, 0.012);
-      processedGain.gain.setTargetAtTime(0, t, 0.012);
+    if (!s || s.bypass) {
+      // Exact zero-latency Original unity sound: zero trim, zero EQ, zero compressor, zero limiter!
+      preEqTrim.gain.cancelScheduledValues(t);
+      preEqTrim.gain.setValueAtTime(1.0, t);
+      lowEq.type = 'lowshelf';
+      lowEq.frequency.cancelScheduledValues(t);
+      lowEq.frequency.setValueAtTime(BASS_BOOST_FREQ_HZ, t);
+      lowEq.gain.cancelScheduledValues(t);
+      lowEq.gain.setValueAtTime(0, t);
+      midEq.gain.cancelScheduledValues(t);
+      midEq.gain.setValueAtTime(0, t);
+      highEq.gain.cancelScheduledValues(t);
+      highEq.gain.setValueAtTime(0, t);
+      switchOutputPath('direct', t);
       return;
     }
 
-    limiter.threshold.setTargetAtTime(safeCeilingDb, t, 0.015);
-    limiter.knee.setTargetAtTime(0.5, t, 0.015);
-    limiter.ratio.setTargetAtTime(20, t, 0.015);
-    limiter.attack.setTargetAtTime(0.003, t, 0.015);
-    limiter.release.setTargetAtTime(0.09, t, 0.015);
+    const bassGainDb = finiteClamp(s.eqLowGainDb, 0, -12, 15);
+    const midGainDb = finiteClamp(s.eqMidGainDb, 0, -12, 12);
+    const highGainDb = finiteClamp(s.eqHighGainDb, 0, -12, 12);
+    const widthPct = finiteClamp(s.stereoWidth, 100, 0, 160);
+    const driveDb = finiteClamp(s.limiterDriveDb, 0, 0, 6);
+    const safeCeilingDb = finiteClamp(s.limiterCeilingDb, -0.2, -4, -0.1);
+    const compRatio = finiteClamp(s.compRatio, 1.4, 1, 4);
+    const compThresholdDb = finiteClamp(s.compThresholdDb, -8, -24, 0);
 
-    const bassGainDb = Math.max(-12, Math.min(15, Number.isFinite(s.eqLowGainDb) ? s.eqLowGainDb : 0));
-    const midGainDb = Math.max(-12, Math.min(12, Number.isFinite(s.eqMidGainDb) ? s.eqMidGainDb : 0));
-    const highGainDb = Math.max(-12, Math.min(12, Number.isFinite(s.eqHighGainDb) ? s.eqHighGainDb : 0));
-    const widthPct = Number.isFinite(s.stereoWidth) ? s.stereoWidth : 100;
-    const driveDb = Math.max(0, Math.min(6, Number.isFinite(s.limiterDriveDb) ? s.limiterDriveDb : 0));
-
-    // If all processed controls are completely neutral, automatically use pure dry bypass
-    const isEffectivelyFlat =
-      Math.abs(bassGainDb) < 0.05 &&
-      Math.abs(midGainDb) < 0.05 &&
-      Math.abs(highGainDb) < 0.05 &&
-      Math.abs(widthPct - 100) < 1 &&
-      driveDb < 0.05 &&
-      (s.compRatio ?? 1) <= 1.45 &&
-      (s.compThresholdDb ?? -8) >= -10;
-
-    if (isEffectivelyFlat) {
-      dryBypassGain.gain.setTargetAtTime(1, t, 0.012);
-      processedGain.gain.setTargetAtTime(0, t, 0.012);
-      return;
-    }
-
-    dryBypassGain.gain.setTargetAtTime(0, t, 0.012);
-    processedGain.gain.setTargetAtTime(1, t, 0.012);
-
-    // Gentle proportional headroom trim so boosting Bass stays punchy & loud without muffling or pumping
+    // Gentle proportional headroom trim so Bass boost stays deep & loud without choking vocals
     const posBass = Math.max(0, bassGainDb);
     const posMid = Math.max(0, midGainDb);
     const posHigh = Math.max(0, highGainDb);
-    const trimDb = -Math.min(4.5, posBass * 0.25 + posMid * 0.15 + posHigh * 0.12);
-    preEqTrim.gain.setTargetAtTime(Math.pow(10, trimDb / 20), t, 0.015);
+    const trimDb = -Math.min(3.5, posBass * 0.2 + posMid * 0.12 + posHigh * 0.1);
+    setSmooth(preEqTrim.gain, Math.pow(10, trimDb / 20), t, 0.015);
 
-    const bassFreq = Math.max(45, Math.min(200, s.eqLowFreq || BASS_BOOST_FREQ_HZ));
+    const bassFreq = finiteClamp(s.eqLowFreq, BASS_BOOST_FREQ_HZ, 45, 200);
     lowEq.type = 'lowshelf';
-    lowEq.frequency.setTargetAtTime(bassFreq, t, 0.015);
-    lowEq.gain.setTargetAtTime(bassGainDb, t, 0.015);
+    setSmooth(lowEq.frequency, bassFreq, t, 0.015);
+    setSmooth(lowEq.gain, bassGainDb, t, 0.015);
 
-    midEq.frequency.setTargetAtTime(Math.max(250, Math.min(6000, s.eqMidFreq || 1400)), t, 0.015);
-    midEq.Q.setTargetAtTime(Math.max(0.4, Math.min(3, s.eqMidQ || 0.9)), t, 0.015);
-    midEq.gain.setTargetAtTime(midGainDb, t, 0.015);
+    setSmooth(midEq.frequency, finiteClamp(s.eqMidFreq, 1400, 250, 6000), t, 0.015);
+    setSmooth(midEq.Q, finiteClamp(s.eqMidQ, 0.9, 0.4, 3), t, 0.015);
+    setSmooth(midEq.gain, midGainDb, t, 0.015);
 
-    highEq.frequency.setTargetAtTime(Math.max(2500, Math.min(16000, s.eqHighFreq || 10500)), t, 0.015);
-    highEq.gain.setTargetAtTime(highGainDb, t, 0.015);
+    setSmooth(highEq.frequency, finiteClamp(s.eqHighFreq, 10500, 2500, 16000), t, 0.015);
+    setSmooth(highEq.gain, highGainDb, t, 0.015);
 
-    // Bypass compressor entirely unless user chose an active mastering profile
-    const useComp = (s.compRatio ?? 1) > 1.45 || (s.compThresholdDb ?? -8) < -10;
-    compDryGain.gain.setTargetAtTime(useComp ? 0 : 1, t, 0.015);
-    compWetGain.gain.setTargetAtTime(useComp ? 1 : 0, t, 0.015);
-    compressor.threshold.setTargetAtTime(Math.max(-24, Math.min(0, s.compThresholdDb)), t, 0.02);
-    compressor.ratio.setTargetAtTime(Math.max(1, Math.min(4, s.compRatio)), t, 0.02);
-    compressor.attack.setTargetAtTime(Math.max(0.015, (s.compAttackMs || 28) / 1000), t, 0.02);
-    compressor.release.setTargetAtTime(Math.max(0.08, (s.compReleaseMs || 180) / 1000), t, 0.02);
-    compressor.knee.setTargetAtTime(6, t, 0.02);
-
+    const useComp = compRatio > 1.45 || compThresholdDb < -10;
     const useMsMatrix = Math.abs(widthPct - 100) >= 1;
-    widthDryGain.gain.setTargetAtTime(useMsMatrix ? 0 : 1, t, 0.02);
-    widthWetGain.gain.setTargetAtTime(useMsMatrix ? 1 : 0, t, 0.02);
-    sideBus.gain.setTargetAtTime(Math.max(0, Math.min(1.6, widthPct / 100)), t, 0.02);
+    const useDynamicsBus = useComp || useMsMatrix || driveDb >= 0.05;
 
-    const driveLinear = Math.pow(10, driveDb / 20);
-    driveGain.gain.setTargetAtTime(driveLinear, t, 0.02);
+    if (!useDynamicsBus) {
+      // Pure zero-latency EQ / Bass Boost path — NO DynamicsCompressorNode delay or vocal pumping!
+      switchOutputPath('direct', t);
+      return;
+    }
+
+    compDryGain.gain.cancelScheduledValues(t);
+    compWetGain.gain.cancelScheduledValues(t);
+    compDryGain.gain.setValueAtTime(useComp ? 0 : 1, t);
+    compWetGain.gain.setValueAtTime(useComp ? 1 : 0, t);
+    setSmooth(compressor.threshold, compThresholdDb, t, 0.02);
+    setSmooth(compressor.ratio, compRatio, t, 0.02);
+    setSmooth(compressor.attack, Math.max(0.015, finiteClamp(s.compAttackMs, 28, 5, 100) / 1000), t, 0.02);
+    setSmooth(compressor.release, Math.max(0.08, finiteClamp(s.compReleaseMs, 180, 40, 500) / 1000), t, 0.02);
+    setSmooth(compressor.knee, 6, t, 0.02);
+
+    widthDryGain.gain.cancelScheduledValues(t);
+    widthWetGain.gain.cancelScheduledValues(t);
+    widthDryGain.gain.setValueAtTime(useMsMatrix ? 0 : 1, t);
+    widthWetGain.gain.setValueAtTime(useMsMatrix ? 1 : 0, t);
+    setSmooth(sideBus.gain, finiteClamp(widthPct / 100, 1, 0, 1.6), t, 0.02);
+
+    setSmooth(driveGain.gain, Math.pow(10, driveDb / 20), t, 0.02);
+    setSmooth(limiter.threshold, safeCeilingDb, t, 0.015);
+    setSmooth(limiter.knee, 1.0, t, 0.015);
+    setSmooth(limiter.ratio, 16, t, 0.015);
+    setSmooth(limiter.attack, 0.004, t, 0.015);
+    setSmooth(limiter.release, 0.12, t, 0.015);
+
+    switchOutputPath('dynamics', t);
   };
 
   update(initial);

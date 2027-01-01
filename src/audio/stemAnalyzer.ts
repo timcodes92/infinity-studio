@@ -606,49 +606,62 @@ function buildStemBankInternal(
     pitchNode,
     setPitchSemitones: (semitones: number) => {
       const t = ctx.currentTime;
-      const active = Boolean(pitchNode) && Math.abs(semitones) >= 0.04;
+      const safeSemi = Number.isFinite(semitones) ? Math.max(-12, Math.min(12, semitones)) : 0;
+      const active = Boolean(pitchNode) && Math.abs(safeSemi) >= 0.04;
       if (pitchNode) {
-        pitchNode.port.postMessage({ semitones: active ? semitones : 0 });
+        pitchNode.port.postMessage({ semitones: active ? safeSemi : 0 });
       }
-      pitchDryGain.gain.setTargetAtTime(active ? 0 : 1, t, 0.015);
-      pitchWetGain.gain.setTargetAtTime(active ? 1 : 0, t, 0.015);
+      // Instant non-overlapping swap prevents 0ms dry + granular buffer comb-filtering
+      pitchDryGain.gain.cancelScheduledValues(t);
+      pitchWetGain.gain.cancelScheduledValues(t);
+      pitchDryGain.gain.setValueAtTime(active ? 0 : 1, t);
+      pitchWetGain.gain.setValueAtTime(active ? 1 : 0, t);
     },
     setStemLevels: (levels) => {
       const t = ctx.currentTime;
+      const safeLvl = (v: number | undefined, fallback = 1) =>
+        typeof v === 'number' && Number.isFinite(v) ? Math.max(0, Math.min(2, v)) : fallback;
+      const lv = {
+        vocals: safeLvl(levels.vocals, 1),
+        bass: safeLvl(levels.bass, 1),
+        drums: safeLvl(levels.drums, 1),
+        melody: safeLvl(levels.melody, 1),
+        percussion: safeLvl(levels.percussion, 1),
+        backing: safeLvl(levels.backing, 1),
+      };
       const ids: SixStemId[] = ['vocals', 'bass', 'drums', 'melody', 'percussion', 'backing'];
-      const allFlat = ids.every((id) => Math.abs((levels[id] ?? 1) - 1) <= 0.03);
+      const allFlat = ids.every((id) => Math.abs(lv[id] - 1) <= 0.03);
       // BOOST-ONLY mode: user raised one or more sliders (e.g. Bass 130%) without muting anything!
-      // Keep the original full-quality song intact and cleanly add only the extra filtered delta!
-      const isBoostOnly = !allFlat && ids.every((id) => (levels[id] ?? 1) >= 0.96);
+      // Keep the original full-quality song intact and cleanly add only the serial EQ boost!
+      const isBoostOnly = !allFlat && ids.every((id) => lv[id] >= 0.96);
 
       const instrumentalKeys: SixStemId[] = ['bass', 'drums', 'melody', 'percussion', 'backing'];
-      const activeInstrCount = instrumentalKeys.filter((id) => (levels[id] ?? 0) >= 0.4).length;
-      const isKaraokeMode =
-        !allFlat && !isBoostOnly && (levels.vocals ?? 1) <= 0.15 && activeInstrCount >= 3;
+      const activeInstrCount = instrumentalKeys.filter((id) => lv[id] >= 0.4).length;
+      const isKaraokeMode = !allFlat && !isBoostOnly && lv.vocals <= 0.15 && activeInstrCount >= 3;
 
       // Always update per-stem gains so LED meters remain responsive in every mode
-      gains.vocals.gain.setTargetAtTime(levels.vocals, t, 0.02);
-      gains.bass.gain.setTargetAtTime(levels.bass, t, 0.02);
-      bassGateL.gain.setTargetAtTime(levels.bass, t, 0.02);
-      bassGateR.gain.setTargetAtTime(levels.bass, t, 0.02);
-      gains.drums.gain.setTargetAtTime(levels.drums, t, 0.02);
-      gains.melody.gain.setTargetAtTime(levels.melody, t, 0.02);
-      melodyMonoBleed.gain.setTargetAtTime(levels.melody * 0.14, t, 0.02);
-      gains.percussion.gain.setTargetAtTime(levels.percussion, t, 0.02);
-      percGateL.gain.setTargetAtTime(levels.percussion, t, 0.02);
-      percGateR.gain.setTargetAtTime(levels.percussion, t, 0.02);
-      gains.backing.gain.setTargetAtTime(levels.backing, t, 0.02);
+      gains.vocals.gain.setTargetAtTime(lv.vocals, t, 0.02);
+      gains.bass.gain.setTargetAtTime(lv.bass, t, 0.02);
+      bassGateL.gain.setTargetAtTime(lv.bass, t, 0.02);
+      bassGateR.gain.setTargetAtTime(lv.bass, t, 0.02);
+      gains.drums.gain.setTargetAtTime(lv.drums, t, 0.02);
+      gains.melody.gain.setTargetAtTime(lv.melody, t, 0.02);
+      melodyMonoBleed.gain.setTargetAtTime(lv.melody * 0.14, t, 0.02);
+      gains.percussion.gain.setTargetAtTime(lv.percussion, t, 0.02);
+      percGateL.gain.setTargetAtTime(lv.percussion, t, 0.02);
+      percGateR.gain.setTargetAtTime(lv.percussion, t, 0.02);
+      gains.backing.gain.setTargetAtTime(lv.backing, t, 0.02);
       backingSideToL.gain.setTargetAtTime(1.05, t, 0.02);
       backingSideToR.gain.setTargetAtTime(-1.05, t, 0.02);
 
       // Update phase-clean serial EQ boosts (dB) used only in isBoostOnly mode
       const toBoostDb = (lvl: number, maxDb: number) => Math.max(0, Math.min(maxDb, (lvl - 1) * maxDb * 2));
-      const bassDb = toBoostDb(levels.bass ?? 1, 7.5);
-      const drumsDb = toBoostDb(levels.drums ?? 1, 6.0);
-      const vocDb = toBoostDb(levels.vocals ?? 1, 5.5);
-      const melDb = toBoostDb(levels.melody ?? 1, 5.5);
-      const percDb = toBoostDb(levels.percussion ?? 1, 5.0);
-      const backDb = toBoostDb(levels.backing ?? 1, 4.5);
+      const bassDb = toBoostDb(lv.bass, 7.5);
+      const drumsDb = toBoostDb(lv.drums, 6.0);
+      const vocDb = toBoostDb(lv.vocals, 5.5);
+      const melDb = toBoostDb(lv.melody, 5.5);
+      const percDb = toBoostDb(lv.percussion, 5.0);
+      const backDb = toBoostDb(lv.backing, 4.5);
 
       boostBassShelf.gain.setTargetAtTime(bassDb, t, 0.02);
       boostDrumsKick.gain.setTargetAtTime(drumsDb * 0.65, t, 0.02);
@@ -660,14 +673,14 @@ function buildStemBankInternal(
 
       // Gentle headroom trim proportional to boost so sound stays loud, punchy & clipping-free
       const totalBoostDb = bassDb + drumsDb * 0.6 + vocDb * 0.5 + melDb * 0.5 + percDb * 0.35 + backDb * 0.4;
-      const trimDb = -Math.min(4.0, totalBoostDb * 0.22);
+      const trimDb = -Math.min(3.5, totalBoostDb * 0.18);
       boostTrimGain.gain.setTargetAtTime(Math.pow(10, trimDb / 20), t, 0.02);
 
       // Karaoke instrumental bus gains (keeps full punchy beat & bass while dipping center vocal)
-      const lowLvl = Math.max(levels.bass, levels.drums * 0.95);
-      const sideLvl = Math.min(1.35, 0.62 * levels.melody + 0.5 * levels.backing);
-      const airLvl = Math.min(1.2, 0.55 * levels.percussion + 0.2 * levels.melody);
-      const midLvl = Math.min(0.85, 0.42 * levels.drums + 0.26 * levels.melody);
+      const lowLvl = Math.max(lv.bass, lv.drums * 0.95);
+      const sideLvl = Math.min(1.35, 0.62 * lv.melody + 0.5 * lv.backing);
+      const airLvl = Math.min(1.2, 0.55 * lv.percussion + 0.2 * lv.melody);
+      const midLvl = Math.min(0.85, 0.42 * lv.drums + 0.26 * lv.melody);
       kLowGainL.gain.setTargetAtTime(lowLvl, t, 0.02);
       kLowGainR.gain.setTargetAtTime(lowLvl, t, 0.02);
       kSideToL.gain.setTargetAtTime(sideLvl, t, 0.02);
@@ -676,26 +689,32 @@ function buildStemBankInternal(
       kHighGainL.gain.setTargetAtTime(airLvl, t, 0.02);
       kHighGainR.gain.setTargetAtTime(airLvl, t, 0.02);
 
+      // Non-overlapping bus switch prevents 0ms dry vs 6ms wetLimiter comb-filtering / hollow sound!
+      dryBypassGain.gain.cancelScheduledValues(t);
+      boostMasterGain.gain.cancelScheduledValues(t);
+      karaokeMasterGain.gain.cancelScheduledValues(t);
+      wetMasterGain.gain.cancelScheduledValues(t);
+
       if (allFlat) {
-        dryBypassGain.gain.setTargetAtTime(1, t, 0.02);
-        boostMasterGain.gain.setTargetAtTime(0, t, 0.02);
-        karaokeMasterGain.gain.setTargetAtTime(0, t, 0.02);
-        wetMasterGain.gain.setTargetAtTime(0, t, 0.02);
+        dryBypassGain.gain.setValueAtTime(1, t);
+        boostMasterGain.gain.setValueAtTime(0, t);
+        karaokeMasterGain.gain.setValueAtTime(0, t);
+        wetMasterGain.gain.setValueAtTime(0, t);
       } else if (isBoostOnly) {
-        dryBypassGain.gain.setTargetAtTime(0, t, 0.02);
-        boostMasterGain.gain.setTargetAtTime(1, t, 0.02);
-        karaokeMasterGain.gain.setTargetAtTime(0, t, 0.02);
-        wetMasterGain.gain.setTargetAtTime(0, t, 0.02);
+        dryBypassGain.gain.setValueAtTime(0, t);
+        boostMasterGain.gain.setValueAtTime(1, t);
+        karaokeMasterGain.gain.setValueAtTime(0, t);
+        wetMasterGain.gain.setValueAtTime(0, t);
       } else if (isKaraokeMode) {
-        dryBypassGain.gain.setTargetAtTime(0, t, 0.02);
-        boostMasterGain.gain.setTargetAtTime(0, t, 0.02);
-        karaokeMasterGain.gain.setTargetAtTime(1, t, 0.02);
-        wetMasterGain.gain.setTargetAtTime(0, t, 0.02);
+        dryBypassGain.gain.setValueAtTime(0, t);
+        boostMasterGain.gain.setValueAtTime(0, t);
+        karaokeMasterGain.gain.setValueAtTime(1, t);
+        wetMasterGain.gain.setValueAtTime(0, t);
       } else {
-        dryBypassGain.gain.setTargetAtTime(0, t, 0.02);
-        boostMasterGain.gain.setTargetAtTime(0, t, 0.02);
-        karaokeMasterGain.gain.setTargetAtTime(0, t, 0.02);
-        wetMasterGain.gain.setTargetAtTime(1, t, 0.02);
+        dryBypassGain.gain.setValueAtTime(0, t);
+        boostMasterGain.gain.setValueAtTime(0, t);
+        karaokeMasterGain.gain.setValueAtTime(0, t);
+        wetMasterGain.gain.setValueAtTime(1, t);
       }
     },
     dispose: () => {

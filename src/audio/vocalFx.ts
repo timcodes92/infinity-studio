@@ -241,7 +241,7 @@ export function buildVocalFxChain(
   lofiBand.Q.value = 0.7;
 
   const shaper = ctx.createWaveShaper();
-  shaper.oversample = '2x';
+  shaper.oversample = 'none';
 
   const dryGain = ctx.createGain();
   const reverbSend = ctx.createGain();
@@ -402,9 +402,12 @@ export async function renderOfflineVocalFx(
   }
   try {
     const sr = sourceBuffer.sampleRate || 44100;
-    const tailSamples = Math.floor(sr * 0.45);
+    const tailSamples =
+      vocalFx === 'heavy-reverb' || vocalFx === 'slapback-delay' ? Math.floor(sr * 0.45) : 0;
+    const outChannels =
+      vocalFx === 'stereo-widener' ? 2 : Math.min(2, Math.max(1, sourceBuffer.numberOfChannels));
     const offline = new OfflineAudioContext(
-      Math.min(2, Math.max(1, sourceBuffer.numberOfChannels)),
+      outChannels,
       sourceBuffer.length + tailSamples,
       sr
     );

@@ -89,11 +89,11 @@ function buildAudioConstraints(deviceId: string | undefined, rawMode: boolean): 
         autoGainControl: false,
       }
     : {
-        // Keeping echoCancellation true (with AGC off) avoids screeching feedback and prevents
-        // aggressive raw-mode rejections/drops on Android, iOS, and Bluetooth headsets.
+        // Clean voice-recorder defaults: reduce feedback, hiss, and background static across
+        // phone mics, laptop mics, and Bluetooth headsets.
         echoCancellation: true,
-        noiseSuppression: false,
-        autoGainControl: false,
+        noiseSuppression: true,
+        autoGainControl: true,
       };
   if (deviceId && deviceId !== 'auto' && deviceId !== 'default') {
     base.deviceId = { ideal: deviceId };
@@ -306,71 +306,103 @@ export function bufferHasSignal(buf: AudioBuffer | null | undefined, minPeak = 0
 }
 
 /**
- * Gently normalize quiet microphone captures (common on phone/built-in mics & Bluetooth)
- * to a clear studio-ready level so vocals are always audible over mastered beats on export.
- * Ignores pure silence below 0.002 so background hiss is never blown up.
+ * Gently normalize quiet microphone captures without blasting silent/hiss noise floors into radio static.
+ * Uses an RMS + peak gate and caps boost conservatively at maxGain = 2.5 (+8 dB).
  */
 export function normalizeRecordedVocalBuffer(
   ctx: BaseAudioContext,
   buf: AudioBuffer,
-  targetPeak = 0.82,
-  maxGain = 10
+  targetPeak = 0.78,
+  maxGain = 2.5
 ): AudioBuffer {
   if (!buf || buf.length < 256) return buf;
   const numCh = buf.numberOfChannels;
   let peak = 0;
+  let sumSq = 0;
+  let count = 0;
   for (let ch = 0; ch < numCh; ch++) {
     const data = buf.getChannelData(ch);
     for (let i = 0; i < data.length; i++) {
-      const v = Math.abs(data[i]);
+      const s = data[i];
+      if (!Number.isFinite(s)) continue;
+      const v = Math.abs(s);
       if (v > peak) peak = v;
+      if ((i & 3) === 0) {
+        sumSq += s * s;
+        count++;
+      }
     }
   }
-  if (peak < 0.002 || !Number.isFinite(peak)) return buf;
-  if (peak >= 0.72 && peak <= 0.98) return buf;
+  const rms = count > 0 ? Math.sqrt(sumSq / count) : 0;
+  // Never boost faint hiss / room noise / silence into loud static
+  if (!Number.isFinite(peak) || peak < 0.015 || rms < 0.0025) return buf;
+  if (peak >= 0.68 && peak <= 0.96) return buf;
 
-  const gain = peak > 0.98 ? 0.95 / peak : Math.min(maxGain, targetPeak / peak);
+  const gain = peak > 0.96 ? 0.94 / peak : Math.min(maxGain, targetPeak / peak);
+  if (Math.abs(gain - 1) < 0.05) return buf;
+
   const out = ctx.createBuffer(numCh, buf.length, buf.sampleRate);
   for (let ch = 0; ch < numCh; ch++) {
     const src = buf.getChannelData(ch);
     const dst = out.getChannelData(ch);
     for (let i = 0; i < src.length; i++) {
-      const s = src[i] * gain;
-      dst[i] = Math.max(-0.98, Math.min(0.98, s));
+      const raw = Number.isFinite(src[i]) ? src[i] : 0;
+      const s = raw * gain;
+      dst[i] = Math.max(-0.96, Math.min(0.96, s));
     }
   }
   return out;
 }
 
 /**
- * Resolve the cleanest, non-silent AudioBuffer across raw mic MediaRecorder (primary safety),
- * post-FX PCM chunks (preferred when AutoPitch/FX ran cleanly), and post-FX MediaRecorder backup.
+ * Resolve the cleanest, crackle-free AudioBuffer from the recording session.
+ * ALWAYS prefers clean hardware MediaRecorder output (rawMicBlobs) over main-thread
+ * ScriptProcessorNode PCM chunks so recordings never suffer buffer-underrun static.
  */
 export async function resolveBestRecordedBuffer(params: {
   ctx: BaseAudioContext;
   rawMicBlobs: Blob[];
   pcmChunks: Float32Array[];
   fxBlobs: Blob[];
+  preferPostFx?: boolean;
 }): Promise<{ buffer: AudioBuffer | null; usedRawFallback: boolean }> {
-  const { ctx, rawMicBlobs, pcmChunks, fxBlobs } = params;
+  const { ctx, rawMicBlobs, pcmChunks, fxBlobs, preferPostFx = false } = params;
 
+  const decodeRaw = async () => decodeMediaBlobsToBuffer(ctx, rawMicBlobs);
+  const decodeFx = async () => decodeMediaBlobsToBuffer(ctx, fxBlobs);
+
+  if (preferPostFx) {
+    const fxBuf = await decodeFx();
+    if (fxBuf && bufferHasSignal(fxBuf, 0.002)) {
+      return { buffer: normalizeRecordedVocalBuffer(ctx, fxBuf), usedRawFallback: false };
+    }
+    const rawBuf = await decodeRaw();
+    if (rawBuf && bufferHasSignal(rawBuf, 0.002)) {
+      return { buffer: normalizeRecordedVocalBuffer(ctx, rawBuf), usedRawFallback: true };
+    }
+  } else {
+    // Primary: crystal-clear hardware MediaRecorder directly from microphone
+    const rawBuf = await decodeRaw();
+    if (rawBuf && bufferHasSignal(rawBuf, 0.002)) {
+      return { buffer: normalizeRecordedVocalBuffer(ctx, rawBuf), usedRawFallback: true };
+    }
+    const fxBuf = await decodeFx();
+    if (fxBuf && bufferHasSignal(fxBuf, 0.002)) {
+      return { buffer: normalizeRecordedVocalBuffer(ctx, fxBuf), usedRawFallback: false };
+    }
+  }
+
+  // Fallback: PCM buffer only if both MediaRecorders yielded nothing
   const pcmBuf = pcmChunksHaveSignal(pcmChunks) ? mergePcmChunksToBuffer(ctx, pcmChunks) : null;
-  if (pcmBuf && bufferHasSignal(pcmBuf)) {
+  if (pcmBuf && bufferHasSignal(pcmBuf, 0.002)) {
     return { buffer: normalizeRecordedVocalBuffer(ctx, pcmBuf), usedRawFallback: false };
   }
 
-  const fxBuf = await decodeMediaBlobsToBuffer(ctx, fxBlobs);
-  if (fxBuf && bufferHasSignal(fxBuf)) {
-    return { buffer: normalizeRecordedVocalBuffer(ctx, fxBuf), usedRawFallback: false };
-  }
-
-  const rawBuf = await decodeMediaBlobsToBuffer(ctx, rawMicBlobs);
-  if (rawBuf && rawBuf.length >= 256) {
-    return { buffer: normalizeRecordedVocalBuffer(ctx, rawBuf), usedRawFallback: true };
-  }
-
-  // Last resort: return whatever captured buffer exists even if very quiet
-  if (pcmBuf && pcmBuf.length >= 512) return { buffer: normalizeRecordedVocalBuffer(ctx, pcmBuf), usedRawFallback: false };
-  if (fxBuf && fxBuf.length >= 256) return { buffer: normalizeRecordedVocalBuffer(ctx, fxBuf), usedRawFallback: false };
+  // Last resort: return whatever captured buffer exists even if quiet
+  const rawLast = await decodeRaw();
+  if (rawLast && rawLast.length >= 256) return { buffer: rawLast, usedRawFallback: true };
+  const fxLast = await decodeFx();
+  if (fxLast && fxLast.length >= 256) return { buffer: fxLast, usedRawFallback: false };
+  if (pcmBuf && pcmBuf.length >= 512) return { buffer: pcmBuf, usedRawFallback: false };
   return { buffer: null, usedRawFallback: false };
 }

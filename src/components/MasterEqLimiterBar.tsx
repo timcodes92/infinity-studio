@@ -128,7 +128,7 @@ export const MasterEqLimiterBar: React.FC<MasterEqLimiterBarProps> = React.memo(
             </div>
 
             {/* Quick Bass Boost Presets */}
-            <div className="hidden sm:flex items-center gap-1">
+            <div className="flex items-center gap-1 flex-wrap">
               <button
                 type="button"
                 onClick={() => onChangeMastering(createDefaultMastering())}
@@ -148,7 +148,13 @@ export const MasterEqLimiterBar: React.FC<MasterEqLimiterBarProps> = React.memo(
                 <button
                   key={q.label}
                   type="button"
-                  onClick={() => patchMastering({ eqLowGainDb: q.val })}
+                  onClick={() =>
+                    onChangeMastering({
+                      ...createDefaultMastering(),
+                      bypass: false,
+                      eqLowGainDb: q.val,
+                    })
+                  }
                   className={`px-2 py-1 rounded-lg text-[10px] font-mono-tabular font-semibold border cursor-pointer transition-colors ${
                     Math.abs(bassGain - q.val) < 0.3 && !mastering.bypass
                       ? 'bg-[#00E5FF]/20 border-[#00E5FF]/60 text-[#00E5FF]'

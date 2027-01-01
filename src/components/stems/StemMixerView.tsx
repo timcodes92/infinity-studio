@@ -54,7 +54,6 @@ import {
   createSafeMediaRecorder,
   isMicStreamLive,
   listAudioInputs,
-  normalizeRecordedVocalBuffer,
   resolveBestRecordedBuffer,
   stopMediaRecorderSafely,
 } from '../../audio/micEngine';
@@ -653,11 +652,6 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
 
       // Re-resume AudioContext AFTER getUserMedia() so EarPods/mobile audio output never cuts out!
       const ctx = await audioHub.forceResumeContext();
-      try {
-        await ensureAutoPitchWorklet(ctx);
-      } catch {
-        // Fallback smoothly without AudioWorklet pitch correction
-      }
 
       const liveTrack = stream.getAudioTracks()[0];
       if (liveTrack) {
@@ -681,70 +675,65 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
       micSourceRef.current = src;
 
       const micPreampGain = ctx.createGain();
-      micPreampGain.gain.value = 1.35;
+      micPreampGain.gain.value = 1.0;
       micPreampRef.current = micPreampGain;
 
       const analyser = ctx.createAnalyser();
       analyser.fftSize = 512;
       micAnalyserRef.current = analyser;
 
-      let apNode: AudioWorkletNode | null = null;
-      try {
-        apNode = new AudioWorkletNode(ctx, 'autopitch-processor', {
-          numberOfInputs: 1,
-          numberOfOutputs: 1,
-          outputChannelCount: [2],
-          channelCount: 2,
-          channelCountMode: 'explicit',
-        });
-        autoPitchNodeRef.current = apNode;
-      } catch {
-        apNode = null;
-      }
+      src.connect(micPreampGain);
+      micPreampGain.connect(analyser);
 
       const vocalTrack =
         projectRef.current.tracks.find((t) => t.armed && t.type === 'mic') ||
         projectRef.current.tracks.find((t) => t.type === 'mic');
 
-      const chain = buildVocalFxChain(ctx, vocalTrack?.vocalFx || 'studio-clean', apNode);
-      vocalChainRef.current = chain;
-      if (vocalTrack) {
-        chain.updateAutoPitch(
-          vocalTrack.autoPitch,
-          projectRef.current.musicalKey,
-          projectRef.current.musicalScale
-        );
-      }
+      const autoPitchEnabled = Boolean(vocalTrack?.autoPitch?.enabled);
+      const needsLiveFxGraph = micMonitor || autoPitchEnabled;
 
-      const monGain = ctx.createGain();
-      monGain.gain.value = micMonitor ? 0.85 : 0;
-      micMonitorGainRef.current = monGain;
-
-      const proc = ctx.createScriptProcessor(2048, 1, 1);
-      proc.onaudioprocess = (ev) => {
-        if (isRecordingRef.current) {
-          const ch = ev.inputBuffer.getChannelData(0);
-          recordedChunksRef.current.push(new Float32Array(ch));
+      if (needsLiveFxGraph) {
+        let apNode: AudioWorkletNode | null = null;
+        if (autoPitchEnabled) {
+          try {
+            await ensureAutoPitchWorklet(ctx);
+            apNode = new AudioWorkletNode(ctx, 'autopitch-processor', {
+              numberOfInputs: 1,
+              numberOfOutputs: 1,
+              outputChannelCount: [2],
+              channelCount: 2,
+              channelCountMode: 'explicit',
+            });
+            autoPitchNodeRef.current = apNode;
+          } catch {
+            apNode = null;
+          }
         }
-      };
-      recorderProcRef.current = proc;
 
-      const mediaDest = ctx.createMediaStreamDestination();
-      mediaDestRef.current = mediaDest;
+        const chain = buildVocalFxChain(ctx, vocalTrack?.vocalFx || 'studio-clean', apNode);
+        vocalChainRef.current = chain;
+        if (vocalTrack && apNode) {
+          chain.updateAutoPitch(
+            vocalTrack.autoPitch,
+            projectRef.current.musicalKey,
+            projectRef.current.musicalScale
+          );
+        }
 
-      src.connect(micPreampGain);
-      micPreampGain.connect(analyser);
-      micPreampGain.connect(chain.input);
-      chain.output.connect(monGain);
-      monGain.connect(audioHub.getMasterInput());
-      chain.output.connect(mediaDest);
+        const monGain = ctx.createGain();
+        monGain.gain.value = micMonitor ? 0.85 : 0;
+        micMonitorGainRef.current = monGain;
 
-      const silent = ctx.createGain();
-      silent.gain.value = 0;
-      silentSinkRef.current = silent;
-      chain.output.connect(proc);
-      proc.connect(silent);
-      silent.connect(ctx.destination);
+        micPreampGain.connect(chain.input);
+        chain.output.connect(monGain);
+        monGain.connect(audioHub.getMasterInput());
+
+        if (autoPitchEnabled) {
+          const mediaDest = ctx.createMediaStreamDestination();
+          mediaDestRef.current = mediaDest;
+          chain.output.connect(mediaDest);
+        }
+      }
 
       setMicActive(true);
       return true;
@@ -1441,12 +1430,18 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
       const rawMicBlobs = rawMicBlobsRef.current;
       rawMicBlobsRef.current = [];
 
+      let targetTrack =
+        projectRef.current.tracks.find((t) => t.armed && t.type === 'mic') ||
+        projectRef.current.tracks.find((t) => t.type === 'mic');
+
       const ctx = await audioHub.forceResumeContext();
+      const preferPostFx = Boolean(targetTrack?.autoPitch?.enabled && fxBlobs.length > 0);
       const { buffer: rawResolvedBuf, usedRawFallback } = await resolveBestRecordedBuffer({
         ctx,
         rawMicBlobs,
         pcmChunks: chunks,
         fxBlobs,
+        preferPostFx,
       });
 
       if (!rawResolvedBuf || rawResolvedBuf.length < 256) {
@@ -1456,10 +1451,6 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
         window.setTimeout(() => setRecordFeedback(null), 4500);
         return;
       }
-
-      let targetTrack =
-        projectRef.current.tracks.find((t) => t.armed && t.type === 'mic') ||
-        projectRef.current.tracks.find((t) => t.type === 'mic');
 
       let addedNewTrack = false;
       if (!targetTrack) {
@@ -1473,7 +1464,7 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
       let bakedFxOnFallback = false;
       if (usedRawFallback && targetTrack.vocalFx && targetTrack.vocalFx !== 'studio-clean') {
         const fxRendered = await renderOfflineVocalFx(rawResolvedBuf, targetTrack.vocalFx);
-        audioBuf = normalizeRecordedVocalBuffer(ctx, fxRendered);
+        audioBuf = fxRendered;
         bakedFxOnFallback = fxRendered !== rawResolvedBuf;
       }
 
@@ -1610,6 +1601,8 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
       return;
     }
 
+    const resumeSec = isPlayingRef.current ? getLivePlaybackSec() : currentSecRef.current;
+
     if (!micActive || !isMicStreamLive(micStreamRef.current)) {
       const ok = await enableMic();
       if (!ok) {
@@ -1625,16 +1618,20 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
     recordedChunksRef.current = [];
     mediaRecBlobsRef.current = [];
     rawMicBlobsRef.current = [];
-    recordStartSecRef.current = currentSecRef.current;
+    recordStartSecRef.current = resumeSec;
 
-    // Primary guaranteed safety recorder directly on the hardware mic stream
+    const activeVocalTrack =
+      projectRef.current.tracks.find((t) => t.armed && t.type === 'mic') ||
+      projectRef.current.tracks.find((t) => t.type === 'mic');
+
+    // Single crystal-clear MediaRecorder directly on hardware mic stream (prevents mobile session resets/static)
     if (isMicStreamLive(micStreamRef.current)) {
       rawMicRecorderRef.current = createSafeMediaRecorder(micStreamRef.current!, (blob) => {
         rawMicBlobsRef.current.push(blob);
       });
     }
-    // Secondary post-FX MediaRecorder backup
-    if (mediaDestRef.current?.stream) {
+    // Secondary post-FX MediaRecorder only when AutoPitch is explicitly enabled
+    if (activeVocalTrack?.autoPitch?.enabled && mediaDestRef.current?.stream) {
       mediaRecorderRef.current = createSafeMediaRecorder(mediaDestRef.current.stream, (blob) => {
         mediaRecBlobsRef.current.push(blob);
       });
@@ -1649,7 +1646,7 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
         title: trackNameRef.current,
         subtitle: '6-Stem Isolator (REC)',
         returnLabel: 'Return to Mixer',
-        currentSec: currentSecRef.current,
+        currentSec: resumeSec,
         durationSec: audioBuffer.duration,
         isPlaying: true,
         onTogglePlay: () => void handleToggleRecord(),
@@ -1657,11 +1654,11 @@ export const StemMixerView: React.FC<StemMixerViewProps> = ({
       });
       isPlayingRef.current = true;
       setIsPlaying(true);
-      await startFromOffset(currentSecRef.current);
+      await startFromOffset(resumeSec);
     } else {
       // Re-anchor & keep song audible after Bluetooth/mobile mic activation
       const graph = await ensureGraph();
-      launchSourceAtOffset(graph, currentSecRef.current);
+      launchSourceAtOffset(graph, resumeSec);
     }
   };
 
