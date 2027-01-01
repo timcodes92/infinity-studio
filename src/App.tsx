@@ -82,11 +82,74 @@ const EXPLODED_STEM_DEFS: { id: SixStemId; label: string; color: string }[] = [
   { id: 'backing', label: 'Strings & Pads (Stem)', color: '#3B82F6' },
 ];
 
+const DELETED_PROJECTS_KEY = 'infinitystudio_deleted_projects_v1';
+const DELETED_AUDIO_KEY = 'infinitystudio_deleted_audio_v1';
+const LEGACY_STARTER_CLIP_NAMES = new Set(['Afrobeats Groove (4 Bars)', 'Rhodes Progression']);
+
+function loadIdSet(key: string): Set<string> {
+  try {
+    const raw = localStorage.getItem(key);
+    if (!raw) return new Set();
+    const parsed = JSON.parse(raw);
+    return new Set(Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === 'string') : []);
+  } catch {
+    return new Set();
+  }
+}
+
+function saveIdSet(key: string, set: Set<string>): void {
+  try {
+    // Keep most recent 500 tombstones to avoid unbounded localStorage growth
+    const arr = Array.from(set);
+    const trimmed = arr.length > 500 ? arr.slice(arr.length - 500) : arr;
+    localStorage.setItem(key, JSON.stringify(trimmed));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function addDeletedProjectId(id: string): void {
+  if (!id) return;
+  const s = loadIdSet(DELETED_PROJECTS_KEY);
+  s.add(id);
+  saveIdSet(DELETED_PROJECTS_KEY, s);
+}
+
+function addDeletedAudioId(id: string): void {
+  if (!id) return;
+  const s = loadIdSet(DELETED_AUDIO_KEY);
+  s.add(id);
+  saveIdSet(DELETED_AUDIO_KEY, s);
+}
+
+function stripBuiltInStarterDemoClips(proj: StudioProject): { project: StudioProject; changed: boolean } {
+  let changed = false;
+  const hasRealAudio =
+    Boolean(proj.stemData?.audioBlobId) ||
+    (proj.tracks || []).some((tr) =>
+      (tr.type === 'audio' || tr.type === 'mic') && tr.clips.some((c) => Boolean(c.audioBlobId))
+    );
+  const nextTracks = (proj.tracks || []).map((tr) => {
+    if (tr.type !== 'drums' && tr.type !== 'synth') return tr;
+    const hasLegacyClip = tr.clips.some((c) => LEGACY_STARTER_CLIP_NAMES.has(c.name));
+    if (!hasLegacyClip) return tr;
+    // Strip built-in starter Afrobeats/Rhodes clips whenever a real song is present OR
+    // when the drum/synth track is still untouched with the exact starter clip name.
+    const nextClips = tr.clips.filter((c) => !LEGACY_STARTER_CLIP_NAMES.has(c.name));
+    if (hasRealAudio || nextClips.length !== tr.clips.length) {
+      changed = true;
+      return { ...tr, clips: nextClips };
+    }
+    return tr;
+  });
+  return changed ? { project: { ...proj, tracks: nextTracks }, changed: true } : { project: proj, changed: false };
+}
+
 function createBlankUserProject(name: string): StudioProject {
   const vocalTrack = createTrack('mic', 0, 'Lead Vocals');
   vocalTrack.armed = true;
-  vocalTrack.autoPitch.enabled = true;
-  vocalTrack.vocalFx = 'warm-radio';
+  vocalTrack.autoPitch.enabled = false;
+  vocalTrack.vocalFx = 'studio-clean';
 
   const drumTrack = createTrack('drums', 1, 'Beat Maker');
   drumTrack.armed = false;
@@ -230,15 +293,22 @@ function getProjectFingerprint(proj: StudioProject): string {
 export default function App() {
   const { user, authReady, profileReady } = useAuth();
   const [activeMode, setActiveMode] = useState<StudioMode>('projects');
-  const [vaultProjects, setVaultProjects] = useState<StudioProject[]>(() => loadVaultProjects());
+  const [vaultProjects, setVaultProjects] = useState<StudioProject[]>(() => {
+    const deletedIds = loadIdSet(DELETED_PROJECTS_KEY);
+    return loadVaultProjects()
+      .filter((p) => !deletedIds.has(p.id))
+      .map((p) => stripBuiltInStarterDemoClips(p).project);
+  });
   // Session-only Audio Crate (never auto-reloaded from storage on fresh app launch)
   const [sharedTracks, setSharedTracks] = useState<SharedTrackEntry[]>([]);
   const [activeProject, setActiveProject] = useState<StudioProject>(() => {
+    const deletedIds = loadIdSet(DELETED_PROJECTS_KEY);
     const snap = loadActiveSessionSnapshot();
-    if (!snap) return createStarterProject();
-    return isLegacyDefaultMastering(snap.mastering)
+    if (!snap || deletedIds.has(snap.id)) return createStarterProject();
+    const withMaster = isLegacyDefaultMastering(snap.mastering)
       ? { ...snap, mastering: createDefaultMastering() }
       : snap;
+    return stripBuiltInStarterDemoClips(withMaster).project;
   });
   const [savedFingerprint, setSavedFingerprint] = useState<string>(() => {
     const match = vaultProjects.find((p) => p.id === activeProject.id);
@@ -346,14 +416,48 @@ export default function App() {
           loadAllProjectsFromInfinityDB(),
         ]);
         if (cancelled) return;
-        const localList = loadVaultProjects();
-        // Put cloudList FIRST so local/IndexedDB rich projects always win ties & minor clock drift
-        const merged = mergeProjects(cloudList, localList, dbList);
+        const deletedProjIds = loadIdSet(DELETED_PROJECTS_KEY);
+        const deletedAudioIds = loadIdSet(DELETED_AUDIO_KEY);
+        const stripDeletedClips = (p: StudioProject): StudioProject => {
+          const cleaned = stripBuiltInStarterDemoClips(p).project;
+          if (deletedAudioIds.size === 0) return cleaned;
+          return {
+            ...cleaned,
+            tracks: cleaned.tracks.map((tr) => ({
+              ...tr,
+              clips: tr.clips.filter((c) => !c.audioBlobId || !deletedAudioIds.has(c.audioBlobId)),
+            })),
+          };
+        };
+
+        // Permanently retry cloud deletion for any project tombstoned locally that still lingered in Firestore
+        const zombieCloudIds = cloudList
+          .filter((c) => deletedProjIds.has(c.id))
+          .map((c) => c.id);
+        for (const zid of zombieCloudIds) {
+          void deleteCloudProject(user.uid, zid).catch(() => {});
+        }
+
+        const safeCloudList = cloudList
+          .filter((c) => !deletedProjIds.has(c.id))
+          .map(stripDeletedClips);
+        const localList = loadVaultProjects()
+          .filter((p) => !deletedProjIds.has(p.id))
+          .map(stripDeletedClips);
+        const safeDbList = dbList
+          .filter((p) => !deletedProjIds.has(p.id))
+          .map(stripDeletedClips);
+
+        // Put safeCloudList FIRST so local/IndexedDB rich projects always win ties & minor clock drift
+        const merged = mergeProjects(safeCloudList, localList, safeDbList).filter(
+          (p) => !deletedProjIds.has(p.id)
+        );
         setVaultProjects(merged);
 
-        const cloudIds = new Set(cloudList.map((c) => c.id));
-        for (const lp of mergeProjects(localList, dbList).slice(0, 8)) {
-          if (!cloudIds.has(lp.id)) {
+        // Never auto-backfill tombstoned projects back into Firestore
+        const cloudIds = new Set(safeCloudList.map((c) => c.id));
+        for (const lp of mergeProjects(localList, safeDbList).slice(0, 8)) {
+          if (!deletedProjIds.has(lp.id) && !cloudIds.has(lp.id)) {
             try {
               await saveCloudProject(user.uid, lp);
             } catch {
@@ -619,12 +723,49 @@ export default function App() {
         if (cancelled) return;
 
         const storedRecs = await listAllRecordedAudioFromInfinityDB();
-        if (!cancelled) {
-          setPersistedRecordings(storedRecs);
+        if (cancelled) return;
+
+        const deletedProjIds = loadIdSet(DELETED_PROJECTS_KEY);
+        const deletedAudioIds = loadIdSet(DELETED_AUDIO_KEY);
+
+        // Purge any tombstoned projects/audio still sitting in IndexedDB
+        for (const dp of dbProjects) {
+          if (deletedProjIds.has(dp.id)) {
+            void deleteProjectFromInfinityDB(dp.id);
+          }
+        }
+        for (const rec of storedRecs) {
+          if (deletedAudioIds.has(rec.id)) {
+            void deleteAudioBufferFromInfinityDB(rec.id);
+          }
         }
 
-        const localProjects = loadVaultProjects();
-        const merged = mergeLocalProjects(localProjects, dbProjects);
+        const cleanRecs = storedRecs.filter((r) => !deletedAudioIds.has(r.id));
+        if (!cancelled) {
+          setPersistedRecordings(cleanRecs);
+        }
+
+        const cleanProject = (p: StudioProject): StudioProject => {
+          const stripped = stripBuiltInStarterDemoClips(p).project;
+          if (deletedAudioIds.size === 0) return stripped;
+          return {
+            ...stripped,
+            tracks: stripped.tracks.map((tr) => ({
+              ...tr,
+              clips: tr.clips.filter((c) => !c.audioBlobId || !deletedAudioIds.has(c.audioBlobId)),
+            })),
+          };
+        };
+
+        const localProjects = loadVaultProjects()
+          .filter((p) => !deletedProjIds.has(p.id))
+          .map(cleanProject);
+        const safeDbProjects = dbProjects
+          .filter((p) => !deletedProjIds.has(p.id))
+          .map(cleanProject);
+        const merged = mergeLocalProjects(localProjects, safeDbProjects).filter(
+          (p) => !deletedProjIds.has(p.id)
+        );
         setVaultProjects(merged);
 
         const preHydrateFp = getProjectFingerprint(activeProjectRef.current);
@@ -992,25 +1133,40 @@ export default function App() {
 
   const handleDeleteVaultProject = useCallback(
     (id: string) => {
+      // 1. Immediately tombstone locally so reloads/cloud sync can NEVER resurrect this project
+      addDeletedProjectId(id);
+
+      // 2. Synchronously update localStorage, ref, and UI list right now
+      const remainingLocal = deleteVaultProject(id);
+      const remainingAll = vaultProjectsRef.current.filter((p) => p.id !== id);
+      const nextList = mergeProjects(remainingLocal, remainingAll).filter((p) => p.id !== id);
+      vaultProjectsRef.current = nextList;
+      setVaultProjects(nextList);
+
+      // 3. If the user deleted the currently open project, switch away immediately so unload never re-saves it
+      if (activeProjectRef.current.id === id) {
+        globalAudio.stopAll();
+        audioHub.stopActivePlayback();
+        const replacement = nextList[0] || createBlankUserProject('New Track 01');
+        activeProjectRef.current = replacement;
+        setActiveProject(replacement);
+        setSavedFingerprint(nextList[0] ? getProjectFingerprint(nextList[0]) : '');
+        saveActiveSessionSnapshot(replacement);
+      }
+
       void (async () => {
         await deleteProjectFromInfinityDB(id);
-        const remainingLocal = deleteVaultProject(id);
-        const remainingAll = vaultProjectsRef.current.filter((p) => p.id !== id);
-        const nextList = mergeProjects(remainingLocal, remainingAll).filter((p) => p.id !== id);
-        setVaultProjects(nextList);
-
+        const deletedAudioIds = loadIdSet(DELETED_AUDIO_KEY);
         const keepIds = collectReferencedBlobIds(activeProjectRef.current);
         for (const t of sharedTracksRef.current) {
-          keepIds.add(t.id);
+          if (!deletedAudioIds.has(t.id)) keepIds.add(t.id);
         }
-        // Keep all explicitly saved vocal recordings (aud_*) safe in Saved Recordings
-        // until the user chooses to delete a recording directly.
         for (const rec of persistedRecordings) {
-          keepIds.add(rec.id);
+          if (!deletedAudioIds.has(rec.id)) keepIds.add(rec.id);
         }
         for (const p of nextList) {
           for (const blobId of collectReferencedBlobIds(p)) {
-            keepIds.add(blobId);
+            if (!deletedAudioIds.has(blobId)) keepIds.add(blobId);
           }
         }
         await pruneUnusedAudioBuffersInInfinityDB(keepIds);
@@ -1618,43 +1774,56 @@ export default function App() {
       if (playingRecordingId === item.blobId) {
         stopRecordingPreview();
       }
+      // 1. Tombstone immediately so reloads / cloud sync / background writes can NEVER bring it back
+      addDeletedAudioId(item.blobId);
+      pendingAudioWritesRef.current.delete(item.blobId);
       audioBufferMap.current.delete(item.blobId);
       rawAudioBufferMap.current.delete(item.blobId);
       setPersistedRecordings((prev) => prev.filter((r) => r.id !== item.blobId));
+      setSharedTracks((prev) => prev.filter((t) => t.id !== item.blobId));
 
-      // Remove matching clips from active project so timeline stays in sync
-      handleUpdateProject((prev) => ({
-        ...prev,
-        tracks: prev.tracks.map((t) => ({
+      // 2. Remove matching clips from active project AND persist snapshot immediately
+      const cleanedActive: StudioProject = {
+        ...activeProjectRef.current,
+        updatedAt: Date.now(),
+        tracks: activeProjectRef.current.tracks.map((t) => ({
           ...t,
           clips: t.clips.filter((c) => c.audioBlobId !== item.blobId),
         })),
-      }));
+      };
+      activeProjectRef.current = cleanedActive;
+      setActiveProject(cleanedActive);
+      saveActiveSessionSnapshot(cleanedActive);
+      void saveProjectToInfinityDB(cleanedActive);
 
-      // Remove matching clips from any saved vault projects too
-      setVaultProjects((prev) =>
-        prev.map((p) => {
-          const hasRef = p.tracks.some((t) =>
-            t.clips.some((c) => c.audioBlobId === item.blobId)
-          );
-          if (!hasRef) return p;
-          const updated: StudioProject = {
-            ...p,
-            updatedAt: Date.now(),
-            tracks: p.tracks.map((t) => ({
-              ...t,
-              clips: t.clips.filter((c) => c.audioBlobId !== item.blobId),
-            })),
-          };
-          void saveProjectToInfinityDB(updated);
-          return updated;
-        })
-      );
+      // 3. Remove matching clips from all saved vault projects across IndexedDB, localStorage & Cloud
+      const nextVault = vaultProjectsRef.current.map((p) => {
+        const hasRef = p.tracks.some((t) =>
+          t.clips.some((c) => c.audioBlobId === item.blobId)
+        );
+        if (!hasRef) return p;
+        const updated: StudioProject = {
+          ...p,
+          updatedAt: Date.now(),
+          tracks: p.tracks.map((t) => ({
+            ...t,
+            clips: t.clips.filter((c) => c.audioBlobId !== item.blobId),
+          })),
+        };
+        void saveProjectToInfinityDB(updated);
+        saveProjectToVault(updated, updated.name, { saveAsNewCopy: false });
+        if (user && profileReady && user.emailVerified !== false) {
+          void saveCloudProject(user.uid, updated).catch(() => {});
+        }
+        return updated;
+      });
+      vaultProjectsRef.current = nextVault;
+      setVaultProjects(nextVault);
 
       void deleteAudioBufferFromInfinityDB(item.blobId);
       showVaultToast(`Deleted recording "${item.name}".`);
     },
-    [handleUpdateProject, playingRecordingId, showVaultToast, stopRecordingPreview]
+    [playingRecordingId, profileReady, showVaultToast, stopRecordingPreview, user]
   );
 
   const handleQuickExportMixdown = async () => {

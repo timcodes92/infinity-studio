@@ -61,71 +61,16 @@ export function createTrack(type: TrackType, index: number, customName?: string)
 
 export function createStarterProject(name = 'Session 1'): StudioProject {
   const bpm = 108;
-  const barSec = (60 / bpm) * 4;
-  const afrobeatsPattern = getGenreGroovePattern('afrobeats');
 
   const vocalTrack = createTrack('mic', 0, 'Lead Vocals');
-  vocalTrack.autoPitch.enabled = true;
-  vocalTrack.vocalFx = 'warm-radio';
+  vocalTrack.autoPitch.enabled = false;
+  vocalTrack.vocalFx = 'studio-clean';
 
-  const starterDrumVolumes = createDefaultDrumRowVolumes();
-  const starterDrumMuted = createDefaultDrumRowMuted();
-  const drumTrack = createTrack('drums', 1, 'Afrobeats Drums');
-  drumTrack.clips = [
-    {
-      id: makeId('clp'),
-      name: 'Afrobeats Groove (4 Bars)',
-      startSec: 0,
-      offsetSec: 0,
-      durationSec: barSec * 4,
-      sourceDurationSec: barSec * 4,
-      peaks: computeDrumClipPeaks(
-        afrobeatsPattern,
-        barSec * 4,
-        bpm,
-        starterDrumVolumes,
-        starterDrumMuted,
-        192
-      ),
-      drumPattern: afrobeatsPattern,
-      drumKit: 'afrobeats',
-      drumSwing: drumTrack.drumSwing,
-      drumRowVolumes: starterDrumVolumes,
-      drumRowMuted: starterDrumMuted,
-    },
-  ];
+  const drumTrack = createTrack('drums', 1, 'Beat Maker');
+  drumTrack.armed = false;
 
   const synthTrack = createTrack('synth', 2, 'Rhodes Chords');
-  const beatSec = 60 / bpm;
-  // Am7 -> Fmaj7 -> Cmaj7 -> G6
-  const chordProg = [
-    [57, 60, 64, 67],
-    [53, 57, 60, 64],
-    [48, 55, 60, 64],
-    [55, 59, 62, 67],
-  ];
-  const synthNotes = chordProg.flatMap((notes, barIdx) =>
-    notes.map((midi) => ({
-      id: makeId('note'),
-      midi,
-      startSec: barIdx * barSec,
-      durationSec: beatSec * 3.5,
-      velocity: 0.65,
-    }))
-  );
-  synthTrack.clips = [
-    {
-      id: makeId('clp'),
-      name: 'Rhodes Progression',
-      startSec: 0,
-      offsetSec: 0,
-      durationSec: barSec * 4,
-      sourceDurationSec: barSec * 4,
-      peaks: computeSynthClipPeaks(synthNotes, barSec * 4, 192),
-      synthNotes,
-      synthPreset: 'rhodes',
-    },
-  ];
+  synthTrack.armed = false;
 
   return {
     id: makeId('proj'),
